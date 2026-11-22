@@ -1,0 +1,28 @@
+# Build & intermediate artifacts
+build/
+out/
+.vs/
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.res
+*.tlog
+*.log
+*.tmp
+*.user
+
+# Keep large release binaries & raw promo videos in Releases (not git blobs)
+dist/
+promo/*.mp4
+promo/*.wav
+website/downloads/*.exe
+website/downloads/*.zip
+website/assets/*.mp4
+
+# Private local notes
+闲鱼售卖文案_*.md
+*.bak
+.DS_Store
+Thumbs.db
