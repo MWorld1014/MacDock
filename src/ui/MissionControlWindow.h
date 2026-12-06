@@ -47,6 +47,8 @@ private:
     LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
     void UnregisterThumbnails();
+    void RebuildVisiblePage();
+    void RelayoutCurrentTiles();
     void Redraw();
     int HitTestTile(float dipX, float dipY, bool& outHitClose) const;
 
@@ -63,7 +65,10 @@ private:
     float m_heightDip = 800.0f;
     bool m_visible = false;
 
+    std::vector<TileEntry> m_allEntries;
+    int m_page = 0;
     std::vector<TileEntry> m_tiles;
+    int m_closeVerifyTries = 0;
     int m_hoverIndex = -1;
     bool m_hoverClose = false;
     bool m_hoverStagePill = false;

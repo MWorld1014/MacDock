@@ -10,13 +10,14 @@
 #include "shell/TrayBridge.h"
 
 class CompositionHost;
+class ContextMenuWindow;
 class GraphicsDevice;
 
-// iOS 26 / macOS 液态玻璃后台应用与系统托盘抽屉（v3.2）：
-// • 完整枚举全部后台运行中应用（支持鼠标滚轮流畅滚动，绝不截断！）
-// • 恢复所有后台应用原始彩色高清图标
-// • 每个后台应用右侧自带固定星标/图钉按钮，一键固定到顶部菜单栏（收缩时常驻），同步顶栏收缩状态
-// • 精确锚定在触发按钮正下方（顶部菜单栏点击）或正上方（底部 Dock 点击）
+// iOS 26 / macOS 液态玻璃后台应用与系统托盘抽屉（v3.4.1 升级）：
+// • 三源融合完整枚举全部后台运行中应用（支持鼠标滚轮流畅滚动，绝不截断、绝不漏报为 0！）
+// • 恢复所有后台应用原始彩色高清图标（STA 套间提取 + 防白块保护）
+// • 每个后台应用右侧自带「固定到顶栏图钉」+「× 退出应用按钮」及右键完整菜单，支持安全优雅退出多进程应用
+// • 精确锚定在触发按钮正下方（顶部菜单栏/顶部 Dock 点击）或正上方（底部 Dock 点击）
 class DockTrayPopupWindow {
 public:
     struct Callbacks {
@@ -30,17 +31,23 @@ public:
         std::function<void(const std::wstring& pinKey)> onTogglePinTrayApp;
         std::function<bool()> isTrayCollapsed;
         std::function<void()> onToggleTrayCollapsed;
+        std::function<void()> onBgAppQuit;
     };
+
+    enum class AnchorSource { MenuBar, Dock };
 
     DockTrayPopupWindow() = default;
     DockTrayPopupWindow(const DockTrayPopupWindow&) = delete;
     DockTrayPopupWindow& operator=(const DockTrayPopupWindow&) = delete;
     ~DockTrayPopupWindow();
 
-    void Initialize(HINSTANCE hInst, CompositionHost& host, GraphicsDevice& gfx, Callbacks callbacks);
-    void Toggle(int anchorScreenX, int anchorScreenY, bool dropFromTop, const Theme& theme, float dpiScale);
+    void Initialize(HINSTANCE hInst, CompositionHost& host, GraphicsDevice& gfx, Callbacks callbacks,
+                    ContextMenuWindow* contextMenu = nullptr);
+    void Toggle(int anchorScreenX, int anchorScreenY, bool dropFromTop, const Theme& theme, float dpiScale,
+                AnchorSource anchorSource = AnchorSource::Dock, int sideMode = -1);
     void Hide();
     bool IsVisible() const { return m_visible; }
+    bool IsDockAnchored() const { return m_visible && m_anchorSource == AnchorSource::Dock; }
     HWND Hwnd() const { return m_hwnd; }
 
 private:
@@ -61,12 +68,14 @@ private:
         size_t appIndex = 0;
         RectF cardRc{};
         RectF pinRc{};
+        RectF quitRc{};
     };
 
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
-    void RefreshIcons();
+    void RefreshIcons(bool useCacheFirst = false);
+    void ShowAppContextMenu(const BackgroundTrayApp& app, int screenX, int screenY);
     void RebuildVisibleTrayRects();
     float MaxListScrollDip() const;
     void StepPopAnim();
@@ -75,6 +84,7 @@ private:
     HWND m_hwnd = nullptr;
     GlassSurfaceWindow m_glass;
     Callbacks m_callbacks;
+    ContextMenuWindow* m_contextMenu = nullptr;
 
     winrt::com_ptr<IDWriteTextFormat> m_titleFmt;
     winrt::com_ptr<IDWriteTextFormat> m_itemFmt;
@@ -84,6 +94,8 @@ private:
     Theme m_theme{};
     float m_dpiScale = 1.0f;
     bool m_visible = false;
+    bool m_outsideGuardPrevDown = false;
+    AnchorSource m_anchorSource = AnchorSource::Dock;
     int m_targetLeftPx = 0;
     int m_targetTopPx = 0;
     bool m_popFromTop = false;
@@ -92,16 +104,20 @@ private:
     float m_scrollDip = 0.0f;
     int m_hoverTray = -1;
     bool m_hoverPin = false;
+    bool m_hoverQuit = false;
     int m_hoverTile = -1;
     bool m_hoverFooter = false;
     bool m_hoverRefresh = false;
     bool m_hoverCollapse = false;
+    bool m_hoverClose = false;
 
+    std::shared_ptr<std::atomic<bool>> m_asyncBusy = std::make_shared<std::atomic<bool>>(false);
     std::vector<BackgroundTrayApp> m_bgApps;
     std::vector<VisibleTrayHit> m_trayHits;
     std::vector<QuickTile> m_tiles;
     RectF m_rcCollapse{};
     RectF m_rcRefresh{};
+    RectF m_rcClose{};
     RectF m_rcFooter{};
     RectF m_rcListViewport{};
 };

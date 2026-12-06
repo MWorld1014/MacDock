@@ -6,9 +6,11 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "shell/IconExtractor.h"
+#include "shell/UniversalLyricsEngine.h"
 
 struct LyricLine {
     double timeSec = 0.0;
@@ -40,7 +42,7 @@ public:
     MediaSession();
     ~MediaSession();
 
-    void RequestRefresh();
+    void RequestRefresh(bool forceImmediate = false);
     MediaSnapshot Snapshot() const;
 
     void TogglePlayPause();
@@ -62,17 +64,25 @@ private:
         MediaSnapshot snapshot;
         std::wstring lastTrackKey;
         std::wstring fetchedTrackKey;
+        std::wstring liveDesktopLyric;
         std::vector<LyricLine> lyrics;
-        std::chrono::steady_clock::time_point posAnchor{};
-        double anchorPosSec = 0.0;
-        std::atomic<bool> refreshing{false};
+        universal_lyrics::AdaptiveTimelineTracker timelineTracker;
         std::atomic<bool> fetchingLyrics{false};
         std::atomic<bool> shuttingDown{false};
+        std::atomic<bool> forceRefresh{false};
+        std::atomic<bool> smtcSessionsDirty{true};
+        std::atomic<bool> smtcPropsDirty{true};
+        std::atomic<bool> smtcPlaybackDirty{true};
+        std::atomic<uint64_t> lastWakeRequestMs{0};
+        std::atomic<uint64_t> lastEventWakeMs{0};
+        HANDLE wakeEvent = nullptr;
     };
 
-    static void RefreshWorker(const std::shared_ptr<SharedState>& state);
+    static void PersistentWorkerMain(const std::shared_ptr<SharedState>& state);
     static void FetchLyricsWorker(const std::shared_ptr<SharedState>& state, std::wstring trackKey,
-                                  std::wstring title, std::wstring artist);
+                                  std::wstring title, std::wstring artist, std::wstring sourceApp,
+                                  double durationSec);
 
     std::shared_ptr<SharedState> m_state;
+    std::thread m_workerThread;
 };

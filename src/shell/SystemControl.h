@@ -16,6 +16,9 @@ struct WifiStateSnapshot {
     bool hasAdapter = false;
     bool radioOn = false;
     bool connected = false;
+    bool ethernetConnected = false;
+    bool locationPermissionDenied = false;
+    std::wstring ethernetName;
     std::wstring connectedSsid;
     int connectedSignal = 0;
     std::vector<WifiNetworkItem> networks;
@@ -35,6 +38,15 @@ struct BluetoothStateSnapshot {
     int connectedCount = 0;
     std::wstring primaryConnectedName;
     std::vector<BluetoothDeviceItem> devices;
+};
+
+struct HotspotStateSnapshot {
+    bool probed = false;
+    bool supported = false;
+    bool enabled = false;
+    bool transitioning = false;
+    int clientCount = 0;
+    std::wstring statusText;
 };
 
 struct DisplayModeOption {
@@ -71,7 +83,7 @@ bool SetNightShiftEnabled(bool enabled);
 bool IsNightShiftEnabled();
 bool SetTrueToneEnabled(bool enabled);
 bool IsTrueToneEnabled();
-bool SwitchDisplayMode(int width, int height, int refreshHz);
+bool SwitchDisplayMode(int width, int height, int refreshHz, HMONITOR monitor = nullptr);
 void RestoreGammaRamp();
 
 // ---- Wi-Fi ----
@@ -79,12 +91,19 @@ WifiStateSnapshot QueryWifiState();
 bool SetWifiRadioEnabled(bool on);
 bool TriggerWifiScan();
 bool ConnectWifiProfile(const std::wstring& ssid, const std::wstring& profileName,
-                        const std::wstring& optionalPassword = L"");
+                        const std::wstring& optionalPassword = L"",
+                        std::wstring* outError = nullptr);
 bool DisconnectWifi();
 
 // ---- 蓝牙 ----
 BluetoothStateSnapshot QueryBluetoothState();
+void RequestBluetoothRefresh(HWND notifyHwnd = nullptr, UINT notifyMsg = 0);
 bool SetBluetoothRadioEnabled(bool on);
+
+// ---- 电脑移动热点（个人热点 · WinRT NetworkOperatorTetheringManager 零阻塞异步引擎） ----
+HotspotStateSnapshot QueryHotspotState();
+void RequestHotspotRefresh(HWND notifyHwnd = nullptr, UINT notifyMsg = 0);
+void SetHotspotEnabledAsync(bool enable, HWND notifyHwnd = nullptr, UINT notifyMsg = 0);
 
 // ---- 桌面图标一键纯净隐藏/恢复 ----
 bool AreDesktopIconsVisible();

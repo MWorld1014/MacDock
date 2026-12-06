@@ -3,6 +3,7 @@
 #include "core/MathUtil.h"
 #include "render/CompositionHost.h"
 #include "render/GraphicsDevice.h"
+#include "render/LiquidGlass.h"
 #include "stage/StageSwitcherOverlay.h"
 
 #ifndef DWMWA_USE_HOSTBACKDROPBRUSH
@@ -73,9 +74,33 @@ void StageSwitcherOverlay::Step(const std::vector<TrackedApp>& apps, bool revers
     m_dpiScale = std::max(1.0f, dpiScale);
 
     std::vector<TrackedApp> list;
-    for (const auto& a : apps) {
-        if (!a.windows.empty()) list.push_back(a);
-        if (list.size() >= 8) break;
+    const HWND curFg = GetForegroundWindow();
+    int fgSrcIdx = -1;
+    for (size_t i = 0; i < apps.size(); ++i) {
+        const auto& a = apps[i];
+        if (a.windows.empty()) continue;
+        bool hasFg = false;
+        for (const auto& w : a.windows) {
+            if (w.foreground || (curFg && w.hwnd == curFg)) {
+                hasFg = true;
+                break;
+            }
+        }
+        if (hasFg) {
+            fgSrcIdx = static_cast<int>(i);
+            break;
+        }
+    }
+
+    // Item 6 / BUG-P2-26 修复：先在完整 apps 中定位前台应用并稳定置顶到 list[0]，
+    // 即使前台应用排在第 9+ 位也不丢失，杜绝无法切出或跳过 list[0]！
+    if (fgSrcIdx >= 0) {
+        list.push_back(apps[static_cast<size_t>(fgSrcIdx)]);
+    }
+    for (size_t i = 0; i < apps.size() && list.size() < 8; ++i) {
+        if (static_cast<int>(i) == fgSrcIdx) continue;
+        if (apps[i].windows.empty()) continue;
+        list.push_back(apps[i]);
     }
     if (list.empty()) return;
 
@@ -199,7 +224,6 @@ void StageSwitcherOverlay::Redraw() {
     const float wPx = m_glass.CardWidthPx();
     const float hPx = m_glass.CardHeightPx();
     const float rPx = std::round(20.0f * s);
-    const float line = std::max(1.0f, std::round(1.0f * s));
 
     m_glass.DrawForeground([&](ID2D1DeviceContext* ctx) {
         ctx->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
@@ -216,13 +240,7 @@ void StageSwitcherOverlay::Redraw() {
         sc.a *= 0.62f;
         ctx->CreateSolidColorBrush(sc, subB.put());
 
-        const float o = line * 0.5f;
-        ctx->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(o, o, wPx - o, hPx - o), rPx - o, rPx - o),
-                                  outerB.get(), line);
-        const float inn = line * 1.5f;
-        ctx->DrawRoundedRectangle(
-            D2D1::RoundedRect(D2D1::RectF(inn, inn, wPx - inn, hPx - inn), rPx - inn, rPx - inn),
-            innerB.get(), line);
+        LiquidGlass::DrawIos26LiquidGlassFrame(ctx, D2D1::RectF(0.0f, 0.0f, wPx, hPx), rPx, m_theme.dark, s);
 
         if (m_headerFmt) {
             const wchar_t* hdr = L"台前调度 · 应用组任务切换器";
@@ -235,10 +253,9 @@ void StageSwitcherOverlay::Redraw() {
             const bool sel = (static_cast<int>(i) == m_selectedIndex);
             const D2D1_RECT_F rc =
                 D2D1::RectF(c.xDip * s, c.yDip * s, (c.xDip + c.wDip) * s, (c.yDip + c.hDip) * s);
-            ctx->FillRoundedRectangle(D2D1::RoundedRect(rc, 12.0f * s, 12.0f * s),
-                                      sel ? selBg.get() : cardBg.get());
+            LiquidGlass::DrawGlassCard(ctx, rc, 13.0f * s, sel, m_theme.dark, s);
             if (sel) {
-                ctx->DrawRoundedRectangle(D2D1::RoundedRect(rc, 12.0f * s, 12.0f * s), accentB.get(),
+                ctx->DrawRoundedRectangle(D2D1::RoundedRect(rc, 13.0f * s, 13.0f * s), accentB.get(),
                                           2.2f * s);
             }
             if (m_titleFmt) {

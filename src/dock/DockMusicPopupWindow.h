@@ -6,6 +6,7 @@
 #include "app/Theme.h"
 #include "render/GlassSurfaceWindow.h"
 #include "shell/MediaSession.h"
+#include "shell/SystemAudio.h"
 
 class CompositionHost;
 class GraphicsDevice;
@@ -27,16 +28,24 @@ public:
 
     void Initialize(HINSTANCE hInst, CompositionHost& host, GraphicsDevice& gfx, MediaSession& media,
                     Callbacks callbacks);
-    void Show(int anchorScreenX, int anchorScreenY, const Theme& theme, float dpiScale);
+    void Show(int anchorScreenX, int anchorScreenY, const Theme& theme, float dpiScale, int sideMode = 0);
     void Hide();
     void ApplyTheme(const Theme& theme);
 
     bool IsVisible() const { return m_visible; }
-    bool IsPointerOver() const { return m_pointerOver; }
+    bool IsPointerOver() const {
+        if (!m_visible || !m_hwnd) return false;
+        POINT pt{};
+        RECT rc{};
+        if (GetCursorPos(&pt) && GetWindowRect(m_hwnd, &rc)) {
+            return PtInRect(&rc, pt) != FALSE;
+        }
+        return m_pointerOver;
+    }
     HWND Hwnd() const { return m_hwnd; }
 
 private:
-    enum class HitId { None, OpenPlayer, Prev, PlayPause, Next, Mute, VolumeBar };
+    enum class HitId { None, OpenPlayer, Prev, PlayPause, Next, Mute, VolumeBar, AudioDevicePill };
 
     struct RectF {
         float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
@@ -50,6 +59,7 @@ private:
 
     HitId HitTest(float lx, float ly) const;
     void UpdateVolumeFromX(float lx);
+    void CycleNextAudioOutputDevice();
     void Redraw();
 
     HWND m_hwnd = nullptr;
@@ -73,6 +83,7 @@ private:
     MediaSnapshot m_snap{};
     float m_volume = 0.6f;
     bool m_muted = false;
+    std::vector<AudioOutputDevice> m_audioDevices;
 
     RectF m_rcHeader{};
     RectF m_rcPrev{};
@@ -80,4 +91,5 @@ private:
     RectF m_rcNext{};
     RectF m_rcMute{};
     RectF m_rcVolBar{};
+    RectF m_rcAudioPill{};
 };

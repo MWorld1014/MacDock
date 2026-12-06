@@ -20,7 +20,7 @@ public:
 
     void Initialize(HINSTANCE hInst, CompositionHost& host, GraphicsDevice& gfx);
     void Show(const std::wstring& folderPath, const std::wstring& title, int anchorScreenX,
-              int anchorScreenY, const Theme& theme, float dpiScale);
+              int anchorScreenY, const Theme& theme, float dpiScale, int sideMode = 0);
     void Hide();
     bool IsVisible() const { return m_visible; }
 

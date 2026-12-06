@@ -1,19 +1,18 @@
 <div align="center">
 
-<img src="docs/images/og-cover.jpg" alt="MacDock v3.2 Banner" width="100%" />
+<img src="website/assets/v4-hero-studio.jpg" alt="MacDock v4.0.2 Banner" width="100%" />
 
-# MacDock v3.2 — Native C++20 iOS 26 Liquid Glass macOS Suite for Windows
+# MacDock v4.0.2 — Native C++20 Liquid Glass macOS Desktop Suite for Windows
 
-**Zero Electron · Zero WebView · ~1.5 MB Static Binary · 0.0% Idle CPU · 60–240 Hz Physical Springs**
+**Zero Electron · Zero WebView · ~4.8 MB Core Static Binary · Ultra-Low Idle Overhead · 60–240 Hz Physical Springs**
 
-[![Version](https://img.shields.io/badge/Release-v3.2.0-0A84FF?style=for-the-badge)](https://github.com/wanghcongcong-lulu/MacDock/releases/latest)
+[![Version](https://img.shields.io/badge/Release-v4.0.2-0A84FF?style=for-the-badge)](https://github.com/wanghcongcong-lulu/MacDock/releases/latest)
 [![Stars](https://img.shields.io/github/stars/wanghcongcong-lulu/MacDock?style=for-the-badge&color=FF9F0A)](https://github.com/wanghcongcong-lulu/MacDock/stargazers)
 [![OS](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-5E5CE6?style=for-the-badge)](https://macdock-win.pages.dev)
-[![Size](https://img.shields.io/badge/Core-1.48%20MB-30D158?style=for-the-badge)](#architecture--performance)
-[![Idle CPU](https://img.shields.io/badge/Idle%20CPU-0.0%25-30D158?style=for-the-badge)](#architecture--performance)
+[![Size](https://img.shields.io/badge/Core-4.8%20MB-30D158?style=for-the-badge)](#architecture--performance)
 [![License](https://img.shields.io/badge/License-MIT-BF5AF2?style=for-the-badge)](LICENSE)
 
-[🌐 Official Website & Live Web Demo](https://macdock-win.pages.dev) · [⬇️ GitHub Releases](https://github.com/wanghcongcong-lulu/MacDock/releases/latest) · [中文说明](README.md)
+[🌐 Official Website & Promo](https://macdock-win.pages.dev) · [⬇️ GitHub Releases](https://github.com/wanghcongcong-lulu/MacDock/releases/latest) · [📋 v4.0.2 Changelog](changelogs/CHANGELOG-v4.0.2.md) · [简体中文](README.md)
 
 > Created & maintained by **爱运动的Cc**
 
@@ -25,7 +24,29 @@
 
 Most desktop dock utilities for Windows are bloated Electron/WebView wrappers consuming hundreds of megabytes of RAM, causing micro-stutters in games, or patching risky system files.
 
-**MacDock** is written from the ground up in **pure native C++20** directly targeting **Win32, Direct3D 11, Direct2D 1.1, and Windows.UI.Composition** with a static CRT (`/MT`). It delivers a complete **macOS + iOS 26 Liquid Glass** experience on Windows 10/11 in a **~1.5 MB zero-dependency executable** that sleeps at **0.0% CPU** when idle and restores your Windows desktop **100% cleanly** upon exit.
+**MacDock v4.0.2** is written from the ground up in **pure native C++20** targeting **Win32, Direct3D 11, Direct2D 1.1, DirectWrite, and Windows.UI.Composition** with a static CRT (`/MT` + `/guard:cf`). Its core executable `MacDock.exe` is only **~4.8 MB** with zero external runtime dependencies, adapts natively to **60–240 Hz** displays, protects laptop dGPU `D3` sleep states, includes a self-hosted `--watchdog` anti-brick guard, and restores your Windows desktop **100% cleanly** upon exit.
+
+---
+
+## 🚀 What's New in v4.0.2
+
+- **Pure Liquid Glass Theme (`lume_liquid`) & Minimalist Apple Optical Installer**: Crystal-clear physical optical refraction rims, transparent floating spatial widgets, and a zero-UAC (`asInvoker`) installer with on-demand elevation and lossless settings preservation.
+- **Native Drag-to-Pin `.lnk`/UWP Resolution & Hot-Reload `compat_rules.json`**: Drag desktop shortcuts, UWP apps, or executables straight onto the Dock with real-time spring gap animations; automatically resolves underlying target paths & arguments so deleting desktop shortcuts never breaks pinned icons.
+- **Self-Hosted `--watchdog` Guard & Laptop dGPU `D3` Sleep Protection**: Instantly restores the native Windows taskbar and work area if the main process ever crashes or is force-terminated (saving `.dmp` + 200-line log snapshots); `CfgMgr32` power-state pre-checks guarantee zero PCIe wakeups while discrete GPUs sleep in `D2/D3`.
+- **Dynamic Island · Finder Live Network Monitor · 12 Spatial Widgets · Multi-Monitor Docks**: Synchronized lyrics & audio visualizer, per-process live bandwidth ranking in the top Finder bar, desktop organizer boxes, and secondary-monitor Docks.
+- **Full `/guard:cf` Hardening & Zero Default Global Hotkey Conflicts**: Ships with `0` global hotkeys and `0` low-level hooks enabled out of the box; customize or record any shortcut in Preferences.
+
+---
+
+## 📦 Download (Windows 10 1903+ / Windows 11 x64)
+
+| Edition | File | Size | SHA-256 |
+|---|---|---|---|
+| **Official Windows Installer (Recommended)** | `MacDock-Setup-4.0.2-x64.exe` | `20.16 MB` | `3450DD1418D519EAB4556F941557381731E2C4E8BAD44DEDB5251D3703365760` |
+| **Portable ZIP** | `MacDock-v4.0.2-win64-portable.zip` | `19.04 MB` | `A4052FFEF547644548726564DE2AC470EE495AD8F1C186A4C75E6705C521D018` |
+
+- 🌐 **Official Fast Mirror**: [https://macdock-win.pages.dev/#download](https://macdock-win.pages.dev/#download)
+- 📦 **GitHub Releases**: [https://github.com/wanghcongcong-lulu/MacDock/releases/tag/v4.0.2](https://github.com/wanghcongcong-lulu/MacDock/releases/tag/v4.0.2)
 
 ---
 
@@ -39,41 +60,13 @@ Most desktop dock utilities for Windows are bloated Electron/WebView wrappers co
 | :---: | :---: |
 | ![Dynamic Island](docs/images/dynamic-island-notif.jpg) | ![3D Stage Manager](docs/images/stage-manager-3d.jpg) |
 
-| Native VSync Genie Funnel Effect | Editable Right-Side Dock & 8 Interactive Widgets |
-| :---: | :---: |
-| ![Genie Effect](docs/images/genie-minimize.jpg) | ![Widgets & Dock Editing](docs/images/widgets-dock-edit.jpg) |
-
----
-
-## 🚀 Key Highlights (v3.2.0)
-
-- **iOS 26 Liquid Glass Aesthetic**: Real-time refractive frosted glass, optical specular rims, and spring-damped interactions across Dock, Menu Bar, Control Center, Notifications, and Widgets.
-- **Full-Color Background Tray with Collapse & Pinning**: Enumerates all background tray apps even when the Windows taskbar is hidden, renders crisp full-color icons, and lets you collapse overflow apps or pin favorites directly to the top bar.
-- **Dual-Form Dynamic Island (Capsule / MacBook Notch) + Top-Right Notifications**: Switch seamlessly between floating capsule and top-anchored MacBook notch with live audio spectrum and synced lyrics; intercepts native Windows bottom-right toasts and routes clean glass notifications to the top-right corner.
-- **Borderless 3D Stage Manager & VSync Genie Minimize**: Floating 3D-tilted live window cards on the left edge with app badges, plus a silky-smooth multi-strip Genie funnel minimize effect straight into the Dock.
-- **Fully Editable Dock & 5 Premium Themes**: Drag-to-reorder both app icons and right-side utility modules, puff-of-smoke removal, Gaussian fisheye zoom, built-in music capsule with synced lyrics, and crisp macOS squircle icon replacement.
-- **8 Interactive Desktop Widgets**: Analog Clock, Weather, Calendar, System Monitor, **Click-to-Type Sticky Note**, Battery Health, Spinning Vinyl Lyrics, and Pomodoro Timer.
-- **GPU-Cached Launchpad & Spotlight Calculator**: Instant app search (including Pinyin initials), right-click open location/uninstall, and `Alt + Q` Spotlight launcher with live math evaluation.
-- **Optional macOS Window Traffic Lights**: Adds top-left red/yellow/green window controls with 100% lossless restoration when toggled off or exited.
-
----
-
-## 📦 Download
-
-| Edition | File | Size | SHA-256 |
-|---|---|---|---|
-| **Windows Installer (Recommended)** | `MacDock-Setup-3.2.0-x64.exe` | `1.85 MB` | `C94EC7717A6328B5D7D6948F4E0947DC6EA8EBCEAB23D3F129A510849991D4C4` |
-| **Portable ZIP** | `MacDock-v3.2.0-win64-portable.zip` | `738 KB` | `DB4507D271ECD6A6D3FF2B9236644896DEDB1D2FCA595E7ACF1072BF0FC60BD0` |
-
-Direct fast mirror: **[https://macdock-win.pages.dev/#download](https://macdock-win.pages.dev/#download)**
-
 ---
 
 ## ⚡ Architecture & Performance
 
 ![Native C++20 Specs](docs/images/native-cpp-specs.jpg)
 
-- **Stack**: `C++20` · `Win32` · `Direct3D 11` · `Direct2D 1.1` · `DirectWrite` · `Windows.UI.Composition` · Static CRT (`/MT`)
+- **Stack**: `C++20` · `Win32` · `Direct3D 11` · `Direct2D 1.1` · `DirectWrite` · `Windows.UI.Composition` · Static CRT (`/MT` + `/guard:cf`)
 - **Zero external runtime DLLs** — runs immediately on stock Windows 10 (1903+) and Windows 11 x64.
 
 ---
@@ -83,15 +76,15 @@ Direct fast mirror: **[https://macdock-win.pages.dev/#download](https://macdock-
 Requirements: Windows 10/11 x64, Visual Studio 2022 (or Build Tools with Desktop C++ & Windows SDK), CMake 3.24+, Ninja.
 
 ```powershell
-# Clean Release build -> dist\MacDock.exe
+# Clean Release build + full unit test suite -> dist\MacDock.exe
 powershell -ExecutionPolicy Bypass -File .\build.ps1 -Clean
 
-# Build installer & portable archive -> dist\
-powershell -ExecutionPolicy Bypass -File .\package_release.ps1 -Version 3.2.0 -Clean
+# Build official installer + CFG/PE security audit -> dist\
+powershell -ExecutionPolicy Bypass -File .\package_release.ps1 -Version 4.0.2 -Clean
 ```
 
 ---
 
-## 📄 License
+## 📄 License & Third-Party Notices
 
-Released under the [MIT License](LICENSE). Copyright © 2026 **爱运动的Cc**.
+Core application released under the [MIT License](LICENSE); bundled standalone mirror helper tool licenses are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Copyright © 2026 **爱运动的Cc**.

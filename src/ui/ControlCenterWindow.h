@@ -2,10 +2,13 @@
 
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "app/Theme.h"
+#include "core/Spring.h"
 #include "render/GlassSurfaceWindow.h"
+#include "shell/IconExtractor.h"
 #include "shell/MediaSession.h"
 #include "shell/SystemAudio.h"
 #include "shell/SystemControl.h"
@@ -20,6 +23,7 @@ enum class ControlPanelMode {
     Display = 3,
     Sound = 4,
     Battery = 5,
+    NetSpeed = 6,
 };
 
 // 1:1 macOS Tahoe 液态玻璃（Liquid Glass）控制中心与应用内独立快捷面板（Wi-Fi / 蓝牙 / 显示器 / 声音 / 电池）：
@@ -32,8 +36,7 @@ public:
         bool smartHideEnabled = false;
         bool nativeTaskbarHidden = false;
         bool darkMode = true;
-        bool windowTrafficLightsEnabled = true;
-        bool dynamicIslandEnabled = true;
+        bool desktopBoxesEnabled = false;
         bool desktopWidgetsEnabled = false;
     };
 
@@ -41,8 +44,7 @@ public:
         std::function<void()> onToggleStageManager;
         std::function<void()> onToggleSmartHide;
         std::function<void()> onToggleNativeTaskbar;
-        std::function<void()> onToggleTrafficLights;
-        std::function<void()> onToggleDynamicIsland;
+        std::function<void()> onToggleDesktopBoxes;
         std::function<void()> onToggleDesktopWidgets;
         std::function<void()> onToggleDesktopIcons;
         std::function<void(bool dark)> onSetDarkMode;
@@ -65,6 +67,8 @@ public:
         ToggleMode(ControlPanelMode::Main, monitor, dpiScale, theme, state, -1);
     }
     void Hide();
+    void ReleaseSurfaces();
+    void RefreshBatteryState();
     bool IsVisible() const { return m_visible; }
     ControlPanelMode CurrentMode() const { return m_mode; }
 
@@ -89,8 +93,9 @@ private:
         MediaPlay,
         MediaNext,
         StageTile,
-        TrafficLightsOrb,
+        DesktopBoxesOrb,
         DesktopIconsOrb,
+        HotspotTile,
         DarkModeTile,
         NightShiftTile,
         IslandOrb,
@@ -108,11 +113,17 @@ private:
         WifiNetworkRow,
         WifiPwdConnect,
         WifiPwdCancel,
+        BluetoothDeviceRow,
         DisplayHzPill,
         DisplayResRow,
         SoundPresetMute,
         SoundPreset50,
         SoundPreset100,
+        AudioDeviceRow,
+        BatteryPowerSaverToggle,
+        OpenNetworkSettings,
+        OpenLocationSettings,
+        NetSpeedReset,
     };
 
     struct HitZone {
@@ -126,6 +137,8 @@ private:
 
     void ConfigurePanelSizeAndPosition();
     void RefreshLiveValues();
+    void ClampListScroll();
+    void SubmitWifiPassword();
     void RebuildZones();
     void Redraw();
     void DrawMainView(ID2D1DeviceContext* ctx, float s);
@@ -134,10 +147,12 @@ private:
     void DrawDisplayView(ID2D1DeviceContext* ctx, float s);
     void DrawSoundView(ID2D1DeviceContext* ctx, float s);
     void DrawBatteryView(ID2D1DeviceContext* ctx, float s);
+    void DrawNetSpeedView(ID2D1DeviceContext* ctx, float s);
     int HitTestIndex(float lx, float ly) const;
     void UpdateSlider(HitKind kind, float lx);
 
     HWND m_hwnd = nullptr;
+    GraphicsDevice* m_gfx = nullptr;
     MediaSession* m_media = nullptr;
     GlassSurfaceWindow m_glass;
     Callbacks m_callbacks;
@@ -149,6 +164,11 @@ private:
     winrt::com_ptr<IDWriteTextFormat> m_centerFmt;
     winrt::com_ptr<IDWriteTextFormat> m_rightFmt;
     winrt::com_ptr<IDWriteTextFormat> m_smallFmt;
+    winrt::com_ptr<IDWriteTextFormat> m_appleHeaderFmt;
+    winrt::com_ptr<IDWriteTextFormat> m_appleSpeedFmt;
+    winrt::com_ptr<IDWriteTextFormat> m_appleTitleFmt;
+    winrt::com_ptr<IDWriteTextFormat> m_appleSubFmt;
+    winrt::com_ptr<IDWriteTextFormat> m_appleRightFmt;
 
     HMONITOR m_monitor = nullptr;
     float m_dpiScale = 1.0f;
@@ -163,9 +183,14 @@ private:
 
     WifiStateSnapshot m_wifi{};
     BluetoothStateSnapshot m_bt{};
+    HotspotStateSnapshot m_hotspot{};
     DisplayStateSnapshot m_display{};
     BatteryInfo m_battery{};
     MediaSnapshot m_mediaSnap{};
+    AppNetworkUsageSnapshot m_netUsage{};
+    std::unordered_map<std::wstring, IconBitmap> m_netAppIcons;
+    std::vector<AudioOutputDevice> m_audioDevices;
+    std::wstring m_defaultAudioName;
     float m_volume = 0.6f;
     bool m_muted = false;
     bool m_desktopIconsVisible = true;

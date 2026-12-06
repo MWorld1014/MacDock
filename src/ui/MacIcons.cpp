@@ -64,6 +64,35 @@ void MacIcons::DrawWifi(ID2D1DeviceContext* ctx, float cx, float cy, float sizeP
     }
 }
 
+void MacIcons::DrawEthernetNetwork(ID2D1DeviceContext* ctx, float cx, float cy, float sizePx,
+                                   ID2D1Brush* activeBrush, ID2D1Brush* dimBrush, bool disconnected) {
+    auto stroke = MakeRoundStroke(ctx);
+    const float u = sizePx / 18.0f;
+    const float r = 6.6f * u;
+    const float sw = std::max(1.15f, 1.38f * u);
+    const float thinSw = std::max(1.0f, 1.15f * u);
+    ID2D1Brush* b = disconnected ? dimBrush : activeBrush;
+
+    // 外轮廓正圆
+    ctx->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r), b, sw, stroke.get());
+    // 中央经线椭圆
+    ctx->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r * 0.48f, r), b, thinSw, stroke.get());
+    // 赤道水平线
+    ctx->DrawLine(D2D1::Point2F(cx - r, cy), D2D1::Point2F(cx + r, cy), b, thinSw, stroke.get());
+    // 上下纬线弦
+    const float latY = r * 0.50f;
+    const float latHalfW = r * 0.86f;
+    ctx->DrawLine(D2D1::Point2F(cx - latHalfW, cy - latY), D2D1::Point2F(cx + latHalfW, cy - latY), b,
+                  thinSw * 0.92f, stroke.get());
+    ctx->DrawLine(D2D1::Point2F(cx - latHalfW, cy + latY), D2D1::Point2F(cx + latHalfW, cy + latY), b,
+                  thinSw * 0.92f, stroke.get());
+
+    if (disconnected) {
+        ctx->DrawLine(D2D1::Point2F(cx - 6.8f * u, cy - 6.2f * u),
+                      D2D1::Point2F(cx + 6.8f * u, cy + 6.2f * u), activeBrush, sw, stroke.get());
+    }
+}
+
 void MacIcons::DrawBluetooth(ID2D1DeviceContext* ctx, float cx, float cy, float sizePx, ID2D1Brush* brush,
                              bool disabled) {
     winrt::com_ptr<ID2D1Factory> fac;
@@ -435,5 +464,47 @@ void MacIcons::DrawDeviceIcon(ID2D1DeviceContext* ctx, float cx, float cy, float
         ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy + 4.4f * u), 0.9f * u, 0.9f * u), brush);
     } else {
         DrawBluetooth(ctx, cx, cy, sizePx, brush, false);
+    }
+}
+
+void MacIcons::DrawPersonalHotspot(ID2D1DeviceContext* ctx, float cx, float cy, float sizePx, ID2D1Brush* brush) {
+    auto stroke = MakeRoundStroke(ctx);
+    const float u = sizePx / 18.0f;
+    const float sw = std::max(1.3f, 1.65f * u);
+    const float r = 3.8f * u;
+    const float dx = 2.45f * u;
+    // 左环与右环采用 Apple SF Symbol 互扣双环（在交点处留微小缺口增强互锁立体感）
+    DrawCircularArc(ctx, cx - dx, cy, r, 24.0f, 336.0f, brush, sw, stroke.get());
+    DrawCircularArc(ctx, cx + dx, cy, r, -156.0f, 156.0f, brush, sw, stroke.get());
+}
+
+void MacIcons::DrawExternalDrive(ID2D1DeviceContext* ctx, float cx, float cy, float sizePx, ID2D1Brush* brush,
+                                 ID2D1Brush* accentBrush) {
+    if (!ctx || !brush) return;
+    const float u = sizePx / 18.0f;
+    // 顶部经典 macOS 弹出三角 ⏏（圆润视觉平衡）
+    winrt::com_ptr<ID2D1Factory> factory;
+    ctx->GetFactory(factory.put());
+    if (factory) {
+        winrt::com_ptr<ID2D1PathGeometry> tri;
+        if (SUCCEEDED(factory->CreatePathGeometry(tri.put())) && tri) {
+            winrt::com_ptr<ID2D1GeometrySink> sink;
+            if (SUCCEEDED(tri->Open(sink.put())) && sink) {
+                sink->BeginFigure(D2D1::Point2F(cx, cy - 6.6f * u), D2D1_FIGURE_BEGIN_FILLED);
+                sink->AddLine(D2D1::Point2F(cx + 5.8f * u, cy - 0.6f * u));
+                sink->AddLine(D2D1::Point2F(cx - 5.8f * u, cy - 0.6f * u));
+                sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink->Close();
+                ctx->FillGeometry(tri.get(), brush);
+            }
+        }
+    }
+    // 底部外接存储盘身横条（含微圆角与右下状态指示微点，贴合 macOS 外接驱动器 + 弹出图标语义）
+    const D2D1_RECT_F baseRc =
+        D2D1::RectF(cx - 6.2f * u, cy + 1.8f * u, cx + 6.2f * u, cy + 5.6f * u);
+    ctx->FillRoundedRectangle(D2D1::RoundedRect(baseRc, 1.4f * u, 1.4f * u), brush);
+    if (accentBrush) {
+        ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 3.8f * u, cy + 3.7f * u), 0.9f * u, 0.9f * u),
+                         accentBrush);
     }
 }

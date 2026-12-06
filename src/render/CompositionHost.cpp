@@ -53,6 +53,15 @@ wuc::CompositionDrawingSurface CompositionHost::CreateDrawingSurface(int width, 
                                                   DirectXAlphaMode::Premultiplied);
 }
 
+wuc::ICompositionSurface CompositionHost::CreateSurfaceForSwapChain(IUnknown* swapChain) {
+    if (!m_compositor || !swapChain) return nullptr;
+    wuc::ICompositionSurface surface{nullptr};
+    const auto interop = m_compositor.as<abi::ICompositorInterop>();
+    winrt::check_hresult(interop->CreateCompositionSurfaceForSwapChain(
+        swapChain, reinterpret_cast<abi::ICompositionSurface**>(winrt::put_abi(surface))));
+    return surface;
+}
+
 bool CompositionHost::Upload(const wuc::CompositionDrawingSurface& surface, int width, int height,
                              const void* bgra) {
     return Draw(surface, width, height, [&](ID2D1DeviceContext* ctx) {

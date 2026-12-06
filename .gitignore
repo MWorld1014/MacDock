@@ -17,11 +17,19 @@ out/
 dist/
 promo/*.mp4
 promo/*.wav
+promo/renderer_v34/*.exe
+promo/renderer_v34/*.obj
+promo/renderer_v34/*.jpg
+promo/renderer_v34/*.bat
+promo/renderer_v34/real_icons/
+promo/renderer_v34/preview_frames/
 website/downloads/*.exe
 website/downloads/*.zip
 website/assets/*.mp4
 
-# Private local notes
+# Private local notes & internal agent workspace memory
+GEMINI.md
+docs/HANDOFF_*.md
 闲鱼售卖文案_*.md
 *.bak
 .DS_Store

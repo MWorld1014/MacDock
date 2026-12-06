@@ -4,6 +4,8 @@
 #include <unordered_map>
 #include <vector>
 
+inline constexpr wchar_t kMacDockVersionStr[] = L"4.0.2";
+
 struct DockItemConfig {
     std::wstring name;
     std::wstring target;      // .exe / .lnk / shell:AppsFolder\... / 文件夹 / ms-settings: 等
@@ -12,17 +14,55 @@ struct DockItemConfig {
 };
 
 struct WidgetConfig {
-    std::wstring id;          // 唯一标识（如 "clock_1", "weather_1", "calendar_1", "sysmon_1", "note_1", "battery_1", "music_1", "pomodoro_1"）
-    std::wstring type;        // "clock" | "weather" | "calendar" | "sysmon" | "note" | "battery" | "music" | "pomodoro"
+    std::wstring id;          // 唯一标识（如 "clock_1", "weather_1", "ai_1" 等）
+    std::wstring type;        // "clock" | "weather" | "calendar" | "sysmon" | "note" | "battery" | "music" | "pomodoro" | "ai"
     float x = 40.0f;          // 桌面坐标 X（DIP）
     float y = 56.0f;          // 桌面坐标 Y（DIP）
     bool enabled = true;
+    bool transparent = false; // 独立开启单组件透明显示（无底色纯透悬浮）
+    std::wstring stackId;     // 非空且相同时合并为一个可滚轮翻页的桌面组件堆叠卡片
+    int stackOrder = 0;       // 堆叠组内顺序
+};
+
+struct DesktopBoxConfig {
+    std::wstring id;                   // 唯一标识（如 "box_work", "box_docs"）
+    std::wstring title;                // 收纳框名称（对应 %USERPROFILE%\Desktop\<title> 真实子目录）
+    std::wstring accent = L"auto";     // "auto" | "blue" | "purple" | "green" | "amber"
+    float x = 76.0f;                   // 桌面坐标 X（DIP）
+    float y = 68.0f;                   // 桌面坐标 Y（DIP）
+    float width = 280.0f;              // 与桌面小组件统一的标准默认宽度（支持自由拉伸）
+    float height = 236.0f;             // 可像小组件一样自由拉伸的高度（DIP）
+    bool collapsed = false;            // 双击标题栏卷起折叠状态
+    bool enabled = true;
+};
+
+struct AiQuotaProviderConfig {
+    std::wstring id;              // "doubao" | "chatgpt" | "deepseek" | "workbuddy" | "codex" | "claude" | "gemini"
+    std::wstring name;            // 显示名称
+    std::wstring endpoint;        // API Base URL（支持 DeepSeek / OpenAI / OneAPI / NewAPI 等，留空为本地额度账本）
+    std::wstring apiKey;          // Bearer API Key（可选）
+    double totalQuota = 100.0;    // 总额度
+    double usedQuota = 0.0;       // 已用额度
+    std::wstring unit = L"$";     // 单位："¥" | "$" | "M Tok"
+    bool enabled = false;
+    std::wstring apiKeyRawDpapi;  // 解密失败时保留原 dpapi: 密文，避免自动 Save() 覆盖清空
+};
+
+struct EmailAccountConfig {
+    std::wstring id;                // 唯一标识（如 "mail_1"）
+    std::wstring address;           // 邮箱地址（如 xxx@qq.com / xxx@163.com / xxx@gmail.com）
+    std::wstring imapHost;          // IMAP 服务器地址（留空自动识别）
+    int imapPort = 993;             // IMAP SSL 端口（默认 993）
+    std::wstring authCode;          // 邮箱 IMAP 授权码 / 应用专用密码
+    bool enabled = true;            // 是否启用该邮箱的新邮件轮询
+    bool confirmed = true;          // 是否已完成二次确认绑定
+    std::wstring authCodeRawDpapi;  // 解密失败时保留原 dpapi: 密文，避免自动 Save() 覆盖清空
 };
 
 struct DockConfig {
-    int configVersion = 4;
+    int configVersion = 11;
 
-    // ---- Dock 外观、美化主题与缩放 ----
+    // ---- Dock 外观、毛玻璃透明控制与缩放 ----
     float iconSize = 48.0f;           // 基础图标尺寸（DIP）
     float magnification = 1.65f;      // 鱼眼最大放大倍率（1.0 ~ 2.4）
     float sigmaIcons = 1.45f;         // 高斯影响半径（单位：图标槽位）
@@ -30,82 +70,199 @@ struct DockConfig {
     float paddingX = 12.0f;           // 底托左右内边距（DIP）
     float paddingY = 7.0f;            // 底托上下内边距（DIP）
     float bottomMargin = 10.0f;       // 距屏幕边缘距离（DIP）
-    float cornerRadius = 17.0f;       // 底托圆角（DIP）
-    float blurRadius = 28.0f;         // 毛玻璃高斯模糊半径（DIP）
-    float glassOpacity = 0.34f;       // 毛玻璃着底透明度（0.15 ~ 0.90）
+    float cornerRadius = 18.0f;       // 底托圆角（DIP）
+    float blurRadius = 30.0f;         // 毛玻璃高斯模糊半径（DIP）
+    float glassOpacity = 0.22f;       // 毛玻璃底色浓度（0.00 纯透毛玻璃 ~ 0.92 浓郁磨砂）
     float springResponse = 0.20f;     // 弹簧响应周期（秒）
     float springDamping = 0.82f;      // 弹簧阻尼比
     float separatorWidth = 14.0f;     // 分割线占位宽度（DIP）
     float tooltipDelayMs = 110.0f;    // 悬停气泡弹出延迟（毫秒）
-    float hideRevealDelayMs = 120.0f; // 智能隐藏触底唤出延迟（毫秒）
+    float hideRevealDelayMs = 120.0f; // 自动隐藏触边唤出延迟（毫秒）
 
-    std::wstring dockTheme = L"sequoia_glass";  // "sequoia_glass" | "obsidian_noir" | "pearl_frost" | "aurora_neon" | "minimal_float"
+    bool dockGlassEnabled = true;               // 开启程序坞实时毛玻璃透明效果（关闭则为实色底托）
+    std::wstring dockTheme = L"sequoia_glass";  // "sequoia_glass" | "lume_liquid" | "obsidian_noir" | "pearl_frost" | "aurora_neon" | "minimal_float"
+    std::wstring dockTintStyle = L"ice_crystal";// "ice_crystal" (冰晶亮透，绝不发黑) | "auto" | "frost_white" | "ocean_cyan" | "rose_quartz" | "obsidian_dark"
     std::wstring indicatorStyle = L"dot";       // "dot" | "pill" | "none"
     bool useMacSystemIcons = true;              // 将 Windows 系统内置图标自动替换为 1:1 macOS 原生高清图标
 
-    // ---- Dock 位置与任务栏联动 ----
-    std::wstring dockPosition = L"bottom";  // "bottom" | "left" | "right"
-    bool followMouseMonitor = false;        // 多显示器随鼠标切换显示屏幕
+    // ---- Dock 位置、多显示器策略、工作区预留与任务栏联动 ----
+    std::wstring dockPosition = L"bottom";  // "bottom" | "left" | "right" | "top"
+    std::wstring dockMonitorMode = L"all";  // 默认开启主副屏都显示："primary" (仅主屏) | "secondary" (仅副屏) | "all" (主副屏都显示)
+    bool followMouseMonitor = false;        // 旧版字段（兼容迁移，不再跨屏重排跳动）
     std::wstring taskbarMode = L"hide";     // "keep" | "hide" | "appbar"
+    bool dockReserveWorkArea = true;        // 默认开启：为程序坞预留边缘工作区（防止浏览器最大化被遮挡）
 
-    // ---- Dock 内置入口与关联音乐播放器 ----
-    bool showLaunchpadIcon = true;    // 左侧固定「启动台」入口（展示全部应用并支持固定/取消固定/卸载）
-    bool showDockMusic = true;        // Dock 整合音乐播放与实时歌词（点击调起音乐软件，悬停弹出控制卡片）
-    std::wstring preferredMusicApp;       // 点击 Dock 音乐图标调起的音乐软件路径（空则自动识别网易云音乐/当前播放器）
-    std::wstring preferredMusicAppName;   // 关联音乐软件友好名称
-    bool showDockTray = true;         // Dock 右侧系统托盘入口
-    bool showDockPower = true;        // Dock 右侧关机/重启/睡眠/锁屏电源中心入口
-    bool showRecycleBin = true;       // 右侧显示系统回收站
-    bool showDownloadsStack = true;   // 右侧显示「下载」文件夹堆栈
-    std::wstring downloadsStackPath;  // 自定义右侧堆栈文件夹路径（空则默认系统“下载”目录）
-    std::wstring downloadsStackName;  // 自定义右侧堆栈显示名称（空则默认“下载”）
-    std::vector<std::wstring> rightModules = {L"music", L"downloads", L"tray", L"power", L"trash"};
-    std::unordered_map<std::wstring, std::wstring> moduleCustomIcons;  // 右侧模块自定义图标映射（id -> path）
-    bool showRunningUnpinned = true;  // 分割线右侧显示未固定运行中应用
-    bool enableBounce = true;         // 点击启动弹性跳动动画
-    bool enableTooltip = true;        // 悬停毛玻璃气泡提示
-    bool enableWindowPreview = true;  // 悬停运行中应用弹出 DWM 实时缩略图预览
-    bool enableMinimizeAnim = true;   // 窗口最小化/恢复动效与右侧缩略图管理
-    bool smartHide = false;           // 智能隐藏（有窗口遮挡边缘时自动滑出）
-    bool hideOnFullscreen = true;     // 全屏游戏/视频自动隐藏
+    // ---- Dock 内置入口与音乐播放器自由外观搭配 ----
+    bool showLaunchpadIcon = true;          // 左侧固定「启动台」入口
+    bool showDockMusic = true;              // Dock 整合音乐播放与实时歌词
+    std::wstring preferredMusicApp;         // 点击 Dock 音乐图标调起的音乐软件路径
+    std::wstring preferredMusicAppName;     // 关联音乐软件友好名称
+    std::wstring musicSkin = L"frosted_glass"; // "frosted_glass" | "obsidian" | "album_tint" | "aurora" | "minimal_icon"
+    std::wstring musicAccent = L"cyan";        // "cyan" | "emerald" | "pink" | "gold" | "white"
+    std::wstring musicSizeMode = L"standard";  // "compact" | "standard" | "wide"
+    bool musicShowLyrics = true;               // 显示实时同步歌词（关闭则显示歌手/来源）
+    bool musicShowEqualizer = true;            // 显示右侧动态音频律动柱
 
-    // ---- 灵动岛（Dynamic Island：胶囊 / 刘海屏 + 可选通知接管）----
-    bool dynamicIslandEnabled = true;        // 启用顶部灵动岛
-    std::wstring islandStyle = L"capsule";   // "capsule" (灵动胶囊) | "notch" (MacBook 刘海屏)
-    bool islandNotifications = false;        // 开启后系统通知仅从灵动岛弹出；默认关闭以从右上角任务栏弹出
+    bool showDockIPhoneMirror = true;       // Dock 右侧显示「iPhone 镜像」入口
+    bool showDockTray = true;               // Dock 右侧系统托盘入口
+    bool showDockPower = true;              // Dock 右侧电源中心入口
+    bool showDockClock = true;              // Dock 右侧时间与日期模块（点击查看含农历日历）
+    bool showRecycleBin = true;             // 右侧显示系统回收站
+    bool showDownloadsStack = true;         // 右侧显示「下载」文件夹堆栈
+    std::wstring downloadsStackPath;        // 自定义右侧堆栈文件夹路径
+    std::wstring downloadsStackName;        // 自定义右侧堆栈显示名称
+    std::vector<std::wstring> rightModules = {L"music", L"iphone", L"downloads", L"tray", L"power", L"clock", L"trash"};
+    std::unordered_map<std::wstring, std::wstring> moduleCustomIcons;
+    bool showRunningUnpinned = true;        // 默认开启：打开未固定在 Dock 的软件自动显示在程序坞右侧运行区
+    bool enableIconReflections = true;      // 启用程序坞图标底部玻璃镜面倒影
+    bool enableBounce = true;               // 点击启动弹性跳动动画
+    bool attentionBounce = true;            // 默认开启：后台应用来新消息时轻巧跳动提醒（配合右上角持久数字角标）
+    bool enableTooltip = true;              // 悬停毛玻璃气泡提示
+    bool enableWindowPreview = true;        // 悬停运行中应用弹出 DWM 实时缩略图预览
+    bool enableMinimizeAnim = true;         // 窗口最小化/恢复神奇沙漏动效
+    bool enableRestoreAnim = true;          // 窗口从 Dock 恢复时播放神奇沙漏反向吐出动画
+    bool minimizeToAppIcon = true;          // 默认开启：将窗口直接最小化到其应用程序图标（零重复图标；关闭后则在右侧单独显示最小化卡片）
+    float genieDurationSec = 0.52f;         // 神奇沙漏吸入/吐出动画时长（秒，0.20~1.20，可自由调节）
+    bool smartHide = false;                 // 智能隐藏（有窗口遮挡边缘时自动滑出）
+    bool alwaysAutoHide = false;            // 总是自动隐藏（离开即收起，类似 MyDock）
+    bool hideOnMaximized = false;           // 默认关闭：打开任意窗口最大化时同时自动隐藏 Dock 栏与顶部菜单栏（贴边随时滑出）
+    bool dockHideOnMaximized = false;       // 默认关闭：窗口最大化时仅自动隐藏 Dock 栏，保持顶部 Finder 菜单栏常驻并预留顶栏工作区
+    bool hideOnFullscreen = true;           // 全屏游戏/视频自动隐藏
 
-    // ---- 台前调度（Stage Manager）、窗口红黄绿控制与 Alt+Tab 替代 ----
-    bool macWindowTrafficLights = true;     // 为系统与应用窗口启用左上角 macOS 红黄绿按钮并隐藏右侧原生 - □ ×
+    // ---- 7 大 AI 额度管家 + 多邮箱确认绑定 + 微信提醒（灵动岛 UI 已在 v3.4.4 正式下线移除）----
+    bool dynamicIslandEnabled = false;       // 已下线移除顶部灵动岛
+    std::wstring islandStyle = L"capsule";
+    bool islandNotifications = false;
+    bool islandAutoCollapse = true;
+    bool islandAutoLineMode = true;          // 无消息且未播放音乐，或进入游戏/全屏时自动收缩为屏幕顶部细微光线
+    float islandIdleCollapseSec = 5.0f;
+    bool islandWeChatAlert = true;           // 微信后台新消息右上角与程序坞即时提醒
+    float aiLowQuotaWarnPct = 15.0f;         // AI 剩余额度低于该百分比时触发提醒
+    std::vector<AiQuotaProviderConfig> aiProviders;
+
+    bool emailEnabled = false;               // 启用多邮箱 IMAP 新邮件检测提醒
+    std::vector<EmailAccountConfig> emailAccounts;
+    // 兼容旧版单邮箱字段迁移
+    std::wstring emailAddress;
+    std::wstring emailImapHost;
+    int emailImapPort = 993;
+    std::wstring emailAuthCode;
+    std::wstring emailAuthCodeRawDpapi;
+
+    // ---- 台前调度与 Alt+Tab 替代（已按稳定性审计下线 Beta 窗口三色遮罩）----
     bool stageManagerEnabled = false;       // 台前调度左侧缩略图条
     bool stageManagerAutoHide = true;       // 台前调度贴边/最大化自动隐藏
     int stageManagerMaxGroups = 5;          // 台前调度左侧最多显示应用组数（3 ~ 7）
-    bool replaceAltTabWithStage = false;    // 以台前调度任务切换器替代原生 Alt+Tab（可随时一键恢复原生）
-    std::wstring stageSwitcherHotkey = L"alt+tab";  // "alt+tab" | "ctrl+alt+tab" | "alt+q" | "ctrl+alt+s"
+    bool replaceAltTabWithStage = false;    // 以台前调度任务切换器替代原生 Alt+Tab
+    std::wstring stageSwitcherHotkey = L"alt+tab";
 
-    // ---- 顶部菜单栏、后台托盘固定/收缩与自有通知中心 ----
-    bool menuBarEnabled = true;             // 顶部 macOS 毛玻璃菜单栏（展示当前账户头像与原色后台应用图标）
-    bool menuBarReserveTop = false;         // 菜单栏通过 AppBar 预留顶部 28px 工作区
-    bool menuBarTrayCollapsed = false;      // 顶部菜单栏后台应用收缩状态（收缩时仅展示固定项）
-    std::vector<std::wstring> pinnedTrayApps;  // 固定在顶部菜单栏的后台应用标识（小写 exe 文件名或规范路径）
-    bool showNotificationBanners = true;    // MacDock 自有右上角液态玻璃通知横幅弹窗
-    bool suppressNativeToast = true;        // 拦截并隐藏 Windows 原生右下角通知弹窗，统一由 MacDock 接管
+    // ---- Finder 毛玻璃菜单栏（支持全透 / 自动吸取全屏页面顶色 / 自动隐藏 / 尺寸缩放 / 上左右贴边）与通知接管 ----
+    bool menuBarEnabled = true;             // 启用 macOS 透明毛玻璃菜单栏
+    bool menuBarAutoHide = false;           // Finder 栏自动隐藏（平时贴边收起，鼠标触边自动滑出）
+    bool menuBarReserveTop = true;          // 默认开启：菜单栏常驻时通过 AppBar 预留边缘工作区
+    std::wstring menuBarStyle = L"adaptive";// "adaptive" (桌面全透+最大化自动跟色) | "transparent" | "glass"
+    float menuBarOpacity = 0.16f;           // 毛玻璃菜单栏透明度浓度（0.00 ~ 0.85，支持 1% 精细无断层调节）
+    float menuBarScale = 1.0f;              // Finder 栏整体尺寸缩放倍率（0.80 紧凑 ~ 1.45 醒目，默认 1.0 = 28 DIP）
+    std::wstring menuBarPosition = L"top";  // "top" | "left" | "right"（支持自由固定在屏幕顶部或左右两侧）
+    bool menuBarTrayCollapsed = false;      // 菜单栏后台应用收缩状态
+    std::vector<std::wstring> pinnedTrayApps;
+    std::vector<std::wstring> menuBarHiddenItems;  // 用户选择隐藏的 Finder 菜单栏右侧系统图标键（如 wifi/bluetooth/display/volume/battery/search/control_center/tray_quick/clock）
+    bool showNotificationBanners = true;    // MacDock 右上角液态玻璃通知横幅弹窗
+    bool suppressNativeToast = true;        // 拦截隐藏 Windows 原生右下角通知弹窗
+    bool relocateThirdPartyPopups = true;   // 将抖音/QQ/微信等第三方右下角消息卡片自动迁移至右上角并闪烁 Dock
+    bool notificationDndEnabled = false;    // 通知免打扰模式（静默所有弹窗与提示音）
+    bool notificationQuietHoursEnabled = false; // 定时静默时段开关
+    int notificationQuietStartMin = 22 * 60;    // 静默时段开始（0~1439，默认 22:00）
+    int notificationQuietEndMin = 8 * 60;       // 静默时段结束（0~1439，默认 08:00）
+    std::vector<std::wstring> notificationMutedApps; // 按应用静默黑名单（如坚果云等不再弹出通知）
+    bool gameModeAutoDetect = true;         // 游戏模式：自动识别 LOL 等全屏/大型游戏，屏蔽弹窗、热角与快捷键防意外切回桌面
+    std::vector<std::wstring> gameModeApps; // 游戏模式自定义名单（exe 进程名，挂在前台时默认强制隐藏 Dock 栏）
 
-    // ---- 多桌面小组件系统（8 款 macOS 桌面组件）----
-    bool desktopWidgetsEnabled = false;     // 桌面小组件总开关
-    std::wstring weatherCity;               // 天气小组件城市（空为自动定位）
-    std::vector<WidgetConfig> widgets;      // 可自由添加/移除/拖拽的桌面小组件列表
-    std::wstring quickNote;                 // 快捷便签内容（桌面便签小组件直接点击编辑，与通知中心实时同步）
+    // ---- 超清壁纸引擎（含实时动态壁纸 + 在线动漫/人物/风景壁纸 + 仅轮播勾选壁纸）----
+    std::wstring wallpaperMode = L"off";    // "off" | "fixed" | "rotate"
+    int wallpaperIndex = 0;
+    std::wstring fixedWallpaperPath;
+    int wallpaperRotateMinutes = 30;
+    std::wstring customWallpaperDir;
+    bool wallpaperRotateSelectionCustom = false;
+    std::vector<std::wstring> wallpaperRotateSelectedIds;
 
-    // ---- 快捷键与热角 ----
-    bool enableGlobalHotkeys = true;                // macOS 全局快捷键总开关
-    std::wstring launchpadHotkey = L"alt+space";    // 启动台快捷键："alt+space" | "ctrl+alt+l" | "alt+a" | "ctrl+shift+space" | "f4"
-    std::wstring spotlightHotkey = L"alt+q";        // Spotlight 聚焦搜索快捷键："alt+q" | "ctrl+alt+f" | "alt+s"
-    bool enableHotCorners = false;                  // 屏幕热角（左上角 Mission Control / 右上角启动台）
+    // ---- 三生态手机屏幕镜像（iPhone AirPlay + 安卓 scrcpy + 鸿蒙 HarmonyOS 投屏）----
+    std::wstring phoneMirrorTab = L"iphone";// "iphone" | "android" | "harmony"
+    std::wstring iphoneMirrorName = L"MacDock AirPlay";
+    std::wstring iphoneMirrorMode = L"quality";  // "quality" | "balanced" | "performance"
+    bool iphoneMirrorAutoCrop = false;      // 默认关闭自动裁剪：竖屏保留完整长手机页面，仅横屏适配横向显示
+    bool iphoneMirrorAutoFold = true;       // 手机投屏连接上屏时自动将控制框折叠为精简悬浮条
+    std::wstring androidMirrorMode = L"quality"; // "quality" (120fps) | "balanced" (60fps) | "performance"
+    std::wstring androidWirelessAddr;       // 最近使用的安卓无线投屏 IP:端口
+    bool androidTurnScreenOff = false;      // 安卓投屏时手机自动息屏省电
+    bool androidStayOnTop = false;          // 安卓投屏窗口始终置顶
+    std::wstring harmonyMirrorMode = L"quality"; // 鸿蒙 2/3/4 触控投屏画质档位
+    std::wstring harmonyWirelessAddr;       // 鸿蒙无线调试 IP:端口
+    bool harmonyTurnScreenOff = false;      // 鸿蒙投屏时手机自动息屏省电
+    bool harmonyStayOnTop = false;          // 鸿蒙投屏窗口始终置顶
+
+    // ---- 桌面图标隐藏状态持久化（防止电脑或 Explorer 重启后自动还原）----
+    bool hideDesktopIcons = false;
+
+    // ---- 多桌面小组件系统（12 款，支持透明显示与纯液态玻璃）与桌面文件夹收纳框（支持自由调整大小与安全删除）----
+    bool desktopWidgetsEnabled = false;
+    bool widgetTransparent = false;         // 全局开启小组件透明无底色显示
+    float widgetOpacity = 0.36f;            // 小组件玻璃底色浓度（0.00 纯透无底色 ~ 0.85 浓郁磨砂）
+    bool desktopBoxesEnabled = false;
+    std::vector<DesktopBoxConfig> desktopBoxes;
+    std::wstring weatherCity;
+    std::vector<WidgetConfig> widgets;
+    std::wstring quickNote;
+    std::wstring docWidgetFolderPath;       // 文档映射小组件绑定的文件夹路径（留空默认映射用户「文档」目录）
+
+    // ---- 启动台（iOS 26 透明液态玻璃框 · 可选双栏 · 分类 · 自定义移除图标）、苹果字体引擎、快捷键与热角 ----
+    bool launchpadWindowed = true;          // 默认开启：iOS 26 / macOS Tahoe 悬浮透明液态玻璃启动台框
+    bool launchpadDualPane = false;         // 默认关闭：开启后左侧展示常用应用，右侧展示全部应用
+    bool launchpadHideAppNames = false;     // 默认关闭：开启后启动台仅显示应用图标、隐藏下方文字名称
+    std::wstring launchpadGlassStyle = L"ios26_clear"; // "ios26_clear" | "zero_pure" | "aurora_prism" | "frosted_silk" | "sync_dock"
+    float launchpadGlassOpacity = 0.22f;    // 启动台液态玻璃底色浓度（0.00 全透水晶框 ~ 0.92 浓郁磨砂，与程序坞光学统一且独立可调）
+    float launchpadBlurRadius = 15.0f;      // 启动台光学折射模糊半径（0.0 纯透无模糊 ~ 44.0）
+    float launchpadWidthDip = 1080.0f;      // 悬浮启动台框自定义宽度（支持四边四角拖拽缩放）
+    float launchpadHeightDip = 684.0f;      // 悬浮启动台框自定义高度（支持四边四角拖拽缩放）
+    std::vector<DockItemConfig> launchpadCustomApps; // 用户手动添加到启动台的自定义应用 / 绿色便携软件
+    std::vector<std::wstring> launchpadHiddenApps;
+    std::unordered_map<std::wstring, std::wstring> launchpadAppCategories;
+    std::unordered_map<std::wstring, int> launchpadUseCounts;
+    bool useAppleFont = true;               // 默认开启苹果字体渲染栈（SF Pro + 苹方 / 雅黑混排）
+    bool syncSystemAppleFont = false;       // 可选同步替换 Windows 当前用户桌面与标题栏字体（含备份还原）
+    bool enableGlobalHotkeys = false;       // 默认关闭：零系统快捷键占用，需要时可在偏好设置开启并逐项自定义/禁用
+    bool enableWinDigitHotkeys = false;     // 默认关闭：不挂接底层键盘钩子拦截 Win+1..9（避免与锁屏/输入法产生任何干扰）
+    bool enableMouseSideSnap = false;       // 默认关闭：不挂接底层鼠标钩子拦截鼠标前进/后退侧键
+    bool enableSnapHotkeys = false;         // 默认关闭：不占用 Ctrl+Alt+方向键 / Enter 分屏快捷键
+    bool enableDoubleCtrlSearch = true;     // 默认开启：零钩子 Raw Input 双击 Ctrl 唤出极速全盘搜索 / 智能剪贴板（游戏模式自动静默）
+    std::wstring quickSearchHotkey = L"double_ctrl";  // 全局索引唤起方式："double_ctrl"（默认）| "off" | 任意合法快捷键（如 "alt+space"）
+    std::wstring launchpadHotkey = L"ctrl+alt+l";
+    std::wstring spotlightHotkey = L"ctrl+alt+f";
+    std::wstring missionControlHotkey = L"ctrl+alt+up";
+    std::wstring stageManagerHotkey = L"ctrl+alt+s";
+    std::wstring controlCenterHotkey = L"ctrl+alt+c";
+    std::wstring notificationCenterHotkey = L"ctrl+alt+n";
+    std::wstring toggleTaskbarHotkey = L"ctrl+alt+t";
+    bool enableHotCorners = false;
+
+    // ---- 官方网站唯一更新源自动推送与版本更新默认策略记录 ----
+    bool autoCheckUpdates = true;
+    std::wstring ignoredUpdateVersion;
+    std::wstring lastAppliedAppVersion;     // 记录上次应用更新默认策略的版本号，每次下载/更新版本自动开启 Finder 栏、工作区预留与全屏隐藏
 
     std::vector<DockItemConfig> pinned;
 
     static std::wstring ConfigPath();
+    static std::wstring ShadowBackupPath();
+    static void ApplyMandatoryUpdateDefaults(DockConfig& cfg, bool migrateLegacyPrimaryMonitor = false);
     static DockConfig LoadOrCreateDefault();
+    static DockConfig ResetToDefault();
+    static std::wstring ProtectSecret(const std::wstring& plain, bool preserveExistingDpapi = false);
+    static std::wstring UnprotectSecret(const std::wstring& stored, bool* outDecryptFailed = nullptr);
     static std::vector<WidgetConfig> DefaultWidgets();
+    static std::vector<AiQuotaProviderConfig> DefaultAiProviders();
     bool Save() const;
 };
+
+inline constexpr const wchar_t* kMacDockVersionW = kMacDockVersionStr;

@@ -5,6 +5,7 @@
 #include "render/BackdropEffects.h"
 #include "render/CompositionHost.h"
 #include "render/GlassPlate.h"
+#include "render/LiquidGlass.h"
 
 void GlassPlate::Initialize(CompositionHost& host) {
     m_host = &host;
@@ -45,41 +46,8 @@ void GlassPlate::Initialize(CompositionHost& host) {
 }
 
 Theme GlassPlate::EffectivePresetTheme() const {
-    Theme t = m_theme;
-    const std::wstring& p = m_metrics.stylePreset;
-    if (p == L"obsidian_noir") {
-        const uint8_t alpha = static_cast<uint8_t>(std::clamp(static_cast<int>(t.tint.a) + 34, 80, 242));
-        t.dark = true;
-        t.tint = {10, 12, 18, alpha};
-        t.solidTint = {14, 16, 22, 246};
-        t.outerBorder = {0, 0, 0, 185};
-        t.innerTop = {175, 206, 255, 118};
-        t.innerBottom = {120, 150, 220, 32};
-        t.shadowOpacity = 0.56f;
-    } else if (p == L"pearl_frost") {
-        const uint8_t alpha = static_cast<uint8_t>(std::clamp(static_cast<int>(t.tint.a) + 22, 95, 236));
-        t.dark = false;
-        t.tint = {246, 249, 255, alpha};
-        t.solidTint = {244, 247, 252, 246};
-        t.outerBorder = {120, 140, 175, 68};
-        t.innerTop = {255, 255, 255, 235};
-        t.innerBottom = {255, 255, 255, 132};
-        t.shadowOpacity = 0.28f;
-    } else if (p == L"aurora_neon") {
-        const uint8_t alpha = static_cast<uint8_t>(std::clamp(static_cast<int>(t.tint.a) + 18, 80, 232));
-        t.dark = true;
-        t.tint = {16, 18, 34, alpha};
-        t.solidTint = {20, 22, 40, 244};
-        t.outerBorder = {32, 210, 255, 160};
-        t.innerTop = {88, 226, 255, 196};
-        t.innerBottom = {236, 92, 255, 164};
-        t.shadowOpacity = 0.50f;
-    } else {
-        // sequoia_glass (液态冰晶高光折射强化)
-        t.innerTop.a = static_cast<uint8_t>(std::min(255, static_cast<int>(t.innerTop.a) + 46));
-        t.innerBottom.a = static_cast<uint8_t>(std::min(255, static_cast<int>(t.innerBottom.a) + 22));
-    }
-    return t;
+    const float op = static_cast<float>(m_theme.tint.a) / 255.0f;
+    return m_theme.ResolveDockStyle(m_metrics.stylePreset, m_metrics.tintStyle, op);
 }
 
 void GlassPlate::Rebuild(const PlateMetrics& metrics, const Theme& theme) {
@@ -141,17 +109,16 @@ void GlassPlate::Rebuild(const PlateMetrics& metrics, const Theme& theme) {
         m_border.Brush(nineGrid);
     }
 
-    // ---- 噪点：消除模糊后的色带 ----
-    const int noiseW = m_metrics.vertical ? std::max(8, m_metrics.thickness) : std::max(8, m_metrics.maxLength);
-    const int noiseH = m_metrics.vertical ? std::max(8, m_metrics.maxLength) : std::max(8, m_metrics.thickness);
-    m_noiseSurface = m_host->CreateDrawingSurface(noiseW, noiseH);
-    {
+    // ---- 噪点：64x64 轻量纹理消除模糊色带（节省 98% 显存，低配核显零负担） ----
+    constexpr int noiseW = 64;
+    constexpr int noiseH = 64;
+    if (!m_noiseSurface) {
+        m_noiseSurface = m_host->CreateDrawingSurface(noiseW, noiseH);
         auto surfaceBrush = c.CreateSurfaceBrush(m_noiseSurface);
-        surfaceBrush.Stretch(wuc::CompositionStretch::None);
-        surfaceBrush.HorizontalAlignmentRatio(0.0f);
-        surfaceBrush.VerticalAlignmentRatio(0.0f);
+        surfaceBrush.Stretch(wuc::CompositionStretch::Fill);
         m_noise.Brush(surfaceBrush);
-        m_noise.Size({static_cast<float>(noiseW), static_cast<float>(noiseH)});
+        m_noise.RelativeSizeAdjustment({1.0f, 1.0f});
+        RenderNoise();
     }
 
     RebuildBackdropBrush();
@@ -162,14 +129,25 @@ void GlassPlate::Rebuild(const PlateMetrics& metrics, const Theme& theme) {
 void GlassPlate::RebuildBackdropBrush() {
     if (!m_backdropSupported || !m_hostBackdrop) return;
     const auto& c = m_host->GetCompositor();
+    const bool pureLiquid = (m_metrics.stylePreset == L"lume_liquid");
+    // 纯液态玻璃（Lumedesktop 风格）采用清透水滴低雾折射（避免重度磨砂把壁纸糊成白雾）+ 鲜活色散饱和度增强
+    const float sigma = pureLiquid
+                            ? std::clamp(m_metrics.blurSigma * 0.38f, 5.0f, 12.5f)
+                            : std::clamp(m_metrics.blurSigma, 4.0f, 48.0f);
+    const float sat = pureLiquid ? 2.12f : ((m_metrics.stylePreset == L"aurora_neon") ? 1.95f : 1.88f);
     try {
-        const float sat = (m_metrics.stylePreset == L"aurora_neon") ? 2.15f : 1.96f;
-        const float sigma = std::max(m_metrics.blurSigma, 24.0f);
         m_backdrop.Brush(RenderFx::CreateFrostedBackdropBrush(c, m_hostBackdrop, sigma, sat));
     } catch (const winrt::hresult_error& e) {
-        LOG(L"GlassPlate: CreateEffectFactory failed (0x%08X), using solid plate",
+        LOG(L"GlassPlate: CreateFrostedBackdropBrush failed (0x%08X), retrying simple blur",
             static_cast<unsigned>(e.code().value));
-        m_backdropSupported = false;
+        try {
+            m_backdrop.Brush(RenderFx::CreateSimpleBlurBackdropBrush(c, m_hostBackdrop, sigma));
+        } catch (const winrt::hresult_error& e2) {
+            LOG(L"GlassPlate: fallback blur also failed (0x%08X), hiding backdrop for current frame",
+                static_cast<unsigned>(e2.code().value));
+            m_backdrop.Brush(nullptr);
+            m_backdrop.IsVisible(false);
+        }
     }
 }
 
@@ -232,8 +210,14 @@ void GlassPlate::RenderBorder() {
     const float line = static_cast<float>(m_metrics.hairline);
     const Theme theme = EffectivePresetTheme();
     const bool aurora = (m_metrics.stylePreset == L"aurora_neon");
+    const bool pureLiquid = (m_metrics.stylePreset == L"lume_liquid");
 
     m_host->Draw(m_borderSurface, m_borderW, m_borderH, [&](ID2D1DeviceContext* ctx) {
+        if (pureLiquid) {
+            LiquidGlass::DrawLumeLiquidGlassFrame(ctx, D2D1::RectF(0.0f, 0.0f, w, h), radius, theme.dark,
+                                                  std::max(1.0f, line), m_metrics.vertical);
+            return;
+        }
         if (aurora) {
             const D2D1_GRADIENT_STOP aStops[3] = {
                 {0.0f, D2D1::ColorF(0.16f, 0.90f, 1.0f, 0.88f)},
@@ -241,13 +225,18 @@ void GlassPlate::RenderBorder() {
                 {1.0f, D2D1::ColorF(0.98f, 0.34f, 0.86f, 0.88f)},
             };
             winrt::com_ptr<ID2D1GradientStopCollection> aCol;
-            ctx->CreateGradientStopCollection(aStops, 3, aCol.put());
-            winrt::com_ptr<ID2D1LinearGradientBrush> aGrad;
-            ctx->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(w, h)),
-                                           aCol.get(), aGrad.put());
-            const float o = line * 0.75f;
-            ctx->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(o, o, w - o, h - o), radius - o, radius - o),
-                                      aGrad.get(), line * 1.5f);
+            if (SUCCEEDED(ctx->CreateGradientStopCollection(aStops, 3, aCol.put())) && aCol) {
+                winrt::com_ptr<ID2D1LinearGradientBrush> aGrad;
+                if (SUCCEEDED(ctx->CreateLinearGradientBrush(
+                        D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(w, h)),
+                        aCol.get(), aGrad.put())) &&
+                    aGrad) {
+                    const float o = line * 0.75f;
+                    ctx->DrawRoundedRectangle(
+                        D2D1::RoundedRect(D2D1::RectF(o, o, w - o, h - o), radius - o, radius - o),
+                        aGrad.get(), line * 1.5f);
+                }
+            }
             return;
         }
 
@@ -260,13 +249,17 @@ void GlassPlate::RenderBorder() {
                 {1.0f, D2D1::ColorF(0.86f, 0.93f, 1.0f, theme.dark ? 0.07f : 0.16f)},
             };
             winrt::com_ptr<ID2D1GradientStopCollection> sheenCol;
-            ctx->CreateGradientStopCollection(sheenStops, 3, sheenCol.put());
-            winrt::com_ptr<ID2D1LinearGradientBrush> sheenGrad;
-            ctx->CreateLinearGradientBrush(
-                D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0),
-                                                    m_metrics.vertical ? D2D1::Point2F(w, 0) : D2D1::Point2F(0, h)),
-                sheenCol.get(), sheenGrad.put());
-            ctx->FillRoundedRectangle(fullRR, sheenGrad.get());
+            if (SUCCEEDED(ctx->CreateGradientStopCollection(sheenStops, 3, sheenCol.put())) && sheenCol) {
+                winrt::com_ptr<ID2D1LinearGradientBrush> sheenGrad;
+                if (SUCCEEDED(ctx->CreateLinearGradientBrush(
+                        D2D1::LinearGradientBrushProperties(
+                            D2D1::Point2F(0, 0),
+                            m_metrics.vertical ? D2D1::Point2F(w, 0) : D2D1::Point2F(0, h)),
+                        sheenCol.get(), sheenGrad.put())) &&
+                    sheenGrad) {
+                    ctx->FillRoundedRectangle(fullRR, sheenGrad.get());
+                }
+            }
         }
 
         const D2D1_GRADIENT_STOP stops[3] = {
@@ -275,23 +268,29 @@ void GlassPlate::RenderBorder() {
             {1.0f, D2D1::ColorF(1.0f, 1.0f, 1.0f, theme.dark ? 0.40f : 0.74f)},
         };
         winrt::com_ptr<ID2D1GradientStopCollection> collection;
-        ctx->CreateGradientStopCollection(stops, 3, collection.put());
-        winrt::com_ptr<ID2D1LinearGradientBrush> gradient;
-        ctx->CreateLinearGradientBrush(
-            D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0),
-                                                m_metrics.vertical ? D2D1::Point2F(w, 0) : D2D1::Point2F(0, h)),
-            collection.get(), gradient.put());
-        const float rimW = std::max(1.15f, line * 1.25f);
-        const float o = rimW * 0.5f;
-        ctx->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(o, o, w - o, h - o),
-                                                    std::max(1.0f, radius - o), std::max(1.0f, radius - o)),
-                                  gradient.get(), rimW);
+        if (SUCCEEDED(ctx->CreateGradientStopCollection(stops, 3, collection.put())) && collection) {
+            winrt::com_ptr<ID2D1LinearGradientBrush> gradient;
+            if (SUCCEEDED(ctx->CreateLinearGradientBrush(
+                    D2D1::LinearGradientBrushProperties(
+                        D2D1::Point2F(0, 0),
+                        m_metrics.vertical ? D2D1::Point2F(w, 0) : D2D1::Point2F(0, h)),
+                    collection.get(), gradient.put())) &&
+                gradient) {
+                const float rimW = std::max(1.15f, line * 1.25f);
+                const float o = rimW * 0.5f;
+                ctx->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(o, o, w - o, h - o),
+                                                            std::max(1.0f, radius - o),
+                                                            std::max(1.0f, radius - o)),
+                                          gradient.get(), rimW);
+            }
+        }
     });
 }
 
 void GlassPlate::RenderNoise() {
-    const int w = m_metrics.vertical ? std::max(8, m_metrics.thickness) : std::max(8, m_metrics.maxLength);
-    const int h = m_metrics.vertical ? std::max(8, m_metrics.maxLength) : std::max(8, m_metrics.thickness);
+    if (!m_noiseSurface) return;
+    constexpr int w = 64;
+    constexpr int h = 64;
     std::vector<uint8_t> pixels(static_cast<size_t>(w) * h * 4);
     std::minstd_rand rng(0x5EED);
     std::uniform_int_distribution<int> dist(0, 255);
@@ -308,8 +307,22 @@ void GlassPlate::RenderNoise() {
 
 void GlassPlate::ApplyColors() {
     const Theme eff = EffectivePresetTheme();
-    const bool glass = m_backdropSupported && eff.transparency;
-    m_backdrop.IsVisible(glass);
-    m_tintBrush.Color((glass ? eff.tint : eff.solidTint).ToWinRT());
-    m_noise.Opacity(eff.noiseOpacity);
+    // 关键修复：当 Windows 开启节能模式或系统关闭透明效果时，DWM HostBackdropBrush 会返回纯黑 (0,0,0,255)！
+    // 必须同时检查 m_theme.transparency：不支持 HostBackdrop 时隐藏 m_backdrop，改用清透液态玻璃半透明着底（永不发黑）！
+    const bool hostGlass = m_backdropSupported && m_metrics.glassEnabled && m_theme.transparency &&
+                           (m_backdrop.Brush() != nullptr);
+    m_backdrop.IsVisible(hostGlass);
+    if (!m_metrics.glassEnabled) {
+        m_tintBrush.Color(eff.solidTint.ToWinRT());
+    } else if (hostGlass) {
+        m_tintBrush.Color(eff.tint.ToWinRT());
+    } else {
+        RgbaColor fallbackGlass = eff.tint;
+        const int minFallbackA = (m_metrics.stylePreset == L"lume_liquid") ? 18 : 46;
+        fallbackGlass.a = static_cast<uint8_t>(std::clamp<int>(eff.tint.a, minFallbackA, 205));
+        m_tintBrush.Color(fallbackGlass.ToWinRT());
+    }
+    m_noise.Opacity((m_metrics.stylePreset == L"lume_liquid")
+                        ? 0.0f
+                        : (hostGlass ? eff.noiseOpacity : (eff.noiseOpacity * 0.5f)));
 }

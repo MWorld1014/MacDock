@@ -6,6 +6,10 @@
 #include "render/GraphicsDevice.h"
 #include "render/LiquidGlass.h"
 
+#ifndef DWMWA_USE_HOSTBACKDROPBRUSH
+#define DWMWA_USE_HOSTBACKDROPBRUSH 17
+#endif
+
 namespace {
 
 constexpr wchar_t kPreviewClass[] = L"MacDockPreviewWindow";
@@ -41,6 +45,8 @@ void DockPreviewWindow::Initialize(HINSTANCE hInst, CompositionHost& host, Graph
                              hInst, this);
     if (!m_hwnd) winrt::throw_last_error();
 
+    const BOOL enableBackdrop = TRUE;
+    DwmSetWindowAttribute(m_hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, &enableBackdrop, sizeof(enableBackdrop));
     // targetTopmost = false：使 DwmRegisterThumbnail 活体缩略图直接叠加绘制在毛玻璃底板之上！
     m_glass.Attach(m_hwnd, host, gfx, false);
 }
@@ -56,7 +62,7 @@ void DockPreviewWindow::UnregisterThumbnails() {
 }
 
 void DockPreviewWindow::Show(const std::wstring& appName, const std::vector<TrackedWindow>& windows,
-                             int anchorScreenX, int anchorScreenY, const Theme& theme, float dpiScale) {
+                             int anchorScreenX, int anchorScreenY, const Theme& theme, float dpiScale, int sideMode) {
     if (!m_hwnd || windows.empty()) {
         Hide();
         return;
@@ -74,8 +80,8 @@ void DockPreviewWindow::Show(const std::wstring& appName, const std::vector<Trac
                          static_cast<float>(count > 1 ? count - 1 : 0) * kCardGap;
     const float panelH = kCardPad * 2.0f + kCardH;
 
-    m_glass.ConfigureCard(panelW, panelH, kShadowPad, 20.0f, m_dpiScale, m_theme, 30.0f,
-                          m_theme.dark ? 0.36f : 0.48f);
+    m_glass.ConfigureCard(panelW, panelH, kShadowPad, 22.0f, m_dpiScale, m_theme, 34.0f,
+                          m_theme.dark ? 0.42f : 0.56f);
     m_titleFmt = m_glass.CreateTextFormat(11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING);
 
     const int winW = m_glass.WindowWidthPx();
@@ -85,16 +91,30 @@ void DockPreviewWindow::Show(const std::wstring& appName, const std::vector<Trac
     HMONITOR mon = MonitorFromPoint(POINT{anchorScreenX, anchorScreenY}, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi{};
     mi.cbSize = sizeof(mi);
-    GetMonitorInfoW(mon, &mi);
+    if (!GetMonitorInfoW(mon, &mi)) {
+        mi.rcMonitor = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    }
 
     const int margin = static_cast<int>(8.0f * m_dpiScale);
+    // UX-13 & UX-14：将悬停缝隙收紧至 6 DIP（顺滑跨越不断触），并原生适配左/右竖排 Dock 侧向弹出！
+    const int gapPx = static_cast<int>(6.0f * m_dpiScale);
     int left = anchorScreenX - winW / 2;
-    int top = anchorScreenY - static_cast<int>(m_glass.CardHeightPx() + padPx) - static_cast<int>(10.0f * m_dpiScale);
-    if (top + padPx < mi.rcMonitor.top + margin) {
-        top = anchorScreenY - padPx + static_cast<int>(10.0f * m_dpiScale);
+    int top = anchorScreenY - static_cast<int>(m_glass.CardHeightPx() + padPx) - gapPx;
+    if (sideMode == 2) {  // Left dock -> pop to right
+        left = anchorScreenX + gapPx - padPx;
+        top = anchorScreenY - winH / 2;
+    } else if (sideMode == 3) {  // Right dock -> pop to left
+        left = anchorScreenX - static_cast<int>(m_glass.CardWidthPx()) - padPx - gapPx;
+        top = anchorScreenY - winH / 2;
+    } else if (sideMode == 1 || top + padPx < mi.rcMonitor.top + margin) {  // Top dock -> pop below
+        top = anchorScreenY - padPx + gapPx;
     }
-    left = std::clamp(left, static_cast<int>(mi.rcMonitor.left + margin - padPx),
-                      static_cast<int>(mi.rcMonitor.right - margin - m_glass.CardWidthPx() - padPx));
+    const int minLeft = static_cast<int>(mi.rcMonitor.left + margin - padPx);
+    const int maxLeft = std::max(minLeft, static_cast<int>(mi.rcMonitor.right - margin - m_glass.CardWidthPx() - padPx));
+    const int minTop = static_cast<int>(mi.rcMonitor.top + margin - padPx);
+    const int maxTop = std::max(minTop, static_cast<int>(mi.rcMonitor.bottom - margin - m_glass.CardHeightPx() - padPx));
+    left = std::clamp(left, minLeft, maxLeft);
+    top = std::clamp(top, minTop, maxTop);
 
     SetWindowPos(m_hwnd, HWND_TOPMOST, left, top, winW, winH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     m_visible = true;
@@ -148,19 +168,23 @@ void DockPreviewWindow::Show(const std::wstring& appName, const std::vector<Trac
 
 void DockPreviewWindow::Hide() {
     if (!m_visible) return;
+    if (m_hwnd && GetCapture() == m_hwnd) ReleaseCapture();
     m_visible = false;
     m_pointerOver = false;
     m_hoverCard = -1;
     m_hoverClose = false;
+    m_pressedCard = -1;
+    m_pressedClose = false;
     UnregisterThumbnails();
     ShowWindow(m_hwnd, SW_HIDE);
+    m_glass.ReleaseSurfaces();
 }
 
 void DockPreviewWindow::Redraw() {
     const float s = m_dpiScale;
     const float wPx = m_glass.CardWidthPx();
     const float hPx = m_glass.CardHeightPx();
-    const float rPx = std::round(20.0f * s);
+    const float rPx = std::round(22.0f * s);
     const bool dark = m_theme.dark;
 
     m_glass.DrawForeground([&](ID2D1DeviceContext* ctx) {
@@ -168,19 +192,27 @@ void DockPreviewWindow::Redraw() {
 
         auto makeBrush = [&](D2D1_COLOR_F col) {
             winrt::com_ptr<ID2D1SolidColorBrush> br;
-            ctx->CreateSolidColorBrush(col, br.put());
+            if (FAILED(ctx->CreateSolidColorBrush(col, br.put()))) {
+                br = nullptr;
+            }
             return br;
         };
 
-        auto outerBr = makeBrush(m_theme.outerBorder.ToD2D());
-        auto innerBr = makeBrush(m_theme.innerTop.ToD2D());
-        auto cardBgBr = makeBrush(dark ? D2D1::ColorF(1, 1, 1, 0.06f) : D2D1::ColorF(0, 0, 0, 0.04f));
-        auto cardHoverBr = makeBrush(dark ? D2D1::ColorF(1, 1, 1, 0.14f) : D2D1::ColorF(0, 0, 0, 0.09f));
-        auto accentBorder = makeBrush(D2D1::ColorF(10 / 255.0f, 132 / 255.0f, 1.0f, 0.85f));
+        // macOS Tahoe 26 液态玻璃窗口预览卡片：去除生硬厚蓝框，改用通透玻璃层次 + 极细镜面光边 + 活跃微点
+        auto cardBgBr = makeBrush(dark ? D2D1::ColorF(1, 1, 1, 0.055f) : D2D1::ColorF(1, 1, 1, 0.36f));
+        auto cardHoverBr = makeBrush(dark ? D2D1::ColorF(1, 1, 1, 0.13f) : D2D1::ColorF(1, 1, 1, 0.62f));
+        auto cardIdleRim = makeBrush(dark ? D2D1::ColorF(1, 1, 1, 0.10f) : D2D1::ColorF(0, 0, 0, 0.08f));
+        auto cardHoverRim = makeBrush(dark ? D2D1::ColorF(1, 1, 1, 0.36f) : D2D1::ColorF(1, 1, 1, 0.88f));
+        auto thumbWellBr = makeBrush(dark ? D2D1::ColorF(0, 0, 0, 0.24f) : D2D1::ColorF(0, 0, 0, 0.07f));
+        auto activeDotBr = makeBrush(D2D1::ColorF(0.20f, 0.78f, 0.35f, 0.95f));
         auto textBr = makeBrush(m_theme.tooltipText.ToD2D());
         auto closeRed = makeBrush(D2D1::ColorF(1.0f, 95 / 255.0f, 87 / 255.0f, 1.0f));
-        auto closeMuted = makeBrush(dark ? D2D1::ColorF(1, 1, 1, 0.22f) : D2D1::ColorF(0, 0, 0, 0.16f));
-        auto whiteBr = makeBrush(D2D1::ColorF(1, 1, 1, 1));
+        auto closeMuted = makeBrush(dark ? D2D1::ColorF(1, 1, 1, 0.16f) : D2D1::ColorF(0, 0, 0, 0.12f));
+        auto whiteBr = makeBrush(D2D1::ColorF(1, 1, 1, 0.96f));
+        if (!cardBgBr || !cardHoverBr || !cardIdleRim || !cardHoverRim || !thumbWellBr || !activeDotBr || !textBr ||
+            !closeRed || !closeMuted || !whiteBr) {
+            return;
+        }
 
         LiquidGlass::DrawGlassShell(ctx, D2D1::RectF(0.0f, 0.0f, wPx, hPx), rPx, dark, s);
 
@@ -189,21 +221,35 @@ void DockPreviewWindow::Redraw() {
             const bool hovered = (static_cast<int>(i) == m_hoverCard);
             const D2D1_ROUNDED_RECT cr = D2D1::RoundedRect(
                 D2D1::RectF(c.xDip * s, c.yDip * s, (c.xDip + c.wDip) * s, (c.yDip + c.hDip) * s),
-                9.0f * s, 9.0f * s);
+                12.0f * s, 12.0f * s);
             ctx->FillRoundedRectangle(cr, hovered ? cardHoverBr.get() : cardBgBr.get());
-            if (hovered || c.win.foreground) {
-                ctx->DrawRoundedRectangle(cr, accentBorder.get(), 1.5f * s);
+            ctx->DrawRoundedRectangle(cr, hovered ? cardHoverRim.get() : cardIdleRim.get(),
+                                      (hovered ? 1.05f : 0.8f) * s);
+
+            // 缩略图凹槽底衬（强化窗口边界清晰度，贴近 macOS Mission Control 质感）
+            const D2D1_ROUNDED_RECT thumbWell = D2D1::RoundedRect(
+                D2D1::RectF((c.xDip + 5.0f) * s, (c.yDip + kHeaderH + 1.0f) * s,
+                            (c.xDip + c.wDip - 5.0f) * s, (c.yDip + c.hDip - 6.0f) * s),
+                7.0f * s, 7.0f * s);
+            ctx->FillRoundedRectangle(thumbWell, thumbWellBr.get());
+
+            float titleLeftDip = c.xDip + 9.0f;
+            if (c.win.foreground) {
+                const float dotCx = (c.xDip + 11.5f) * s;
+                const float dotCy = (c.yDip + kHeaderH * 0.5f) * s;
+                ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dotCx, dotCy), 2.7f * s, 2.7f * s), activeDotBr.get());
+                titleLeftDip = c.xDip + 18.0f;
             }
 
             if (m_titleFmt) {
                 const std::wstring& label = c.win.title.empty() ? m_appName : c.win.title;
                 ctx->DrawTextW(label.c_str(), static_cast<UINT32>(label.size()), m_titleFmt.get(),
-                               D2D1::RectF((c.xDip + 8.0f) * s, c.yDip * s, (c.xDip + c.wDip - 24.0f) * s,
+                               D2D1::RectF(titleLeftDip * s, c.yDip * s, (c.xDip + c.wDip - 24.0f) * s,
                                            (c.yDip + kHeaderH) * s),
                                textBr.get());
             }
 
-            // 右上角圆润关闭按钮
+            // 右上角 macOS 风格圆润关闭微钮
             const bool closeHot = hovered && m_hoverClose;
             const float cx = c.closeCxDip * s;
             const float cy = c.closeCyDip * s;
@@ -211,11 +257,11 @@ void DockPreviewWindow::Redraw() {
             ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), crPx, crPx),
                              closeHot ? closeRed.get() : closeMuted.get());
             if (hovered) {
-                const float d = 2.6f * s;
+                const float d = 2.5f * s;
                 ctx->DrawLine(D2D1::Point2F(cx - d, cy - d), D2D1::Point2F(cx + d, cy + d), whiteBr.get(),
-                              1.2f * s);
+                              1.25f * s);
                 ctx->DrawLine(D2D1::Point2F(cx + d, cy - d), D2D1::Point2F(cx - d, cy + d), whiteBr.get(),
-                              1.2f * s);
+                              1.25f * s);
             }
         }
     });
@@ -229,7 +275,8 @@ int DockPreviewWindow::HitTestCard(float localDipX, float localDipY, bool& outHi
             localDipY <= c.yDip + c.hDip) {
             const float dx = localDipX - c.closeCxDip;
             const float dy = localDipY - c.closeCyDip;
-            outHitClose = (dx * dx + dy * dy <= (kCloseRadius + 3.0f) * (kCloseRadius + 3.0f));
+            const float closeHitR = kCloseRadius + 5.0f;
+            outHitClose = (dx * dx + dy * dy <= closeHitR * closeHitR);
             return static_cast<int>(i);
         }
     }
@@ -249,7 +296,20 @@ LRESULT CALLBACK DockPreviewWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, 
 }
 
 LRESULT DockPreviewWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    const float padDip = (m_dpiScale > 0.0f) ? (m_glass.ShadowPadPx() / m_dpiScale) : kShadowPad;
     switch (msg) {
+        case WM_NCHITTEST: {
+            // 透明阴影外扩带彻底穿透鼠标，严禁覆盖 Dock 图标顶部边缘吞掉点击！
+            POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            ScreenToClient(hwnd, &pt);
+            const int padPx = static_cast<int>(std::lround(m_glass.ShadowPadPx()));
+            const int cardR = padPx + static_cast<int>(std::lround(m_glass.CardWidthPx()));
+            const int cardB = padPx + static_cast<int>(std::lround(m_glass.CardHeightPx()));
+            if (pt.x < padPx || pt.x > cardR || pt.y < padPx || pt.y > cardB) {
+                return HTTRANSPARENT;
+            }
+            return HTCLIENT;
+        }
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
 
@@ -259,8 +319,8 @@ LRESULT DockPreviewWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPA
                 TrackMouseEvent(&tme);
                 m_pointerOver = true;
             }
-            const float lx = static_cast<float>(GET_X_LPARAM(lParam)) / m_dpiScale - kShadowPad;
-            const float ly = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale - kShadowPad;
+            const float lx = static_cast<float>(GET_X_LPARAM(lParam)) / m_dpiScale - padDip;
+            const float ly = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale - padDip;
             bool hitClose = false;
             const int hit = HitTestCard(lx, ly, hitClose);
             if (hit != m_hoverCard || hitClose != m_hoverClose) {
@@ -272,24 +332,70 @@ LRESULT DockPreviewWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPA
         }
 
         case WM_MOUSELEAVE:
+            if (GetCapture() == hwnd) return 0;
             m_pointerOver = false;
             m_hoverCard = -1;
             m_hoverClose = false;
             if (m_callbacks.onPointerLeave) m_callbacks.onPointerLeave();
             return 0;
 
-        case WM_LBUTTONUP: {
-            const float lx = static_cast<float>(GET_X_LPARAM(lParam)) / m_dpiScale - kShadowPad;
-            const float ly = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale - kShadowPad;
+        case WM_LBUTTONDOWN: {
+            const float lx = static_cast<float>(GET_X_LPARAM(lParam)) / m_dpiScale - padDip;
+            const float ly = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale - padDip;
             bool hitClose = false;
             const int hit = HitTestCard(lx, ly, hitClose);
+            m_pressedCard = hit;
+            m_pressedClose = hitClose;
+            if (hit >= 0) {
+                SetCapture(hwnd);
+            }
+            return 0;
+        }
+
+        case WM_CAPTURECHANGED:
+            m_pressedCard = -1;
+            m_pressedClose = false;
+            return 0;
+
+        case WM_MBUTTONUP: {
+            // UX-21：中键点击窗口预览卡片直接关闭该窗口（对齐 Windows 原生任务栏肌肉记忆）
+            const float lx = static_cast<float>(GET_X_LPARAM(lParam)) / m_dpiScale - padDip;
+            const float ly = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale - padDip;
+            bool dummyClose = false;
+            const int hit = HitTestCard(lx, ly, dummyClose);
             if (hit >= 0 && static_cast<size_t>(hit) < m_cards.size()) {
                 const HWND target = m_cards[hit].win.hwnd;
-                if (hitClose) {
+                Hide();
+                if (m_callbacks.onCloseWindow) m_callbacks.onCloseWindow(target);
+            }
+            return 0;
+        }
+
+        case WM_LBUTTONUP: {
+            const int pressedCard = m_pressedCard;
+            const bool pressedClose = m_pressedClose;
+            m_pressedCard = -1;
+            m_pressedClose = false;
+            if (GetCapture() == hwnd) ReleaseCapture();
+
+            const float lx = static_cast<float>(GET_X_LPARAM(lParam)) / m_dpiScale - padDip;
+            const float ly = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale - padDip;
+            bool hitClose = false;
+            const int hit = HitTestCard(lx, ly, hitClose);
+            if (pressedClose) {
+                if (hit == pressedCard && hitClose && hit >= 0 && static_cast<size_t>(hit) < m_cards.size()) {
+                    const HWND target = m_cards[hit].win.hwnd;
+                    Hide();
                     if (m_callbacks.onCloseWindow) m_callbacks.onCloseWindow(target);
-                    Hide();
-                } else {
-                    Hide();
+                }
+                return 0;
+            }
+            if (hit >= 0 && static_cast<size_t>(hit) < m_cards.size() && (pressedCard < 0 || hit == pressedCard)) {
+                const HWND target = m_cards[hit].win.hwnd;
+                Hide();
+                if (hitClose && pressedCard < 0) {
+                    if (m_callbacks.onCloseWindow) m_callbacks.onCloseWindow(target);
+                } else if (!hitClose) {
                     if (m_callbacks.onActivateWindow) m_callbacks.onActivateWindow(target);
                 }
             }

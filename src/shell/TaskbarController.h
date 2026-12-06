@@ -3,7 +3,7 @@
 enum class TaskbarMode {
     Keep,    // 保留原生任务栏共存
     Hide,    // 彻底隐藏原生任务栏并禁止鼠标触底唤起（退出/崩溃自动恢复）
-    AppBar,  // 注册系统 AppBar，在屏幕边缘为 Dock 预留工作区避免最大化窗口遮挡
+    AppBar,  // 保留任务栏或单独注册 AppBar
 };
 
 class TaskbarController {
@@ -14,24 +14,29 @@ public:
     ~TaskbarController();
 
     void Initialize(HINSTANCE hInst, HWND dockInputHwnd);
-    void Apply(TaskbarMode mode, HWND ownerHwnd, HMONITOR monitor, int reserveExtentPx,
-               UINT edge = ABE_BOTTOM);
+    void Apply(TaskbarMode mode, bool reserveWorkArea, HWND ownerHwnd, HMONITOR monitor, int reserveExtentPx,
+               UINT edge = ABE_BOTTOM, int menuReservePx = 0, UINT menuEdge = ABE_TOP);
     void EnforceHidden();
     void SetFullscreenPaused(bool fullscreen);
     void RestoreAll();
     void HandleTaskbarCreated();
     void HandleAppBarCallback(WPARAM wParam, LPARAM lParam);
 
-    // 临时切换系统原生任务栏显示/隐藏（随时可一键恢复或重新隐藏）。
+    // 将目标显示器上已处于最大化状态的外部窗口（如 Chrome / Edge 浏览器）重新贴合最新工作区，防止顶部/底部内容被遮挡
+    static void RefitMaximizedWindowsToWorkArea(HMONITOR monitor);
+
     bool IsSystemTaskbarHidden() const { return m_hiddenByUs; }
     void SetSystemTaskbarTemporaryVisible(bool visible);
 
     TaskbarMode Mode() const { return m_mode; }
     UINT TaskbarCreatedMessage() const { return m_taskbarCreatedMsg; }
     static UINT AppBarCallbackMessage() { return WM_APP + 20; }
+    static UINT EdgeGuardHoverMessage() { return WM_APP + 21; }
 
-    // 紧急静态恢复入口（供未处理异常过滤器调用，确保任务栏绝不永久消失）。
     static void EmergencyRestoreTaskbar();
+    static bool IsGlobalTaskbarSuppressed();
+    static void SuppressTaskbarsIfHidden();
+    void RefreshEdgeGuardOrder();
 
 private:
     static void CALLBACK TaskbarWatchdogProc(HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG idObject,
@@ -42,7 +47,8 @@ private:
     void InstallWatchdog();
     void UninstallWatchdog();
     void UpdateEdgeGuard();
-    void RegisterAppBar();
+    void SyncWorkAreaAsync(const RECT& desired);
+    void RegisterAppBar(bool fromCallback = false);
     void UnregisterAppBar();
 
     HINSTANCE m_hInst = nullptr;
@@ -51,12 +57,21 @@ private:
     HWINEVENTHOOK m_watchdogHook = nullptr;
 
     TaskbarMode m_mode = TaskbarMode::Keep;
+    bool m_reserveWorkArea = true;
     HWND m_ownerHwnd = nullptr;
     HMONITOR m_monitor = nullptr;
     int m_reserveExtentPx = 76;
+    int m_menuReservePx = 0;
+    UINT m_menuEdge = ABE_TOP;
     UINT m_edge = ABE_BOTTOM;
     bool m_appBarRegistered = false;
     bool m_hiddenByUs = false;
     bool m_fullscreenPaused = false;
+    bool m_inAppBarUpdate = false;
+    uint64_t m_lastAppBarCallbackMs = 0;
+    RECT m_lastAppBarRect{};
+    RECT m_lastGuardRect{};
+    HWND m_lastGuardAfter = nullptr;
+    bool m_lastGuardVisible = false;
     UINT m_taskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
 };

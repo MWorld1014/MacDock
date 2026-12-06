@@ -17,9 +17,12 @@ public:
 
     wuc::Visual Root() const { return m_root; }
     const wuc::CompositionSurfaceBrush& IndicatorBrush() const { return m_indicatorBrush; }
+    const wuc::CompositionSurfaceBrush& ReflectionMaskBrush() const { return m_reflectionMaskBrush; }
+    const wuc::CompositionSurfaceBrush& AttentionBadgeBrush() const { return m_badgeBrush; }
     float IndicatorWidthDip() const { return 16.0f; }
     float IndicatorHeightDip() const { return 8.0f; }
     float IndicatorDrawSizeDip() const { return 8.0f; }
+    float AttentionBadgeSizeDip() const { return 15.0f; }
     bool IsIndicatorHidden() const { return m_indicatorStyle == L"none"; }
 
     // 拖出 Dock 移除时的 macOS 烟雾消散（Puff）与图标残影收缩消散。
@@ -58,6 +61,8 @@ private:
 
     void RenderIndicator();
     void RenderPuffTexture();
+    void RenderReflectionMask();
+    void RenderAttentionBadge();
 
     CompositionHost* m_host = nullptr;
     float m_dpiScale = 1.0f;
@@ -69,6 +74,10 @@ private:
     wuc::CompositionSurfaceBrush m_indicatorBrush{nullptr};
     wuc::CompositionDrawingSurface m_puffSurface{nullptr};
     wuc::CompositionSurfaceBrush m_puffBrush{nullptr};
+    wuc::CompositionDrawingSurface m_reflectionMaskSurface{nullptr};
+    wuc::CompositionSurfaceBrush m_reflectionMaskBrush{nullptr};
+    wuc::CompositionDrawingSurface m_badgeSurface{nullptr};
+    wuc::CompositionSurfaceBrush m_badgeBrush{nullptr};
 
     std::vector<Particle> m_particles;
     std::mt19937 m_rng{0x9E3779B9};

@@ -13,12 +13,15 @@ struct TrackedWindow {
 };
 
 struct TrackedApp {
-    std::wstring key;           // 聚合键（aumidLower 或 exePathLower）
-    std::wstring displayName;   // 友好应用名
-    std::wstring exePath;       // 原始 exe 路径
-    std::wstring exePathLower;  // 小写 exe 路径
-    std::wstring aumid;         // 原始 AUMID
-    std::wstring aumidLower;    // 小写 AUMID
+    std::wstring key;                  // 聚合键（aumidLower 或 exePathLower）
+    std::wstring displayName;          // 友好应用名
+    std::wstring exePath;              // 原始 exe 路径
+    std::wstring exePathLower;         // 小写 exe 路径
+    std::wstring aumid;                // 原始 AUMID
+    std::wstring aumidLower;           // 小写 AUMID
+    std::wstring relaunchCommand;      // 窗口级 PKEY_AppUserModel_RelaunchCommand（Edge/Chrome PWA 精准启动指令）
+    std::wstring relaunchIconResource; // 窗口级 PKEY_AppUserModel_RelaunchIconResource（Edge/Chrome PWA 原生 .ico 路径）
+    bool isBrowserPwa = false;         // 是否为 Edge/Chrome 等独立网页应用（PWA）
     std::vector<TrackedWindow> windows;
     std::vector<DWORD> pids;
 
@@ -47,8 +50,12 @@ public:
 
     const std::vector<TrackedApp>& Apps() const { return m_apps; }
     HWND ForegroundWindow() const { return m_foregroundHwnd; }
+    HWND LastMinimizedOrActiveWindow() const;
     std::wstring ForegroundAppName() const;
     HWND TakeLastMinimizedHwnd();
+
+    // 线程退出且 OleUninitialize/CoUninitialize 前显式释放线程级 COM 缓存（IVirtualDesktopManager），杜绝退出期崩溃
+    static void ReleaseThreadComCache();
 
 private:
     static void CALLBACK WinEventProc(HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG idObject,
@@ -61,10 +68,12 @@ private:
     UINT m_notifyMsg = 0;
     HWINEVENTHOOK m_hookSystem = nullptr;
     HWINEVENTHOOK m_hookObject = nullptr;
+    HWINEVENTHOOK m_hookName = nullptr;
     HWINEVENTHOOK m_hookCloak = nullptr;
     std::atomic<bool> m_dirtyPosted{false};
     std::atomic<HWND> m_lastMinimizedHwnd{nullptr};
 
     HWND m_foregroundHwnd = nullptr;
+    HWND m_lastTrackedActiveHwnd = nullptr;
     std::vector<TrackedApp> m_apps;
 };

@@ -11,11 +11,16 @@
 
 namespace {
 constexpr wchar_t kMissionClass[] = L"MacDockMissionControl";
+constexpr UINT_PTR kTimerCloseVerify = 731;
+constexpr size_t kTilesPerPage = 18;
 }
 
 MissionControlWindow::~MissionControlWindow() {
     UnregisterThumbnails();
-    if (m_hwnd) DestroyWindow(m_hwnd);
+    if (m_hwnd) {
+        KillTimer(m_hwnd, kTimerCloseVerify);
+        DestroyWindow(m_hwnd);
+    }
 }
 
 void MissionControlWindow::Initialize(HINSTANCE hInst, CompositionHost& host, GraphicsDevice& gfx,
@@ -50,71 +55,28 @@ void MissionControlWindow::UnregisterThumbnails() {
     }
 }
 
-void MissionControlWindow::Toggle(const std::vector<TrackedApp>& apps, HMONITOR monitor, float dpiScale,
-                                  const Theme& theme) {
-    if (m_visible) {
-        Hide();
-        return;
-    }
-    if (!m_hwnd) return;
-
-    UnregisterThumbnails();
-    m_tiles.clear();
-    m_hoverIndex = -1;
-    m_hoverClose = false;
-    m_hoverStagePill = false;
-
-    m_theme = theme;
-    m_dpiScale = std::max(1.0f, dpiScale);
-
-    HMONITOR mon = monitor ? monitor : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
-    MONITORINFO mi{};
-    mi.cbSize = sizeof(mi);
-    GetMonitorInfoW(mon, &mi);
-
-    const int winW = std::max(320, static_cast<int>(mi.rcMonitor.right - mi.rcMonitor.left));
-    const int winH = std::max(240, static_cast<int>(mi.rcMonitor.bottom - mi.rcMonitor.top));
-    m_widthDip = static_cast<float>(winW) / m_dpiScale;
-    m_heightDip = static_cast<float>(winH) / m_dpiScale;
-
-    for (const auto& app : apps) {
-        for (const auto& w : app.windows) {
-            if (!w.hwnd || !IsWindow(w.hwnd)) continue;
-            TileEntry e;
-            e.win = w;
-            e.appName = app.displayName;
-            m_tiles.push_back(std::move(e));
-            if (m_tiles.size() >= 18) break;
-        }
-        if (m_tiles.size() >= 18) break;
-    }
-
+void MissionControlWindow::RelayoutCurrentTiles() {
     const float padX = 56.0f;
     const float padTop = 78.0f;
     const float padBot = 92.0f;
     const auto rects = MissionControlLayout::ComputeGrid(
         m_tiles.size(), padX, padTop, std::max(200.0f, m_widthDip - padX * 2.0f),
         std::max(160.0f, m_heightDip - padTop - padBot), 22.0f);
-
-    m_stagePillRect = {m_widthDip - 178.0f, 36.0f, 134.0f, 30.0f};
-
-    m_glass.ConfigureFullWindow(winW, winH, m_dpiScale, m_theme, 26.0f, 0.56f);
-    m_headerFmt = m_glass.CreateTextFormat(15.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, true);
-    m_titleFmt = m_glass.CreateTextFormat(12.0f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER, true);
-    m_pillFmt = m_glass.CreateTextFormat(11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, true);
-
     const float s = m_dpiScale;
     for (size_t i = 0; i < m_tiles.size() && i < rects.size(); ++i) {
         auto& t = m_tiles[i];
         t.rect = rects[i];
         t.closeCx = t.rect.x + t.rect.w - 14.0f;
         t.closeCy = t.rect.y + 14.0f;
-
-        HTHUMBNAIL thumb = nullptr;
-        if (SUCCEEDED(DwmRegisterThumbnail(m_hwnd, t.win.hwnd, &thumb)) && thumb) {
-            t.thumb = thumb;
+        if (!t.thumb && t.win.hwnd && IsWindow(t.win.hwnd)) {
+            HTHUMBNAIL thumb = nullptr;
+            if (SUCCEEDED(DwmRegisterThumbnail(m_hwnd, t.win.hwnd, &thumb)) && thumb) {
+                t.thumb = thumb;
+            }
+        }
+        if (t.thumb) {
             SIZE srcSz{};
-            DwmQueryThumbnailSourceSize(thumb, &srcSz);
+            DwmQueryThumbnailSourceSize(t.thumb, &srcSz);
             const float availW = (t.rect.w - 20.0f) * s;
             const float availH = (t.rect.h - 44.0f) * s;
             float dstW = availW;
@@ -135,10 +97,77 @@ void MissionControlWindow::Toggle(const std::vector<TrackedApp>& apps, HMONITOR 
                                    static_cast<LONG>(std::lround(ty + dstH))};
             props.opacity = 255;
             props.fVisible = TRUE;
-            DwmUpdateThumbnailProperties(thumb, &props);
+            DwmUpdateThumbnailProperties(t.thumb, &props);
+        }
+    }
+}
+
+void MissionControlWindow::RebuildVisiblePage() {
+    UnregisterThumbnails();
+    m_tiles.clear();
+    m_hoverIndex = -1;
+    m_hoverClose = false;
+    const int totalPages = std::max(1, static_cast<int>((m_allEntries.size() + kTilesPerPage - 1) / kTilesPerPage));
+    m_page = std::clamp(m_page, 0, totalPages - 1);
+    const size_t start = static_cast<size_t>(m_page) * kTilesPerPage;
+    const size_t end = std::min(m_allEntries.size(), start + kTilesPerPage);
+    for (size_t i = start; i < end; ++i) {
+        m_tiles.push_back(m_allEntries[i]);
+        m_tiles.back().thumb = nullptr;
+    }
+    RelayoutCurrentTiles();
+}
+
+void MissionControlWindow::Toggle(const std::vector<TrackedApp>& apps, HMONITOR monitor, float dpiScale,
+                                  const Theme& theme) {
+    if (m_visible) {
+        Hide();
+        return;
+    }
+    if (!m_hwnd) return;
+
+    KillTimer(m_hwnd, kTimerCloseVerify);
+    UnregisterThumbnails();
+    m_allEntries.clear();
+    m_tiles.clear();
+    m_page = 0;
+    m_closeVerifyTries = 0;
+    m_hoverIndex = -1;
+    m_hoverClose = false;
+    m_hoverStagePill = false;
+
+    m_theme = theme;
+    m_dpiScale = std::max(1.0f, dpiScale);
+
+    HMONITOR mon = monitor ? monitor : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    GetMonitorInfoW(mon, &mi);
+
+    const int winW = std::max(320, static_cast<int>(mi.rcMonitor.right - mi.rcMonitor.left));
+    const int winH = std::max(240, static_cast<int>(mi.rcMonitor.bottom - mi.rcMonitor.top));
+    m_widthDip = static_cast<float>(winW) / m_dpiScale;
+    m_heightDip = static_cast<float>(winH) / m_dpiScale;
+
+    // UX-25：解除 18 窗截断限制，超出 18 窗支持滚轮分页浏览全部窗口
+    for (const auto& app : apps) {
+        for (const auto& w : app.windows) {
+            if (!w.hwnd || !IsWindow(w.hwnd)) continue;
+            TileEntry e;
+            e.win = w;
+            e.appName = app.displayName;
+            m_allEntries.push_back(std::move(e));
         }
     }
 
+    m_stagePillRect = {m_widthDip - 178.0f, 36.0f, 134.0f, 30.0f};
+
+    m_glass.ConfigureFullWindow(winW, winH, m_dpiScale, m_theme, 26.0f, 0.56f);
+    m_headerFmt = m_glass.CreateTextFormat(15.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, true);
+    m_titleFmt = m_glass.CreateTextFormat(12.0f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER, true);
+    m_pillFmt = m_glass.CreateTextFormat(11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, true);
+
+    RebuildVisiblePage();
     Redraw();
     SetWindowPos(m_hwnd, HWND_TOPMOST, mi.rcMonitor.left, mi.rcMonitor.top, winW, winH, SWP_SHOWWINDOW);
     SetForegroundWindow(m_hwnd);
@@ -148,7 +177,9 @@ void MissionControlWindow::Toggle(const std::vector<TrackedApp>& apps, HMONITOR 
 void MissionControlWindow::Hide() {
     if (!m_visible) return;
     m_visible = false;
+    if (m_hwnd) KillTimer(m_hwnd, kTimerCloseVerify);
     UnregisterThumbnails();
+    m_allEntries.clear();
     m_tiles.clear();
     ShowWindow(m_hwnd, SW_HIDE);
     m_glass.ReleaseSurfaces();
@@ -173,8 +204,15 @@ void MissionControlWindow::Redraw() {
 
         // 顶部调度中心标题栏
         if (m_headerFmt) {
-            const std::wstring header =
-                L"调度中心 (Mission Control)  ·  " + std::to_wstring(m_tiles.size()) + L" 个窗口  ·  按 Esc 返回";
+            const int totalPages =
+                std::max(1, static_cast<int>((m_allEntries.size() + kTilesPerPage - 1) / kTilesPerPage));
+            std::wstring header =
+                L"调度中心 (Mission Control)  ·  " + std::to_wstring(m_allEntries.size()) + L" 个窗口";
+            if (totalPages > 1) {
+                header += L"  ·  第 " + std::to_wstring(m_page + 1) + L"/" + std::to_wstring(totalPages) +
+                          L" 页（滚轮翻页）";
+            }
+            header += L"  ·  按 Esc 返回";
             ctx->DrawTextW(header.c_str(), static_cast<UINT32>(header.size()), m_headerFmt.get(),
                            D2D1::RectF(180.0f * s, 36.0f * s, (m_widthDip - 180.0f) * s, 66.0f * s),
                            whiteB.get());
@@ -294,6 +332,45 @@ LRESULT MissionControlWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, 
             return 0;
         }
 
+        case WM_MOUSEWHEEL: {
+            const int totalPages =
+                std::max(1, static_cast<int>((m_allEntries.size() + kTilesPerPage - 1) / kTilesPerPage));
+            if (totalPages > 1) {
+                const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+                const int nextPage = std::clamp(m_page + (delta < 0 ? 1 : -1), 0, totalPages - 1);
+                if (nextPage != m_page) {
+                    m_page = nextPage;
+                    RebuildVisiblePage();
+                    Redraw();
+                }
+            }
+            return 0;
+        }
+
+        case WM_TIMER:
+            if (wParam == kTimerCloseVerify) {
+                // UX-25：等待目标窗口真实退出后再移除卡片并重算剩余缩略图网格，避免“是否保存？”对话框拦截时误删假死或黑洞
+                const size_t prevAll = m_allEntries.size();
+                m_allEntries.erase(
+                    std::remove_if(m_allEntries.begin(), m_allEntries.end(),
+                                   [](const TileEntry& e) {
+                                       return !e.win.hwnd || !IsWindow(e.win.hwnd) || !IsWindowVisible(e.win.hwnd);
+                                   }),
+                    m_allEntries.end());
+                ++m_closeVerifyTries;
+                if (m_allEntries.size() != prevAll) {
+                    RebuildVisiblePage();
+                    Redraw();
+                    KillTimer(hwnd, kTimerCloseVerify);
+                    m_closeVerifyTries = 0;
+                } else if (m_closeVerifyTries >= 6) {
+                    KillTimer(hwnd, kTimerCloseVerify);
+                    m_closeVerifyTries = 0;
+                }
+                return 0;
+            }
+            break;
+
         case WM_LBUTTONUP: {
             const float dipX = static_cast<float>(GET_X_LPARAM(lParam)) / m_dpiScale;
             const float dipY = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale;
@@ -309,10 +386,8 @@ LRESULT MissionControlWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, 
                 HWND target = m_tiles[hit].win.hwnd;
                 if (hitClose) {
                     if (m_callbacks.onCloseWindow) m_callbacks.onCloseWindow(target);
-                    if (m_tiles[hit].thumb) DwmUnregisterThumbnail(m_tiles[hit].thumb);
-                    m_tiles.erase(m_tiles.begin() + hit);
-                    m_hoverIndex = -1;
-                    Redraw();
+                    m_closeVerifyTries = 0;
+                    SetTimer(hwnd, kTimerCloseVerify, 180, nullptr);
                 } else {
                     Hide();
                     if (m_callbacks.onActivateWindow) m_callbacks.onActivateWindow(target);

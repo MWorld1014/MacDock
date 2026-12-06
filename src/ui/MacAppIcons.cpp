@@ -45,13 +45,14 @@ winrt::com_ptr<ID2D1StrokeStyle> MakeRoundStroke(ID2D1Factory* factory) {
 
 void DrawSquircleShadowAndBase(ID2D1RenderTarget* rt, float s, ID2D1Brush* fillBrush,
                                bool lightRim = true) {
-    const float pad = s * 0.085f;
-    const float rad = s * 0.225f;
+    // 与 IconExtractor::NormalizeOpticalSize & Launchpad 严格对齐 85% 超椭圆光学网格 (pad = 7.5%)
+    const float pad = s * 0.075f;
+    const float rad = s * 0.205f;
     // 多层柔和接触阴影
     for (int i = 3; i >= 1; --i) {
-        const float expand = static_cast<float>(i) * s * 0.011f;
-        const float yOff = static_cast<float>(i) * s * 0.012f;
-        auto sh = MakeSolid(rt, 0.0f, 0.0f, 0.0f, 0.065f * (4 - i));
+        const float expand = static_cast<float>(i) * s * 0.010f;
+        const float yOff = static_cast<float>(i) * s * 0.011f;
+        auto sh = MakeSolid(rt, 0.0f, 0.0f, 0.0f, 0.062f * (4 - i));
         rt->FillRoundedRectangle(
             D2D1::RoundedRect(D2D1::RectF(pad - expand, pad - expand * 0.4f + yOff, s - pad + expand,
                                           s - pad + expand + yOff),
@@ -82,6 +83,11 @@ MacSystemIconKind MacAppIcons::Identify(const std::wstring& target, const std::w
     const std::wstring n = AppResolver::NormalizeLower(name);
     const ResolvedAppIdentity resolved = AppResolver::ResolveConfigTarget(target, name);
     const std::wstring& exe = resolved.exeNameLower;
+
+    // 独立安装的 Edge/Chrome 网页应用（PWA）始终保留其原生站点图标，严禁被系统内置 macOS 图标覆盖
+    if (AppResolver::IsBrowserProxyExe(exe) || AppResolver::IsBrowserPwaAumid(resolved.aumidLower, exe)) {
+        return MacSystemIconKind::None;
+    }
 
     if (t.find(L"recyclebinfolder") != std::wstring::npos) {
         return trashHasItems ? MacSystemIconKind::TrashFull : MacSystemIconKind::TrashEmpty;
@@ -169,6 +175,12 @@ MacSystemIconKind MacAppIcons::Identify(const std::wstring& target, const std::w
         return MacSystemIconKind::Clock;
     }
 
+    // 14. 内置独立小软件 · 灵动岛 (MacDockIsland.exe)
+    if (exe == L"macdockisland.exe" || ContainsAny(t, {L"macdockisland.exe", L"\\dynamicisland\\"}) ||
+        n == L"灵动岛" || n == L"dynamic island") {
+        return MacSystemIconKind::DynamicIslandApp;
+    }
+
     // 14. 若目标是真实目录（如用户固定的文件夹）
     if (t.size() >= 3 && t[1] == L':') {
         const DWORD attr = GetFileAttributesW(t.c_str());
@@ -222,8 +234,8 @@ IconBitmap MacAppIcons::Render(MacSystemIconKind kind, int sizePx) {
     }
 
     auto roundStroke = MakeRoundStroke(d2dFactory.get());
-    const float pad = s * 0.085f;
-    const float rad = s * 0.225f;
+    const float pad = s * 0.075f;
+    const float rad = s * 0.205f;
     const D2D1_ROUNDED_RECT baseRR = D2D1::RoundedRect(D2D1::RectF(pad, pad, s - pad, s - pad), rad, rad);
 
     rt->BeginDraw();
@@ -527,59 +539,59 @@ IconBitmap MacAppIcons::Render(MacSystemIconKind kind, int sizePx) {
 
         case MacSystemIconKind::DownloadsFolder:
         case MacSystemIconKind::GenericFolder: {
-            // macOS Aqua 天空蓝圆润文件夹（下载堆栈带白色下箭头）
+            // macOS Aqua 天空蓝圆润文件夹（光学等重对齐 85% 超椭圆网格）
             auto shadowB = MakeSolid(rt.get(), 0, 0, 0, 0.18f);
             rt->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(s * 0.10f, s * 0.22f, s * 0.90f, s * 0.88f), s * 0.11f,
-                                  s * 0.11f),
+                D2D1::RoundedRect(D2D1::RectF(s * 0.065f, s * 0.185f, s * 0.935f, s * 0.91f), s * 0.115f,
+                                  s * 0.115f),
                 shadowB.get());
 
             // 后层文件夹标签页
-            auto backTab = MakeLinearGrad(rt.get(), 0, s * 0.16f, 0, s * 0.45f,
+            auto backTab = MakeLinearGrad(rt.get(), 0, s * 0.115f, 0, s * 0.44f,
                                           D2D1::ColorF(0.26f, 0.70f, 0.98f, 1.0f),
                                           D2D1::ColorF(0.14f, 0.54f, 0.90f, 1.0f));
             rt->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(s * 0.10f, s * 0.16f, s * 0.46f, s * 0.38f), s * 0.075f,
-                                  s * 0.075f),
+                D2D1::RoundedRect(D2D1::RectF(s * 0.065f, s * 0.115f, s * 0.465f, s * 0.36f), s * 0.080f,
+                                  s * 0.080f),
                 backTab.get());
             rt->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(s * 0.10f, s * 0.23f, s * 0.90f, s * 0.84f), s * 0.10f,
-                                  s * 0.10f),
+                D2D1::RoundedRect(D2D1::RectF(s * 0.065f, s * 0.195f, s * 0.935f, s * 0.875f), s * 0.105f,
+                                  s * 0.105f),
                 backTab.get());
 
             // 前层明亮天空蓝袋面
-            auto frontPocket = MakeLinearGrad(rt.get(), 0, s * 0.30f, 0, s * 0.85f,
+            auto frontPocket = MakeLinearGrad(rt.get(), 0, s * 0.275f, 0, s * 0.89f,
                                               D2D1::ColorF(0.47f, 0.83f, 1.0f, 1.0f),
                                               D2D1::ColorF(0.18f, 0.63f, 0.97f, 1.0f));
             rt->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(s * 0.095f, s * 0.31f, s * 0.905f, s * 0.85f), s * 0.105f,
-                                  s * 0.105f),
+                D2D1::RoundedRect(D2D1::RectF(s * 0.060f, s * 0.28f, s * 0.940f, s * 0.89f), s * 0.11f,
+                                  s * 0.11f),
                 frontPocket.get());
             auto topEdge = MakeSolid(rt.get(), 1, 1, 1, 0.48f);
-            rt->DrawLine(D2D1::Point2F(s * 0.16f, s * 0.32f), D2D1::Point2F(s * 0.84f, s * 0.32f),
+            rt->DrawLine(D2D1::Point2F(s * 0.13f, s * 0.292f), D2D1::Point2F(s * 0.87f, s * 0.292f),
                          topEdge.get(), std::max(1.2f, s * 0.014f), roundStroke.get());
 
             if (kind == MacSystemIconKind::DownloadsFolder) {
                 auto badgeB = MakeSolid(rt.get(), 0.06f, 0.42f, 0.82f, 0.86f);
                 const float cx = s * 0.5f;
                 const float cy = s * 0.585f;
-                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), s * 0.145f, s * 0.145f), badgeB.get());
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), s * 0.16f, s * 0.16f), badgeB.get());
                 auto wB = MakeSolid(rt.get(), 1, 1, 1, 0.96f);
-                rt->DrawLine(D2D1::Point2F(cx, cy - s * 0.075f), D2D1::Point2F(cx, cy + s * 0.055f), wB.get(),
-                             s * 0.032f, roundStroke.get());
-                rt->DrawLine(D2D1::Point2F(cx - s * 0.055f, cy + s * 0.005f),
-                             D2D1::Point2F(cx, cy + s * 0.062f), wB.get(), s * 0.032f, roundStroke.get());
-                rt->DrawLine(D2D1::Point2F(cx + s * 0.055f, cy + s * 0.005f),
-                             D2D1::Point2F(cx, cy + s * 0.062f), wB.get(), s * 0.032f, roundStroke.get());
+                rt->DrawLine(D2D1::Point2F(cx, cy - s * 0.082f), D2D1::Point2F(cx, cy + s * 0.062f), wB.get(),
+                             s * 0.034f, roundStroke.get());
+                rt->DrawLine(D2D1::Point2F(cx - s * 0.062f, cy + s * 0.005f),
+                             D2D1::Point2F(cx, cy + s * 0.068f), wB.get(), s * 0.034f, roundStroke.get());
+                rt->DrawLine(D2D1::Point2F(cx + s * 0.062f, cy + s * 0.005f),
+                             D2D1::Point2F(cx, cy + s * 0.068f), wB.get(), s * 0.034f, roundStroke.get());
             }
             break;
         }
 
         case MacSystemIconKind::TrashEmpty:
         case MacSystemIconKind::TrashFull: {
-            // 1:1 macOS 银白磨砂金属废纸篓（满状态内置立体揉皱纸团）
+            // 1:1 macOS 银白磨砂金属废纸篓（光学等重对齐 85% 超椭圆网格）
             auto shadowB = MakeSolid(rt.get(), 0, 0, 0, 0.22f);
-            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(s * 0.5f, s * 0.88f), s * 0.28f, s * 0.055f),
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(s * 0.5f, s * 0.90f), s * 0.31f, s * 0.055f),
                             shadowB.get());
 
             // 若废纸篓有内容，先在桶口绘制立体纸团
@@ -587,11 +599,11 @@ IconBitmap MacAppIcons::Render(MacSystemIconKind kind, int sizePx) {
                 auto p1 = MakeSolid(rt.get(), 0.96f, 0.97f, 0.99f, 1.0f);
                 auto p2 = MakeSolid(rt.get(), 0.78f, 0.88f, 1.0f, 1.0f);
                 auto p3 = MakeSolid(rt.get(), 1.0f, 0.93f, 0.74f, 1.0f);
-                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(s * 0.39f, s * 0.26f), s * 0.11f, s * 0.09f),
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(s * 0.37f, s * 0.195f), s * 0.125f, s * 0.10f),
                                 p2.get());
-                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(s * 0.60f, s * 0.25f), s * 0.12f, s * 0.095f),
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(s * 0.62f, s * 0.185f), s * 0.135f, s * 0.105f),
                                 p3.get());
-                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(s * 0.50f, s * 0.22f), s * 0.13f, s * 0.10f),
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(s * 0.50f, s * 0.155f), s * 0.145f, s * 0.11f),
                                 p1.get());
             }
 
@@ -600,39 +612,39 @@ IconBitmap MacAppIcons::Render(MacSystemIconKind kind, int sizePx) {
             d2dFactory->CreatePathGeometry(bodyGeo.put());
             winrt::com_ptr<ID2D1GeometrySink> sink;
             if (bodyGeo && SUCCEEDED(bodyGeo->Open(sink.put()))) {
-                sink->BeginFigure(D2D1::Point2F(s * 0.22f, s * 0.24f), D2D1_FIGURE_BEGIN_FILLED);
-                sink->AddLine(D2D1::Point2F(s * 0.78f, s * 0.24f));
-                sink->AddLine(D2D1::Point2F(s * 0.71f, s * 0.84f));
-                sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(s * 0.69f, s * 0.90f),
-                                                    D2D1::Point2F(s * 0.31f, s * 0.90f),
-                                                    D2D1::Point2F(s * 0.29f, s * 0.84f)));
+                sink->BeginFigure(D2D1::Point2F(s * 0.18f, s * 0.18f), D2D1_FIGURE_BEGIN_FILLED);
+                sink->AddLine(D2D1::Point2F(s * 0.82f, s * 0.18f));
+                sink->AddLine(D2D1::Point2F(s * 0.74f, s * 0.855f));
+                sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(s * 0.72f, s * 0.92f),
+                                                    D2D1::Point2F(s * 0.28f, s * 0.92f),
+                                                    D2D1::Point2F(s * 0.26f, s * 0.855f)));
                 sink->EndFigure(D2D1_FIGURE_END_CLOSED);
                 sink->Close();
 
-                auto binGrad = MakeLinearGrad(rt.get(), s * 0.22f, 0, s * 0.78f, 0,
+                auto binGrad = MakeLinearGrad(rt.get(), s * 0.18f, 0, s * 0.82f, 0,
                                               D2D1::ColorF(0.80f, 0.83f, 0.88f, 0.95f),
                                               D2D1::ColorF(0.95f, 0.97f, 1.0f, 0.96f));
                 rt->FillGeometry(bodyGeo.get(), binGrad.get());
                 auto rimStroke = MakeSolid(rt.get(), 0.56f, 0.60f, 0.66f, 0.85f);
-                rt->DrawGeometry(bodyGeo.get(), rimStroke.get(), std::max(1.2f, s * 0.014f));
+                rt->DrawGeometry(bodyGeo.get(), rimStroke.get(), std::max(1.2f, s * 0.015f));
             }
 
             // 纵向金属网纹凹槽
             auto grooveB = MakeSolid(rt.get(), 0.50f, 0.54f, 0.62f, 0.42f);
             for (int i = -2; i <= 2; ++i) {
-                const float xTop = s * (0.5f + i * 0.095f);
-                const float xBot = s * (0.5f + i * 0.076f);
-                rt->DrawLine(D2D1::Point2F(xTop, s * 0.32f), D2D1::Point2F(xBot, s * 0.81f), grooveB.get(),
-                             s * 0.018f, roundStroke.get());
+                const float xTop = s * (0.5f + i * 0.108f);
+                const float xBot = s * (0.5f + i * 0.086f);
+                rt->DrawLine(D2D1::Point2F(xTop, s * 0.27f), D2D1::Point2F(xBot, s * 0.83f), grooveB.get(),
+                             s * 0.020f, roundStroke.get());
             }
 
             // 桶口椭圆金属环
             auto mouthIn = MakeSolid(rt.get(), 0.30f, 0.33f, 0.39f, kind == MacSystemIconKind::TrashFull ? 0.45f : 0.88f);
             auto mouthRim = MakeSolid(rt.get(), 0.96f, 0.98f, 1.0f, 0.98f);
-            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(s * 0.5f, s * 0.24f), s * 0.28f, s * 0.055f),
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(s * 0.5f, s * 0.18f), s * 0.32f, s * 0.060f),
                             mouthIn.get());
-            rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(s * 0.5f, s * 0.24f), s * 0.28f, s * 0.055f),
-                            mouthRim.get(), s * 0.022f);
+            rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(s * 0.5f, s * 0.18f), s * 0.32f, s * 0.060f),
+                            mouthRim.get(), s * 0.024f);
             break;
         }
 
@@ -757,6 +769,49 @@ IconBitmap MacAppIcons::Render(MacSystemIconKind kind, int sizePx) {
                          s * 0.016f, roundStroke.get());
             rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(s * 0.5f, s * 0.5f), s * 0.028f, s * 0.028f),
                             orgB.get());
+            break;
+        }
+
+        case MacSystemIconKind::DynamicIslandApp: {
+            // 深空极光蓝紫渐变底座 + iPhone 灵动主胶囊与右侧分离水滴副岛 + 律动频谱音柱
+            auto auroraBg = MakeLinearGrad(rt.get(), pad, pad, s - pad, s - pad,
+                                           D2D1::ColorF(0.11f, 0.16f, 0.36f, 1.0f),
+                                           D2D1::ColorF(0.05f, 0.07f, 0.16f, 1.0f));
+            DrawSquircleShadowAndBase(rt.get(), s, auroraBg.get(), true);
+
+            auto glowB = MakeSolid(rt.get(), 0.26f, 0.72f, 1.0f, 0.25f);
+            rt->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(s * 0.15f, s * 0.36f, s * 0.69f, s * 0.64f), s * 0.14f, s * 0.14f),
+                glowB.get());
+
+            auto pillBody = MakeSolid(rt.get(), 0.03f, 0.04f, 0.06f, 0.98f);
+            auto pillRim = MakeSolid(rt.get(), 0.38f, 0.80f, 1.0f, 0.72f);
+            const D2D1_ROUNDED_RECT mainPill =
+                D2D1::RoundedRect(D2D1::RectF(s * 0.17f, s * 0.38f, s * 0.67f, s * 0.62f), s * 0.12f, s * 0.12f);
+            rt->FillRoundedRectangle(mainPill, pillBody.get());
+            rt->DrawRoundedRectangle(mainPill, pillRim.get(), std::max(1.2f, s * 0.014f));
+
+            // 右侧分离水滴副岛 (Split Droplet)
+            const D2D1_ELLIPSE dropEll = D2D1::Ellipse(D2D1::Point2F(s * 0.78f, s * 0.50f), s * 0.085f, s * 0.085f);
+            rt->FillEllipse(dropEll, pillBody.get());
+            auto dropRim = MakeSolid(rt.get(), 1.0f, 0.58f, 0.22f, 0.85f);
+            rt->DrawEllipse(dropEll, dropRim.get(), std::max(1.2f, s * 0.014f));
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(s * 0.78f, s * 0.50f), s * 0.032f, s * 0.032f), dropRim.get());
+
+            // 左侧镜头绿点 + 右侧律动频谱柱
+            auto greenDot = MakeSolid(rt.get(), 0.18f, 0.92f, 0.56f, 1.0f);
+            auto cyanBar = MakeSolid(rt.get(), 0.32f, 0.78f, 1.0f, 0.98f);
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(s * 0.26f, s * 0.50f), s * 0.042f, s * 0.042f), greenDot.get());
+
+            const float barHeights[4] = {0.06f, 0.12f, 0.09f, 0.05f};
+            for (int i = 0; i < 4; ++i) {
+                const float bx = s * (0.44f + i * 0.045f);
+                const float bh = s * barHeights[i];
+                rt->FillRoundedRectangle(
+                    D2D1::RoundedRect(D2D1::RectF(bx, s * 0.50f - bh * 0.5f, bx + s * 0.024f, s * 0.50f + bh * 0.5f),
+                                      s * 0.012f, s * 0.012f),
+                    (i % 2 == 0) ? cyanBar.get() : greenDot.get());
+            }
             break;
         }
 

@@ -108,7 +108,7 @@ struct GaussianBlurEffect : D2DEffectBase<GaussianBlurEffect> {
             case D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION:
                 return ReturnFloat(m_sigma, value);
             case D2D1_GAUSSIANBLUR_PROP_OPTIMIZATION:
-                return ReturnUInt32(static_cast<uint32_t>(D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED), value);
+                return ReturnUInt32(static_cast<uint32_t>(D2D1_GAUSSIANBLUR_OPTIMIZATION_SPEED), value);
             case D2D1_GAUSSIANBLUR_PROP_BORDER_MODE:
                 return ReturnUInt32(static_cast<uint32_t>(D2D1_BORDER_MODE_HARD), value);
             default:
@@ -141,12 +141,27 @@ private:
 };
 
 // 基于 HostBackdropBrush 构建「iOS 26 高饱和光学折射 + GPU 高斯模糊」液态玻璃画刷。
+// 注意：WinRT Composition / D2D1 SaturationEffect 合法上限为 2.0f，必须安全钳制避免 0x80070057 (E_INVALIDARG)。
 inline wuc::CompositionEffectBrush CreateFrostedBackdropBrush(const wuc::Compositor& compositor,
                                                                 const wuc::CompositionBackdropBrush& hostBackdrop,
-                                                                float blurSigma, float saturation = 1.92f) {
+                                                                float blurSigma, float saturation = 1.88f) {
     wuc::CompositionEffectSourceParameter sourceParam(L"backdrop");
-    auto sat = winrt::make<SaturationEffect>(sourceParam, saturation);
-    auto blur = winrt::make<GaussianBlurEffect>(sat, std::max(4.0f, blurSigma));
+    const float safeSat = std::clamp(saturation, 0.0f, 1.95f);
+    const float safeSigma = std::clamp(blurSigma, 2.0f, 48.0f);
+    auto sat = winrt::make<SaturationEffect>(sourceParam, safeSat);
+    auto blur = winrt::make<GaussianBlurEffect>(sat, safeSigma);
+    auto factory = compositor.CreateEffectFactory(blur);
+    auto effectBrush = factory.CreateBrush();
+    effectBrush.SetSourceParameter(L"backdrop", hostBackdrop);
+    return effectBrush;
+}
+
+// 仅高斯模糊的安全回退画刷（不依赖 SaturationEffect）。
+inline wuc::CompositionEffectBrush CreateSimpleBlurBackdropBrush(const wuc::Compositor& compositor,
+                                                                   const wuc::CompositionBackdropBrush& hostBackdrop,
+                                                                   float blurSigma) {
+    wuc::CompositionEffectSourceParameter sourceParam(L"backdrop");
+    auto blur = winrt::make<GaussianBlurEffect>(sourceParam, std::clamp(blurSigma, 2.0f, 48.0f));
     auto factory = compositor.CreateEffectFactory(blur);
     auto effectBrush = factory.CreateBrush();
     effectBrush.SetSourceParameter(L"backdrop", hostBackdrop);

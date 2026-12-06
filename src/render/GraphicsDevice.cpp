@@ -72,3 +72,10 @@ void GraphicsDevice::Create() {
     }
     LOG(L"GraphicsDevice created");
 }
+
+void GraphicsDevice::TrimMemory() {
+    if (!m_d3d) return;
+    if (auto dxgi3 = m_d3d.try_as<IDXGIDevice3>()) {
+        dxgi3->Trim();
+    }
+}

@@ -11,6 +11,7 @@ public:
     // 创建（或在设备丢失后重建）设备。
     void Create();
 
+    ID3D11Device* D3DDevice() const { return m_d3d.get(); }
     ID2D1Device* D2DDevice() const { return m_d2dDevice.get(); }
     ID2D1Factory1* D2DFactory() const { return m_factory.get(); }
     IDWriteFactory* DWriteFactory() const { return m_dwriteFactory.get(); }
@@ -18,6 +19,8 @@ public:
     ID2D1DeviceContext* ResourceContext() const { return m_resourceContext.get(); }
     // GPU 被移除/重置时触发（驱动更新、TDR 等），可用于 MsgWaitForMultipleObjects。
     HANDLE DeviceRemovedEvent() const { return m_removedEvent; }
+    // 面板隐藏后主动回收驱动暂存显存与系统工作集，保障低配核显电脑轻快运行。
+    void TrimMemory();
 
 private:
     void Release();

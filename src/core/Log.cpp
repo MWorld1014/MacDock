@@ -13,6 +13,12 @@ void Log::Init(const std::wstring& directory) {
     const std::wstring path = directory + L"\\macdock.log";
     g_file = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
                          FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (g_file != INVALID_HANDLE_VALUE) {
+        // 写入 UTF-8 BOM，确保 PowerShell / 记事本等 Windows 工具直接按 UTF-8 正常显示中文日志（BUG-06）
+        static constexpr uint8_t kUtf8Bom[3] = {0xEF, 0xBB, 0xBF};
+        DWORD written = 0;
+        WriteFile(g_file, kUtf8Bom, sizeof(kUtf8Bom), &written, nullptr);
+    }
 }
 
 void Log::Write(const wchar_t* format, ...) {

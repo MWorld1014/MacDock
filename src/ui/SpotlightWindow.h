@@ -8,6 +8,7 @@
 #include "app/Theme.h"
 #include "render/GlassSurfaceWindow.h"
 #include "shell/IconExtractor.h"
+#include "ui/TextEditLogic.h"
 
 class CompositionHost;
 class GraphicsDevice;
@@ -33,12 +34,16 @@ public:
 
     void Initialize(HINSTANCE hInst, CompositionHost& host, GraphicsDevice& gfx, Callbacks callbacks);
     void Toggle(const std::vector<DockItemConfig>& pinned, HMONITOR monitor, float dpiScale,
-                const Theme& theme, bool useMacIcons);
+                const Theme& theme, bool useMacIcons,
+                const std::vector<DockItemConfig>& customApps = {});
+    void InvalidateIndex() { m_indexed = false; }
     void Hide();
     bool IsVisible() const { return m_visible; }
 
     // 纯函数计算数学表达式（供单元测试验证）。
     static bool TryEvaluateMath(const std::wstring& expr, double& outValue);
+    // 纯函数计算应用检索相关度得分（排除完整磁盘/UWP路径干扰，支持名称/拼音首字母/全拼/可执行名分级排序）。
+    static int ScoreAppMatch(const std::wstring& appName, const std::wstring& target, const std::wstring& queryLower);
 
 private:
     struct ResultItem {
@@ -46,6 +51,7 @@ private:
         std::wstring title;
         std::wstring subtitle;
         std::wstring payload;
+        std::wstring args;
         int cmdId = 0;
         IconBitmap icon;
     };
@@ -53,10 +59,12 @@ private:
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
-    void EnsureAppsIndexed(const std::vector<DockItemConfig>& pinned);
+    void EnsureAppsIndexed(const std::vector<DockItemConfig>& pinned,
+                           const std::vector<DockItemConfig>& customApps);
     void RebuildResults();
     void ReconfigureCardHeight();
     void Redraw();
+    void SyncImePos();
     void ExecuteSelected(int index);
 
     HWND m_hwnd = nullptr;
@@ -66,6 +74,7 @@ private:
     Callbacks m_callbacks;
 
     winrt::com_ptr<IDWriteTextFormat> m_inputFmt;
+    winrt::com_ptr<IDWriteTextFormat> m_inputEditFmt;
     winrt::com_ptr<IDWriteTextFormat> m_titleFmt;
     winrt::com_ptr<IDWriteTextFormat> m_subFmt;
     winrt::com_ptr<IDWriteTextFormat> m_badgeFmt;
@@ -76,6 +85,11 @@ private:
     bool m_useMacIcons = true;
     bool m_visible = false;
     bool m_indexed = false;
+    ULONGLONG m_lastFullIndexMs = 0;
+    bool m_caretBlinkOn = true;
+    bool m_selectingQuery = false;
+    text_edit::TextEditState m_editState;
+    text_edit::DrawEditResult m_caretRes{};
 
     std::wstring m_query;
     int m_selectedIndex = 0;

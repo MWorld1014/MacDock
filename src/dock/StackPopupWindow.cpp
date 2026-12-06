@@ -1,11 +1,17 @@
 #include "pch.h"
 
+#include <unordered_map>
+
 #include "core/MathUtil.h"
 #include "dock/StackPopupWindow.h"
 #include "render/CompositionHost.h"
 #include "render/GraphicsDevice.h"
 #include "render/LiquidGlass.h"
 #include "shell/Launcher.h"
+
+#ifndef DWMWA_USE_HOSTBACKDROPBRUSH
+#define DWMWA_USE_HOSTBACKDROPBRUSH 17
+#endif
 
 namespace {
 
@@ -17,11 +23,18 @@ constexpr float kCellH = 84.0f;
 constexpr float kGap = 8.0f;
 constexpr float kHeaderH = 30.0f;
 constexpr float kFooterH = 32.0f;
+constexpr UINT_PTR kTimerStackOutsideGuard = 621;
+
+std::unordered_map<HWND, bool> g_stackOutsideGuardPrevDown;
 
 }  // namespace
 
 StackPopupWindow::~StackPopupWindow() {
-    if (m_hwnd) DestroyWindow(m_hwnd);
+    if (m_hwnd) {
+        KillTimer(m_hwnd, kTimerStackOutsideGuard);
+        g_stackOutsideGuardPrevDown.erase(m_hwnd);
+        DestroyWindow(m_hwnd);
+    }
 }
 
 void StackPopupWindow::Initialize(HINSTANCE hInst, CompositionHost& host, GraphicsDevice& gfx) {
@@ -38,6 +51,8 @@ void StackPopupWindow::Initialize(HINSTANCE hInst, CompositionHost& host, Graphi
                              L"MacDockStack", WS_POPUP, 0, 0, 100, 100, nullptr, nullptr, hInst, this);
     if (!m_hwnd) winrt::throw_last_error();
 
+    const BOOL enableBackdrop = TRUE;
+    DwmSetWindowAttribute(m_hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, &enableBackdrop, sizeof(enableBackdrop));
     m_glass.Attach(m_hwnd, host, gfx, true);
 }
 
@@ -78,7 +93,7 @@ void StackPopupWindow::LoadFolderEntries(const std::wstring& folderPath) {
 }
 
 void StackPopupWindow::Show(const std::wstring& folderPath, const std::wstring& title, int anchorScreenX,
-                            int anchorScreenY, const Theme& theme, float dpiScale) {
+                            int anchorScreenY, const Theme& theme, float dpiScale, int sideMode) {
     if (!m_hwnd) return;
     m_folderPath = folderPath;
     m_title = title;
@@ -109,9 +124,9 @@ void StackPopupWindow::Show(const std::wstring& folderPath, const std::wstring& 
     const float panelH = m_footerTopDip + kFooterH + 8.0f;
 
     m_glass.ConfigureCard(panelW, panelH, kShadowPad, 20.0f, m_dpiScale, m_theme, 30.0f,
-                          m_theme.dark ? 0.36f : 0.48f);
-    m_titleFmt = m_glass.CreateTextFormat(13.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING);
-    m_itemFmt = m_glass.CreateTextFormat(11.0f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
+                          m_theme.dark ? 0.36f : 0.48f, true);
+    m_titleFmt = m_glass.CreateTextFormat(13.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+    m_itemFmt = m_glass.CreateTextFormat(11.0f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER, true);
 
     const int winW = m_glass.WindowWidthPx();
     const int winH = m_glass.WindowHeightPx();
@@ -120,27 +135,57 @@ void StackPopupWindow::Show(const std::wstring& folderPath, const std::wstring& 
     HMONITOR mon = MonitorFromPoint(POINT{anchorScreenX, anchorScreenY}, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi{};
     mi.cbSize = sizeof(mi);
-    GetMonitorInfoW(mon, &mi);
+    if (!GetMonitorInfoW(mon, &mi)) {
+        mi.rcMonitor = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    }
 
     const int margin = static_cast<int>(8.0f * m_dpiScale);
+    const int gapPx = static_cast<int>(6.0f * m_dpiScale);
     int left = anchorScreenX - winW / 2;
-    int top = anchorScreenY - static_cast<int>(m_glass.CardHeightPx() + padPx) - static_cast<int>(10.0f * m_dpiScale);
-    left = std::clamp(left, static_cast<int>(mi.rcMonitor.left + margin - padPx),
-                      static_cast<int>(mi.rcMonitor.right - margin - m_glass.CardWidthPx() - padPx));
-    top = std::clamp(top, static_cast<int>(mi.rcMonitor.top + margin - padPx),
-                     static_cast<int>(mi.rcMonitor.bottom - margin - m_glass.CardHeightPx() - padPx));
+    int top = anchorScreenY - static_cast<int>(m_glass.CardHeightPx() + padPx) - gapPx;
+    if (sideMode == 2) {  // Left dock -> pop to right
+        left = anchorScreenX + gapPx - padPx;
+        top = anchorScreenY - winH / 2;
+    } else if (sideMode == 3) {  // Right dock -> pop to left
+        left = anchorScreenX - static_cast<int>(m_glass.CardWidthPx()) - padPx - gapPx;
+        top = anchorScreenY - winH / 2;
+    } else if (sideMode == 1 || top + padPx < mi.rcMonitor.top + margin) {
+        top = anchorScreenY + gapPx - padPx;
+    }
+    const int minLeft = static_cast<int>(mi.rcMonitor.left + margin - padPx);
+    const int maxLeft = std::max(minLeft, static_cast<int>(mi.rcMonitor.right - margin - m_glass.CardWidthPx() - padPx));
+    const int minTop = static_cast<int>(mi.rcMonitor.top + margin - padPx);
+    const int maxTop = std::max(minTop, static_cast<int>(mi.rcMonitor.bottom - margin - m_glass.CardHeightPx() - padPx));
+    left = std::clamp(left, minLeft, maxLeft);
+    top = std::clamp(top, minTop, maxTop);
 
     Redraw();
+    m_visible = true;
+    g_stackOutsideGuardPrevDown[m_hwnd] = ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) ||
+                                          ((GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0);
+    if (m_glass.Root()) {
+        m_glass.Root().Opacity(0.0f);
+    }
     SetWindowPos(m_hwnd, HWND_TOPMOST, left, top, winW, winH, SWP_SHOWWINDOW);
     SetForegroundWindow(m_hwnd);
-    m_visible = true;
+    if (m_visible) {
+        if (m_glass.Root()) {
+            m_glass.Root().Opacity(1.0f);
+        }
+        SetTimer(m_hwnd, kTimerStackOutsideGuard, 80, nullptr);
+    }
 }
 
 void StackPopupWindow::Hide() {
     if (!m_visible) return;
     m_visible = false;
+    if (m_hwnd) {
+        KillTimer(m_hwnd, kTimerStackOutsideGuard);
+        g_stackOutsideGuardPrevDown.erase(m_hwnd);
+    }
     m_entries.clear();
     ShowWindow(m_hwnd, SW_HIDE);
+    m_glass.ReleaseSurfaces();
 }
 
 void StackPopupWindow::Redraw() {
@@ -156,7 +201,9 @@ void StackPopupWindow::Redraw() {
 
         auto makeBrush = [&](D2D1_COLOR_F col) {
             winrt::com_ptr<ID2D1SolidColorBrush> br;
-            ctx->CreateSolidColorBrush(col, br.put());
+            if (FAILED(ctx->CreateSolidColorBrush(col, br.put()))) {
+                br = nullptr;
+            }
             return br;
         };
 
@@ -168,6 +215,9 @@ void StackPopupWindow::Redraw() {
         auto hoverBr = makeBrush(dark ? D2D1::ColorF(1, 1, 1, 0.14f) : D2D1::ColorF(0, 0, 0, 0.08f));
         auto accentBr = makeBrush(D2D1::ColorF(10 / 255.0f, 132 / 255.0f, 1.0f, 0.88f));
         auto whiteBr = makeBrush(D2D1::ColorF(1, 1, 1, 1));
+        if (!outerBr || !innerBr || !sepBr || !textBr || !subBr || !hoverBr || !accentBr || !whiteBr) {
+            return;
+        }
 
         LiquidGlass::DrawGlassShell(ctx, D2D1::RectF(0.0f, 0.0f, wPx, hPx), rPx, dark, s);
 
@@ -227,10 +277,10 @@ void StackPopupWindow::Redraw() {
         const D2D1_RECT_F footRect{kPad * s, (m_footerTopDip + 4.0f) * s, wPx - kPad * s,
                                    (m_footerTopDip + kFooterH) * s};
         if (m_hoverFooter) {
-            ctx->FillRoundedRectangle(D2D1::RoundedRect(footRect, 7.0f * s, 7.0f * s), accentBr.get());
+            LiquidGlass::DrawVibrantSelectionRow(ctx, footRect, 8.0f * s, false, s);
         }
         if (m_itemFmt) {
-            ctx->DrawTextW(L"在资源管理器中打开", 9, m_itemFmt.get(), footRect,
+            ctx->DrawTextW(L"在资源管理器中打开 ↗", 11, m_itemFmt.get(), footRect,
                            m_hoverFooter ? whiteBr.get() : textBr.get());
         }
     });
@@ -266,6 +316,28 @@ LRESULT StackPopupWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPAR
     switch (msg) {
         case WM_ACTIVATE:
             if (LOWORD(wParam) == WA_INACTIVE) Hide();
+            return 0;
+
+        case WM_TIMER:
+            if (wParam == kTimerStackOutsideGuard) {
+                if (!m_visible) {
+                    KillTimer(hwnd, kTimerStackOutsideGuard);
+                    g_stackOutsideGuardPrevDown.erase(hwnd);
+                    return 0;
+                }
+                const bool anyBtnDown = ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) ||
+                                        ((GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0);
+                bool& prevDown = g_stackOutsideGuardPrevDown[hwnd];
+                const bool newlyPressed = anyBtnDown && !prevDown;
+                prevDown = anyBtnDown;
+                if (newlyPressed && GetForegroundWindow() != m_hwnd) {
+                    POINT pt{};
+                    RECT wr{};
+                    if (GetCursorPos(&pt) && GetWindowRect(m_hwnd, &wr) && !PtInRect(&wr, pt)) {
+                        Hide();
+                    }
+                }
+            }
             return 0;
 
         case WM_MOUSEMOVE: {

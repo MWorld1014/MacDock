@@ -1,15 +1,43 @@
 #include "pch.h"
 
+#include <audiopolicy.h>
+#include <endpointvolume.h>
+#include <mmdeviceapi.h>
+
 #include "core/StringUtil.h"
 #include "shell/AppResolver.h"
+#include "shell/IconExtractor.h"
 #include "shell/Launcher.h"
 #include "shell/MediaSession.h"
 #include "shell/SystemAudio.h"
+#include "shell/TrayBridge.h"
 
 namespace {
 
 namespace wmc = winrt::Windows::Media::Control;
 namespace wss = winrt::Windows::Storage::Streams;
+
+struct ScopedWinRtApartment {
+    bool initialized = false;
+    explicit ScopedWinRtApartment(winrt::apartment_type type = winrt::apartment_type::multi_threaded) {
+        try {
+            winrt::init_apartment(type);
+            initialized = true;
+        } catch (...) {
+            initialized = false;
+        }
+    }
+    ~ScopedWinRtApartment() {
+        if (initialized) {
+            try {
+                winrt::uninit_apartment();
+            } catch (...) {
+            }
+        }
+    }
+    ScopedWinRtApartment(const ScopedWinRtApartment&) = delete;
+    ScopedWinRtApartment& operator=(const ScopedWinRtApartment&) = delete;
+};
 
 IconBitmap DecodeBytesWithWic(const uint8_t* data, size_t size) {
     if (!data || size == 0) return {};
@@ -35,9 +63,24 @@ IconBitmap DecodeBytesWithWic(const uint8_t* data, size_t size) {
     UINT w = 0, h = 0;
     if (FAILED(frame->GetSize(&w, &h)) || w == 0 || h == 0) return {};
 
+    winrt::com_ptr<IWICBitmapSource> src = frame;
+    constexpr UINT kMaxAlbumArtDim = 256;
+    if (w > kMaxAlbumArtDim || h > kMaxAlbumArtDim) {
+        const double sc = static_cast<double>(kMaxAlbumArtDim) / static_cast<double>(std::max(w, h));
+        const UINT dstW = std::max<UINT>(1, static_cast<UINT>(std::lround(w * sc)));
+        const UINT dstH = std::max<UINT>(1, static_cast<UINT>(std::lround(h * sc)));
+        winrt::com_ptr<IWICBitmapScaler> scaler;
+        if (SUCCEEDED(wic->CreateBitmapScaler(scaler.put())) && scaler &&
+            SUCCEEDED(scaler->Initialize(frame.get(), dstW, dstH, WICBitmapInterpolationModeHighQualityCubic))) {
+            src = scaler;
+            w = dstW;
+            h = dstH;
+        }
+    }
+
     winrt::com_ptr<IWICFormatConverter> converter;
     if (FAILED(wic->CreateFormatConverter(converter.put())) || !converter) return {};
-    if (FAILED(converter->Initialize(frame.get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone,
+    if (FAILED(converter->Initialize(src.get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone,
                                      nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
         return {};
     }
@@ -70,196 +113,80 @@ IconBitmap ReadThumbnailBitmap(const wss::IRandomAccessStreamReference& thumbRef
 }
 
 std::wstring CleanSourceAppName(const std::wstring& appId) {
-    if (appId.empty()) return L"音乐";
-    const size_t slash = appId.find_last_of(L"\\/");
-    std::wstring name = (slash == std::wstring::npos) ? appId : appId.substr(slash + 1);
-    const size_t excl = name.find(L'!');
-    if (excl != std::wstring::npos) name = name.substr(0, excl);
-    const size_t dot = name.rfind(L".exe");
-    if (dot != std::wstring::npos && dot + 4 == name.size()) name = name.substr(0, dot);
-    if (_wcsicmp(name.c_str(), L"cloudmusic") == 0) return L"网易云音乐";
-    if (_wcsicmp(name.c_str(), L"qqmusic") == 0) return L"QQ音乐";
-    if (_wcsicmp(name.c_str(), L"kugou") == 0) return L"酷狗音乐";
-    if (_wcsicmp(name.c_str(), L"sodamusic") == 0) return L"汽水音乐";
-    if (_wcsicmp(name.c_str(), L"spotify") == 0) return L"Spotify";
-    return name.empty() ? L"音乐" : name;
+    return universal_lyrics::FriendlyPlayerName(appId);
 }
 
-std::wstring PrimaryArtistToken(const std::wstring& artist) {
-    if (artist.empty()) return {};
-    std::wstring out = artist;
-    for (const wchar_t* sep : {L" / ", L"/", L"、", L",", L"&", L" feat.", L" ft."}) {
-        const size_t pos = out.find(sep);
-        if (pos != std::wstring::npos && pos > 0) {
-            out = out.substr(0, pos);
-            break;
+bool IsDedicatedMusicAudioOutputActive() {
+    winrt::com_ptr<IMMDeviceEnumerator> devEnum;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(devEnum.put()))) ||
+        !devEnum) {
+        return false;
+    }
+
+    // 仅枚举专业音乐软件进程的独立音频会话峰值，彻底杜绝抖音/微信视频号/浏览器视频声音误触播放状态
+    auto checkDeviceMusicSessions = [](IMMDevice* dev) -> bool {
+        if (!dev) return false;
+        winrt::com_ptr<IAudioSessionManager2> mgr;
+        if (FAILED(dev->Activate(__uuidof(IAudioSessionManager2), CLSCTX_INPROC_SERVER, nullptr,
+                                 reinterpret_cast<void**>(mgr.put()))) ||
+            !mgr) {
+            return false;
         }
-    }
-    while (!out.empty() && out.front() == L' ') out.erase(out.begin());
-    while (!out.empty() && out.back() == L' ') out.pop_back();
-    return out;
-}
+        winrt::com_ptr<IAudioSessionEnumerator> sEnum;
+        if (FAILED(mgr->GetSessionEnumerator(sEnum.put())) || !sEnum) return false;
+        int count = 0;
+        sEnum->GetCount(&count);
+        for (int i = 0; i < count; ++i) {
+            winrt::com_ptr<IAudioSessionControl> ctrl;
+            if (FAILED(sEnum->GetSession(i, ctrl.put())) || !ctrl) continue;
+            AudioSessionState state = AudioSessionStateInactive;
+            if (FAILED(ctrl->GetState(&state)) || state != AudioSessionStateActive) continue;
+            winrt::com_ptr<IAudioSessionControl2> ctrl2;
+            if (FAILED(ctrl->QueryInterface(__uuidof(IAudioSessionControl2), ctrl2.put_void())) || !ctrl2) continue;
+            DWORD pid = 0;
+            if (FAILED(ctrl2->GetProcessId(&pid)) || pid <= 4) continue;
+            winrt::com_ptr<IAudioMeterInformation> smeter;
+            if (FAILED(ctrl->QueryInterface(__uuidof(IAudioMeterInformation), smeter.put_void())) || !smeter) continue;
+            float peak = 0.0f;
+            if (FAILED(smeter->GetPeakValue(&peak)) || peak <= 0.004f) continue;
 
-std::wstring UrlEncodeUtf8(const std::wstring& s) {
-    const std::string utf8 = Str::ToUtf8(s);
-    std::wstring out;
-    out.reserve(utf8.size() * 3);
-    constexpr wchar_t kHex[] = L"0123456789ABCDEF";
-    for (unsigned char c : utf8) {
-        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
-            c == '-' || c == '_' || c == '.' || c == '~') {
-            out.push_back(static_cast<wchar_t>(c));
-        } else {
-            out.push_back(L'%');
-            out.push_back(kHex[(c >> 4) & 0xF]);
-            out.push_back(kHex[c & 0xF]);
-        }
-    }
-    return out;
-}
-
-std::string HttpGetUtf8(const std::wstring& host, const std::wstring& pathAndQuery,
-                        const wchar_t* extraHeaders = nullptr) {
-    HINTERNET hSession = WinHttpOpen(L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) MacDock/3.1",
-                                     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
-                                     WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!hSession) return {};
-    WinHttpSetTimeouts(hSession, 2200, 2200, 2500, 3000);
-
-    HINTERNET hConn = WinHttpConnect(hSession, host.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
-    if (!hConn) {
-        WinHttpCloseHandle(hSession);
-        return {};
-    }
-    HINTERNET hReq = WinHttpOpenRequest(hConn, L"GET", pathAndQuery.c_str(), nullptr, WINHTTP_NO_REFERER,
-                                        WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
-    std::string body;
-    const DWORD hdrLen = extraHeaders ? static_cast<DWORD>(-1L) : 0;
-    if (hReq &&
-        WinHttpSendRequest(hReq, extraHeaders ? extraHeaders : WINHTTP_NO_ADDITIONAL_HEADERS, hdrLen,
-                           WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-        WinHttpReceiveResponse(hReq, nullptr)) {
-        DWORD status = 0;
-        DWORD statusSz = sizeof(status);
-        WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                            WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSz, WINHTTP_NO_HEADER_INDEX);
-        if (status == 200) {
-            DWORD avail = 0;
-            while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0 && body.size() < 256 * 1024) {
-                const size_t oldSz = body.size();
-                body.resize(oldSz + avail);
-                DWORD read = 0;
-                if (!WinHttpReadData(hReq, body.data() + oldSz, avail, &read)) break;
-                body.resize(oldSz + read);
-            }
-        }
-    }
-    if (hReq) WinHttpCloseHandle(hReq);
-    WinHttpCloseHandle(hConn);
-    WinHttpCloseHandle(hSession);
-    return body;
-}
-
-// 引擎 1：网易云音乐官方 Web 歌词接口（国内极速 <150ms，完美覆盖网易云/Remix/Slowed/华语曲库）
-std::vector<LyricLine> TryFetchNetEaseLyrics(const std::wstring& title, const std::wstring& artist) {
-    using winrt::Windows::Data::Json::JsonObject;
-    using winrt::Windows::Data::Json::JsonValueType;
-
-    const std::wstring primArtist = PrimaryArtistToken(artist);
-    const std::wstring query = primArtist.empty() ? title : (title + L" " + primArtist);
-    const wchar_t* kHeaders = L"Referer: https://music.163.com/\r\n";
-
-    std::string searchRaw = HttpGetUtf8(
-        L"music.163.com",
-        L"/api/search/get/web?s=" + UrlEncodeUtf8(query) + L"&type=1&offset=0&total=true&limit=5",
-        kHeaders);
-    if (searchRaw.empty() && !primArtist.empty()) {
-        searchRaw = HttpGetUtf8(
-            L"music.163.com",
-            L"/api/search/get/web?s=" + UrlEncodeUtf8(title) + L"&type=1&offset=0&total=true&limit=5",
-            kHeaders);
-    }
-    if (searchRaw.empty()) return {};
-
-    JsonObject root{nullptr};
-    if (!JsonObject::TryParse(Str::FromUtf8(searchRaw), root) || !root.HasKey(L"result")) return {};
-    const auto resVal = root.Lookup(L"result");
-    if (resVal.ValueType() != JsonValueType::Object) return {};
-    const auto resObj = resVal.GetObject();
-    if (!resObj.HasKey(L"songs")) return {};
-    const auto songsVal = resObj.Lookup(L"songs");
-    if (songsVal.ValueType() != JsonValueType::Array) return {};
-
-    const auto songs = songsVal.GetArray();
-    const uint32_t maxCheck = std::min<uint32_t>(songs.Size(), 3u);
-    for (uint32_t i = 0; i < maxCheck; ++i) {
-        if (songs.GetAt(i).ValueType() != JsonValueType::Object) continue;
-        const auto sObj = songs.GetAt(i).GetObject();
-        if (!sObj.HasKey(L"id")) continue;
-        const auto idVal = sObj.Lookup(L"id");
-        if (idVal.ValueType() != JsonValueType::Number) continue;
-        const int64_t songId = static_cast<int64_t>(idVal.GetNumber());
-        if (songId <= 0) continue;
-
-        const std::string lyrRaw = HttpGetUtf8(
-            L"music.163.com",
-            L"/api/song/lyric?os=pc&id=" + std::to_wstring(songId) + L"&lv=-1&kv=-1&tv=-1",
-            kHeaders);
-        if (lyrRaw.empty()) continue;
-
-        JsonObject lyrRoot{nullptr};
-        if (!JsonObject::TryParse(Str::FromUtf8(lyrRaw), lyrRoot) || !lyrRoot.HasKey(L"lrc")) continue;
-        const auto lrcVal = lyrRoot.Lookup(L"lrc");
-        if (lrcVal.ValueType() != JsonValueType::Object) continue;
-        const auto lrcObj = lrcVal.GetObject();
-        if (!lrcObj.HasKey(L"lyric")) continue;
-        const auto txtVal = lrcObj.Lookup(L"lyric");
-        if (txtVal.ValueType() != JsonValueType::String) continue;
-
-        auto parsed = MediaSession::ParseLrc(std::wstring(txtVal.GetString()));
-        if (parsed.size() >= 2) {
-            return parsed;
-        }
-    }
-    return {};
-}
-
-// 引擎 2：LRCLIB 全球歌词库回退
-std::vector<LyricLine> TryFetchLrclibLyrics(const std::wstring& title, const std::wstring& artist) {
-    const std::wstring primArtist = PrimaryArtistToken(artist);
-    std::wstring path = L"/api/get?track_name=" + UrlEncodeUtf8(title);
-    if (!primArtist.empty()) path += L"&artist_name=" + UrlEncodeUtf8(primArtist);
-    std::string jsonRaw = HttpGetUtf8(L"lrclib.net", path);
-    if (jsonRaw.empty()) {
-        std::wstring q = title + (primArtist.empty() ? L"" : (L" " + primArtist));
-        jsonRaw = HttpGetUtf8(L"lrclib.net", L"/api/search?q=" + UrlEncodeUtf8(q));
-    }
-    if (jsonRaw.empty()) return {};
-
-    const std::wstring wide = Str::FromUtf8(jsonRaw);
-    winrt::Windows::Data::Json::JsonObject obj{nullptr};
-    winrt::Windows::Data::Json::JsonArray arr{nullptr};
-    if (winrt::Windows::Data::Json::JsonObject::TryParse(wide, obj) && obj) {
-        if (obj.HasKey(L"syncedLyrics")) {
-            const auto v = obj.Lookup(L"syncedLyrics");
-            if (v.ValueType() == winrt::Windows::Data::Json::JsonValueType::String) {
-                return MediaSession::ParseLrc(std::wstring(v.GetString()));
-            }
-        }
-    } else if (winrt::Windows::Data::Json::JsonArray::TryParse(wide, arr) && arr && arr.Size() > 0) {
-        for (const auto& elem : arr) {
-            if (elem.ValueType() != winrt::Windows::Data::Json::JsonValueType::Object) continue;
-            const auto item = elem.GetObject();
-            if (item.HasKey(L"syncedLyrics")) {
-                const auto v = item.Lookup(L"syncedLyrics");
-                if (v.ValueType() == winrt::Windows::Data::Json::JsonValueType::String) {
-                    auto parsed = MediaSession::ParseLrc(std::wstring(v.GetString()));
-                    if (!parsed.empty()) return parsed;
+            if (HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+                wchar_t pbuf[MAX_PATH * 2]{};
+                DWORD plen = ARRAYSIZE(pbuf);
+                const bool ok = (QueryFullProcessImageNameW(hp, 0, pbuf, &plen) != FALSE) && plen > 0;
+                CloseHandle(hp);
+                if (ok && universal_lyrics::ClassifyMediaAppPriority(std::wstring(pbuf, plen)) > 0) {
+                    return true;
                 }
             }
         }
+        return false;
+    };
+
+    winrt::com_ptr<IMMDevice> mmDev;
+    if (SUCCEEDED(devEnum->GetDefaultAudioEndpoint(eRender, eMultimedia, mmDev.put())) &&
+        checkDeviceMusicSessions(mmDev.get())) {
+        return true;
     }
-    return {};
+    winrt::com_ptr<IMMDevice> conDev;
+    if (SUCCEEDED(devEnum->GetDefaultAudioEndpoint(eRender, eConsole, conDev.put())) &&
+        checkDeviceMusicSessions(conDev.get())) {
+        return true;
+    }
+
+    winrt::com_ptr<IMMDeviceCollection> col;
+    if (SUCCEEDED(devEnum->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, col.put())) && col) {
+        UINT count = 0;
+        col->GetCount(&count);
+        for (UINT i = 0; i < count && i < 12; ++i) {
+            winrt::com_ptr<IMMDevice> item;
+            if (SUCCEEDED(col->Item(i, item.put())) && checkDeviceMusicSessions(item.get())) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 // 查找指定进程名的运行中进程 EXE 完整路径与主窗口
@@ -300,32 +227,76 @@ bool FindRunningMusicExe(const std::vector<std::wstring>& exeNamesLower, std::ws
     struct FindCtx {
         const std::unordered_map<DWORD, std::wstring>* pids = nullptr;
         HWND bestVisible = nullptr;
-        HWND bestHiddenTitled = nullptr;
-    } ctx{&matchedPids, nullptr, nullptr};
+        int bestScore = -10000;
+    } ctx{&matchedPids, nullptr, -10000};
 
     EnumWindows(
         [](HWND hwnd, LPARAM lp) -> BOOL {
             auto* c = reinterpret_cast<FindCtx*>(lp);
+            if (!IsWindowVisible(hwnd)) return TRUE;
             DWORD pid = 0;
             GetWindowThreadProcessId(hwnd, &pid);
             if (c->pids->find(pid) == c->pids->end()) return TRUE;
             if (GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;
             const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            if ((ex & WS_EX_TOOLWINDOW) != 0) return TRUE;
-            wchar_t title[128]{};
-            GetWindowTextW(hwnd, title, ARRAYSIZE(title));
-            if (!title[0]) return TRUE;
-            if (IsWindowVisible(hwnd)) {
-                c->bestVisible = hwnd;
-                return FALSE;
+            if ((ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)) != 0) return TRUE;
+            DWORD cloaked = 0;
+            if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) {
+                return TRUE;
             }
-            if (!c->bestHiddenTitled) c->bestHiddenTitled = hwnd;
+            if (!IsIconic(hwnd)) {
+                RECT rc{};
+                if (!GetWindowRect(hwnd, &rc) || (rc.right - rc.left) < 260 || (rc.bottom - rc.top) < 180) {
+                    return TRUE;
+                }
+            }
+            wchar_t cls[96]{};
+            GetClassNameW(hwnd, cls, ARRAYSIZE(cls));
+            if (wcsncmp(cls, L"GDI+", 4) == 0 || wcscmp(cls, L"Chrome_WidgetWin_0") == 0 ||
+                wcscmp(cls, L"Static") == 0 || wcscmp(cls, L"SysShadow") == 0) {
+                return TRUE;
+            }
+            wchar_t title[160]{};
+            InternalGetWindowText(hwnd, title, ARRAYSIZE(title));
+            if (!title[0] || _wcsnicmp(title, L"GDI+ Window", 11) == 0) return TRUE;
+            // 排除点 X 关主窗后仍残留在桌面的歌词浮窗、迷你条与阴影窗，避免误判为主窗口导致点击无反应！
+            if (wcsstr(title, L"歌词") != nullptr || wcsstr(title, L"Lyric") != nullptr ||
+                wcsstr(title, L"lyric") != nullptr || wcsstr(title, L"迷你") != nullptr ||
+                wcsstr(title, L"Mini") != nullptr || wcsstr(title, L"浮窗") != nullptr ||
+                wcsstr(title, L"悬浮") != nullptr || wcsstr(title, L"Shadow") != nullptr) {
+                return TRUE;
+            }
+            int score = IsIconic(hwnd) ? 80 : 100;
+            if (wcscmp(cls, L"OrpheusBrowserHost") == 0 || wcscmp(cls, L"TXGuiFoundation") == 0 ||
+                wcscmp(cls, L"Chrome_WidgetWin_1") == 0 || wcscmp(cls, L"ApplicationFrameWindow") == 0) {
+                score += 60;
+            }
+            if (score > c->bestScore) {
+                c->bestScore = score;
+                c->bestVisible = hwnd;
+            }
             return TRUE;
         },
         reinterpret_cast<LPARAM>(&ctx));
 
-    outHwnd = ctx.bestVisible ? ctx.bestVisible : ctx.bestHiddenTitled;
+    outHwnd = ctx.bestVisible;
     return !outExePath.empty() || outHwnd != nullptr;
+}
+
+bool IsAppleMusicInstalled(std::wstring& outLaunchTarget) {
+    outLaunchTarget.clear();
+    const std::wstring aliasExe = Str::ExpandEnv(L"%LOCALAPPDATA%\\Microsoft\\WindowsApps\\AppleMusic.exe");
+    if (GetFileAttributesW(aliasExe.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        outLaunchTarget = L"shell:AppsFolder\\AppleInc.AppleMusicWin_nzyj5cx40ttqa!App";
+        return true;
+    }
+    const std::wstring resolved =
+        AppResolver::ResolveAppsFolderExePath(L"AppleInc.AppleMusicWin_nzyj5cx40ttqa!App");
+    if (!resolved.empty()) {
+        outLaunchTarget = L"shell:AppsFolder\\AppleInc.AppleMusicWin_nzyj5cx40ttqa!App";
+        return true;
+    }
+    return false;
 }
 
 std::wstring FindInstalledMusicAppPath() {
@@ -339,28 +310,31 @@ std::wstring FindInstalledMusicAppPath() {
         wchar_t subName[128]{};
         for (DWORD idx = 0;; ++idx) {
             DWORD subLen = ARRAYSIZE(subName);
-            if (RegEnumKeyExW(hNotify, idx, subName, &subLen, nullptr, nullptr, nullptr, nullptr) !=
-                ERROR_SUCCESS) {
-                break;
-            }
+            const LONG enumRes =
+                RegEnumKeyExW(hNotify, idx, subName, &subLen, nullptr, nullptr, nullptr, nullptr);
+            if (enumRes == ERROR_NO_MORE_ITEMS) break;
+            if (enumRes != ERROR_SUCCESS) continue;
             HKEY sub = nullptr;
             if (RegOpenKeyExW(hNotify, subName, 0, KEY_READ, &sub) == ERROR_SUCCESS) {
                 wchar_t exeBuf[MAX_PATH * 2]{};
-                DWORD cb = sizeof(exeBuf);
+                DWORD cb = sizeof(exeBuf) - sizeof(wchar_t);
                 DWORD type = 0;
                 if (RegQueryValueExW(sub, L"ExecutablePath", nullptr, &type,
                                      reinterpret_cast<BYTE*>(exeBuf), &cb) == ERROR_SUCCESS &&
-                    exeBuf[0]) {
-                    std::wstring p = exeBuf;
-                    // 清理设备前缀或环境变量（若有）
-                    p = Str::ExpandEnv(p);
-                    const std::wstring lower = AppResolver::NormalizeLower(p);
-                    for (const wchar_t* kw : kKnownExes) {
-                        if (lower.find(kw) != std::wstring::npos &&
-                            GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) {
-                            RegCloseKey(sub);
-                            RegCloseKey(hNotify);
-                            return p;
+                    (type == REG_SZ || type == REG_EXPAND_SZ)) {
+                    const size_t chars = std::min<size_t>(cb / sizeof(wchar_t), ARRAYSIZE(exeBuf) - 1);
+                    exeBuf[chars] = L'\0';
+                    if (exeBuf[0]) {
+                        std::wstring p = exeBuf;
+                        p = Str::ExpandEnv(p);
+                        const std::wstring lower = AppResolver::NormalizeLower(p);
+                        for (const wchar_t* kw : kKnownExes) {
+                            if (lower.find(kw) != std::wstring::npos &&
+                                GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                                RegCloseKey(sub);
+                                RegCloseKey(hNotify);
+                                return p;
+                            }
                         }
                     }
                 }
@@ -370,7 +344,10 @@ std::wstring FindInstalledMusicAppPath() {
         RegCloseKey(hNotify);
     }
 
-    // 2. 检查常见安装路径与开始菜单快捷方式
+    // 2. 检查常见安装路径（含 Windows 商店 MSIX 版 Apple Music）与开始菜单快捷方式
+    std::wstring appleMusicTarget;
+    const bool hasAppleMusic = IsAppleMusicInstalled(appleMusicTarget);
+
     const std::vector<std::wstring> candidates = {
         L"%ProgramFiles(x86)%\\Netease\\CloudMusic\\cloudmusic.exe",
         L"%ProgramFiles%\\Netease\\CloudMusic\\cloudmusic.exe",
@@ -379,11 +356,13 @@ std::wstring FindInstalledMusicAppPath() {
         L"D:\\Program Files (x86)\\Netease\\CloudMusic\\cloudmusic.exe",
         L"%ProgramFiles(x86)%\\Tencent\\QQMusic\\QQMusic.exe",
         L"%APPDATA%\\Spotify\\Spotify.exe",
+        L"%ProgramFiles%\\iTunes\\iTunes.exe",
     };
     for (const auto& c : candidates) {
         const std::wstring exp = Str::ExpandEnv(c);
         if (GetFileAttributesW(exp.c_str()) != INVALID_FILE_ATTRIBUTES) return exp;
     }
+    if (hasAppleMusic) return appleMusicTarget;
 
     for (REFKNOWNFOLDERID fid : {FOLDERID_CommonPrograms, FOLDERID_Programs}) {
         const std::wstring dir = Str::KnownFolder(fid);
@@ -395,8 +374,8 @@ std::wstring FindInstalledMusicAppPath() {
             if (!entry.is_regular_file(ec)) continue;
             const std::wstring stem = AppResolver::NormalizeLower(entry.path().stem().wstring());
             if (stem.find(L"网易云音乐") != std::wstring::npos || stem.find(L"qq音乐") != std::wstring::npos ||
-                stem.find(L"酷狗") != std::wstring::npos || stem.find(L"汽水音乐") != std::wstring::npos ||
-                stem.find(L"spotify") != std::wstring::npos) {
+                stem.find(L"apple music") != std::wstring::npos || stem.find(L"酷狗") != std::wstring::npos ||
+                stem.find(L"汽水音乐") != std::wstring::npos || stem.find(L"spotify") != std::wstring::npos) {
                 return entry.path().wstring();
             }
         }
@@ -407,108 +386,77 @@ std::wstring FindInstalledMusicAppPath() {
 }  // namespace
 
 std::vector<LyricLine> MediaSession::ParseLrc(const std::wstring& lrcText) {
+    const auto uLines = universal_lyrics::ParseSyncedLrc(lrcText);
     std::vector<LyricLine> out;
-    size_t pos = 0;
-    while (pos < lrcText.size()) {
-        size_t nl = lrcText.find(L'\n', pos);
-        if (nl == std::wstring::npos) nl = lrcText.size();
-        std::wstring line = lrcText.substr(pos, nl - pos);
-        if (!line.empty() && line.back() == L'\r') line.pop_back();
-        pos = nl + 1;
-
-        std::vector<double> stamps;
-        size_t p = 0;
-        while (p < line.size() && line[p] == L'[') {
-            const size_t close = line.find(L']', p);
-            if (close == std::wstring::npos) break;
-            const std::wstring tag = line.substr(p + 1, close - p - 1);
-            const size_t colon = tag.find(L':');
-            if (colon != std::wstring::npos && colon > 0) {
-                bool allDigits = true;
-                for (size_t i = 0; i < colon; ++i) {
-                    if (tag[i] < L'0' || tag[i] > L'9') {
-                        allDigits = false;
-                        break;
-                    }
-                }
-                if (allDigits) {
-                    const int mins = _wtoi(tag.substr(0, colon).c_str());
-                    const double secs = _wtof(tag.substr(colon + 1).c_str());
-                    stamps.push_back(mins * 60.0 + secs);
-                }
-            }
-            p = close + 1;
-        }
-        if (stamps.empty()) continue;
-
-        std::wstring text = line.substr(p);
-        while (!text.empty() && (text.front() == L' ' || text.front() == L'\t')) text.erase(text.begin());
-        while (!text.empty() && (text.back() == L' ' || text.back() == L'\t')) text.pop_back();
-        if (text.empty()) continue;
-
-        for (double ts : stamps) {
-            out.push_back({ts, text});
-        }
+    out.reserve(uLines.size());
+    for (const auto& l : uLines) {
+        out.push_back({l.timeSec, l.text});
     }
-    std::sort(out.begin(), out.end(),
-              [](const LyricLine& a, const LyricLine& b) { return a.timeSec < b.timeSec; });
     return out;
 }
 
 void MediaSession::PickLyricAt(const std::vector<LyricLine>& lines, double posSec, std::wstring& outCurrent,
                                std::wstring& outNext) {
-    outCurrent.clear();
-    outNext.clear();
-    if (lines.empty()) return;
-
-    size_t idx = 0;
-    for (size_t i = 0; i < lines.size(); ++i) {
-        if (lines[i].timeSec <= posSec + 0.25) {
-            idx = i;
-        } else {
-            break;
-        }
+    std::vector<universal_lyrics::SyncedLyricLine> uLines;
+    uLines.reserve(lines.size());
+    for (const auto& l : lines) {
+        uLines.push_back({l.timeSec, l.text});
     }
-    outCurrent = lines[idx].text;
-    if (idx + 1 < lines.size()) {
-        outNext = lines[idx + 1].text;
-    }
+    universal_lyrics::PickSyncedLyricAt(uLines, posSec, outCurrent, outNext);
 }
 
-MediaSession::MediaSession() : m_state(std::make_shared<SharedState>()) {}
+MediaSession::MediaSession() : m_state(std::make_shared<SharedState>()) {
+    m_state->wakeEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    auto state = m_state;
+    m_workerThread = std::thread([state]() { PersistentWorkerMain(state); });
+}
 
 MediaSession::~MediaSession() {
-    if (m_state) m_state->shuttingDown.store(true);
+    if (m_state) {
+        m_state->shuttingDown.store(true, std::memory_order_release);
+        if (m_state->wakeEvent) SetEvent(m_state->wakeEvent);
+    }
+    if (m_workerThread.joinable()) {
+        if (std::this_thread::get_id() == m_workerThread.get_id()) {
+            m_workerThread.detach();
+        } else {
+            m_workerThread.join();
+        }
+    }
+    if (m_state && m_state->wakeEvent) {
+        CloseHandle(m_state->wakeEvent);
+        m_state->wakeEvent = nullptr;
+    }
 }
 
-void MediaSession::RequestRefresh() {
-    if (!m_state) return;
-    bool expected = false;
-    if (!m_state->refreshing.compare_exchange_strong(expected, true)) return;
-
-    auto state = m_state;
-    std::thread([state]() {
-        try {
-            winrt::init_apartment(winrt::apartment_type::multi_threaded);
-            RefreshWorker(state);
-            winrt::uninit_apartment();
-        } catch (...) {
-        }
-        state->refreshing.store(false);
-    }).detach();
+void MediaSession::RequestRefresh(bool forceImmediate) {
+    if (!m_state || m_state->shuttingDown.load(std::memory_order_acquire)) return;
+    if (forceImmediate) {
+        m_state->forceRefresh.store(true, std::memory_order_release);
+        m_state->smtcPlaybackDirty.store(true, std::memory_order_release);
+        m_state->smtcPropsDirty.store(true, std::memory_order_release);
+        if (m_state->wakeEvent) SetEvent(m_state->wakeEvent);
+        return;
+    }
+    // 节流保护：Dock 260ms 后台心跳不再触发频繁跨进程 NPSMSvc 轮询；常驻线程已由 WinRT 事件驱动 + 低频校准自运转！
+    const uint64_t nowMs = GetTickCount64();
+    uint64_t prevMs = m_state->lastWakeRequestMs.load(std::memory_order_acquire);
+    if (prevMs == 0 && m_state->lastWakeRequestMs.compare_exchange_strong(prevMs, nowMs, std::memory_order_acq_rel)) {
+        if (m_state->wakeEvent) SetEvent(m_state->wakeEvent);
+    }
 }
 
 void MediaSession::FetchLyricsWorker(const std::shared_ptr<SharedState>& state, std::wstring trackKey,
-                                     std::wstring title, std::wstring artist) {
+                                     std::wstring title, std::wstring artist, std::wstring sourceApp,
+                                     double durationSec) {
+    ScopedWinRtApartment winrtGuard(winrt::apartment_type::multi_threaded);
     try {
-        winrt::init_apartment(winrt::apartment_type::multi_threaded);
-
-        // 1. 优先通过网易云音乐极速检索（原生支持国内网络、网易云与华语/电音混音曲库）
-        std::vector<LyricLine> parsed = TryFetchNetEaseLyrics(title, artist);
-
-        // 2. 若未命中，回退到全球 LRCLIB 歌词库
-        if (parsed.empty()) {
-            parsed = TryFetchLrclibLyrics(title, artist);
+        const auto uLines =
+            universal_lyrics::FetchSyncedLyricsUniversal(title, artist, sourceApp, durationSec);
+        std::vector<LyricLine> parsed;
+        parsed.reserve(uLines.size());
+        for (const auto& l : uLines) {
+            parsed.push_back({l.timeSec, l.text});
         }
 
         if (!state->shuttingDown.load()) {
@@ -521,7 +469,6 @@ void MediaSession::FetchLyricsWorker(const std::shared_ptr<SharedState>& state, 
                 state->snapshot.lyricsChecked = true;
             }
         }
-        winrt::uninit_apartment();
     } catch (...) {
         std::lock_guard<std::mutex> lock(state->mutex);
         state->fetchedTrackKey = trackKey;
@@ -531,115 +478,353 @@ void MediaSession::FetchLyricsWorker(const std::shared_ptr<SharedState>& state, 
     state->fetchingLyrics.store(false);
 }
 
-void MediaSession::RefreshWorker(const std::shared_ptr<SharedState>& state) {
-    if (state->shuttingDown.load()) return;
+void MediaSession::PersistentWorkerMain(const std::shared_ptr<SharedState>& state) {
+    ScopedWinRtApartment winrtGuard(winrt::apartment_type::multi_threaded);
+    std::weak_ptr<SharedState> weakState = state;
 
-    MediaSnapshot next;
-    std::wstring trackKey;
-    std::wstring prevTrackKey;
-    {
-        std::lock_guard<std::mutex> lock(state->mutex);
-        prevTrackKey = state->lastTrackKey;
-        next.albumArt = state->snapshot.albumArt;
-        next.artRevision = state->snapshot.artRevision;
-        next.hasSyncedLyrics = state->snapshot.hasSyncedLyrics;
-        next.lyricsLoading = state->snapshot.lyricsLoading;
-        next.lyricsChecked = state->snapshot.lyricsChecked;
-    }
+    wmc::GlobalSystemMediaTransportControlsSessionManager mgr{nullptr};
+    winrt::event_token tokSessions{};
+    winrt::event_token tokCurrent{};
+    bool mgrEventsBound = false;
 
-    bool trackChanged = false;
-    try {
-        const auto mgr = wmc::GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
-        if (mgr) {
-            auto session = mgr.GetCurrentSession();
-            if (!session) {
-                const auto sessions = mgr.GetSessions();
-                if (sessions && sessions.Size() > 0) session = sessions.GetAt(0);
+    wmc::GlobalSystemMediaTransportControlsSession boundSession{nullptr};
+    std::wstring boundSessionAppId;
+    winrt::event_token tokPlayback{};
+    winrt::event_token tokProps{};
+    bool sessEventsBound = false;
+
+    auto signalWakeThrottled = [](const std::shared_ptr<SharedState>& st, uint64_t minGapMs = 600ULL) {
+        if (!st || !st->wakeEvent || st->shuttingDown.load(std::memory_order_acquire)) return;
+        const uint64_t now = GetTickCount64();
+        uint64_t prev = st->lastEventWakeMs.load(std::memory_order_acquire);
+        if (prev != 0 && now >= prev && (now - prev < minGapMs)) return;
+        if (st->lastEventWakeMs.compare_exchange_strong(prev, now, std::memory_order_acq_rel)) {
+            SetEvent(st->wakeEvent);
+        }
+    };
+
+    auto unbindSession = [&]() {
+        if (sessEventsBound && boundSession) {
+            try {
+                boundSession.PlaybackInfoChanged(tokPlayback);
+                boundSession.MediaPropertiesChanged(tokProps);
+            } catch (...) {
             }
-            if (session) {
-                const auto pb = session.GetPlaybackInfo();
-                const auto status = pb ? pb.PlaybackStatus()
-                                       : wmc::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Closed;
-                if (status != wmc::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Closed) {
-                    next.hasSession = true;
-                    next.playing =
-                        (status == wmc::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
-                    next.rawAppId = std::wstring(session.SourceAppUserModelId());
-                    next.sourceApp = CleanSourceAppName(next.rawAppId);
+        }
+        sessEventsBound = false;
+        boundSession = nullptr;
+        boundSessionAppId.clear();
+    };
 
-                    if (const auto tl = session.GetTimelineProperties()) {
-                        const double pos = std::chrono::duration<double>(tl.Position()).count();
-                        const double end = std::chrono::duration<double>(tl.EndTime()).count();
-                        next.positionSec = std::max(0.0, pos);
-                        next.durationSec = std::max(0.0, end);
+    auto unbindManager = [&]() {
+        unbindSession();
+        if (mgrEventsBound && mgr) {
+            try {
+                mgr.SessionsChanged(tokSessions);
+                mgr.CurrentSessionChanged(tokCurrent);
+            } catch (...) {
+            }
+        }
+        mgrEventsBound = false;
+        mgr = nullptr;
+    };
+
+    auto ensureManager = [&](uint64_t nowMs, uint64_t& lastRetryMs) {
+        if (mgr || (lastRetryMs != 0 && nowMs - lastRetryMs < 6000ULL)) return;
+        lastRetryMs = nowMs;
+        try {
+            mgr = wmc::GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+            if (mgr) {
+                tokSessions = mgr.SessionsChanged([weakState, signalWakeThrottled](auto const&, auto const&) {
+                    if (auto st = weakState.lock(); st && !st->shuttingDown.load(std::memory_order_acquire)) {
+                        st->smtcSessionsDirty.store(true, std::memory_order_release);
+                        st->smtcPropsDirty.store(true, std::memory_order_release);
+                        signalWakeThrottled(st, 500ULL);
                     }
+                });
+                tokCurrent = mgr.CurrentSessionChanged([weakState, signalWakeThrottled](auto const&, auto const&) {
+                    if (auto st = weakState.lock(); st && !st->shuttingDown.load(std::memory_order_acquire)) {
+                        st->smtcSessionsDirty.store(true, std::memory_order_release);
+                        st->smtcPropsDirty.store(true, std::memory_order_release);
+                        signalWakeThrottled(st, 500ULL);
+                    }
+                });
+                mgrEventsBound = true;
+            }
+        } catch (...) {
+            unbindManager();
+        }
+    };
 
-                    const auto props = session.TryGetMediaPropertiesAsync().get();
-                    if (props) {
-                        next.title = std::wstring(props.Title());
-                        next.artist = std::wstring(props.Artist());
-                        trackKey = next.title + L"|" + next.artist + L"|" + next.sourceApp;
-                        if (trackKey != prevTrackKey) {
-                            trackChanged = true;
-                            next.albumArt = ReadThumbnailBitmap(props.Thumbnail());
-                            ++next.artRevision;
-                            next.hasSyncedLyrics = false;
-                            next.lyricsLoading = !next.title.empty();
-                            next.lyricsChecked = false;
+    auto bindSessionEvents = [&](const wmc::GlobalSystemMediaTransportControlsSession& sess, const std::wstring& appId) {
+        if (boundSession && boundSessionAppId == appId) return false;
+        unbindSession();
+        if (!sess) return true;
+        boundSession = sess;
+        boundSessionAppId = appId;
+        try {
+            // 故意不订阅 TimelinePropertiesChanged：QQ 音乐等 32 位客户端高频推送进度会导致 NPSMSvc 疯狂跨进程 COM 回调拉满 CPU！
+            // 歌词时间轴完全由本地 AdaptiveTimelineTracker 单调时钟平滑推进 + 低频校准即可。
+            tokPlayback = boundSession.PlaybackInfoChanged([weakState, signalWakeThrottled](auto const&, auto const&) {
+                if (auto st = weakState.lock(); st && !st->shuttingDown.load(std::memory_order_acquire)) {
+                    st->smtcPlaybackDirty.store(true, std::memory_order_release);
+                    signalWakeThrottled(st, 550ULL);
+                }
+            });
+            tokProps = boundSession.MediaPropertiesChanged([weakState, signalWakeThrottled](auto const&, auto const&) {
+                if (auto st = weakState.lock(); st && !st->shuttingDown.load(std::memory_order_acquire)) {
+                    st->smtcPropsDirty.store(true, std::memory_order_release);
+                    signalWakeThrottled(st, 850ULL);
+                }
+            });
+            sessEventsBound = true;
+        } catch (...) {
+            sessEventsBound = false;
+        }
+        return true;
+    };
+
+    uint64_t lastMgrRetryMs = 0;
+    uint64_t lastPollMs = 0;
+    uint64_t lastSessionReselectMs = 0;
+    uint64_t lastPropsQueryMs = 0;
+    uint64_t lastWinFallbackScanMs = 0;
+    std::wstring cachedSmtcTitle;
+    std::wstring cachedSmtcArtist;
+    std::wstring cachedSmtcRawAppId;
+    std::wstring cachedSmtcSourceApp;
+    std::wstring lastDesktopLyric;
+    universal_lyrics::WindowTrackFallback cachedWinFallback{};
+
+    while (!state->shuttingDown.load(std::memory_order_acquire)) {
+        const uint64_t nowMs = GetTickCount64();
+        const bool forced = state->forceRefresh.exchange(false, std::memory_order_acq_rel);
+        const bool sessDirty = state->smtcSessionsDirty.exchange(false, std::memory_order_acq_rel);
+        const bool pbDirty = state->smtcPlaybackDirty.exchange(false, std::memory_order_acq_rel);
+        const bool propsDirty = state->smtcPropsDirty.load(std::memory_order_acquire);
+        const bool propsEligible =
+            propsDirty && (lastPropsQueryMs == 0 || nowMs - lastPropsQueryMs >= 900ULL);
+
+        bool playingPrev = false;
+        bool hadSessionPrev = false;
+        bool hasSyncedLyricsPrev = false;
+        std::wstring prevTrackKey;
+        MediaSnapshot next;
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            prevTrackKey = state->lastTrackKey;
+            playingPrev = state->snapshot.playing;
+            hadSessionPrev = state->snapshot.hasSession;
+            hasSyncedLyricsPrev = !state->lyrics.empty();
+            next.albumArt = state->snapshot.albumArt;
+            next.artRevision = state->snapshot.artRevision;
+            next.hasSyncedLyrics = state->snapshot.hasSyncedLyrics;
+            next.lyricsLoading = state->snapshot.lyricsLoading;
+            next.lyricsChecked = state->snapshot.lyricsChecked;
+        }
+
+        const uint64_t steadyIntervalMs = playingPrev ? 2200ULL : (hadSessionPrev ? 3500ULL : 4500ULL);
+        const bool timeDue = (lastPollMs == 0) || (nowMs - lastPollMs >= steadyIntervalMs);
+        const bool eventDue = (sessDirty || pbDirty || propsEligible) &&
+                              (lastPollMs == 0 || nowMs - lastPollMs >= 500ULL);
+
+        if (forced || timeDue || eventDue) {
+            lastPollMs = nowMs;
+            ensureManager(nowMs, lastMgrRetryMs);
+
+            std::wstring trackKey;
+            double smtcRawPosSec = 0.0;
+            double smtcExtrapPosSec = 0.0;
+            bool trackChanged = false;
+            bool smtcGotSession = false;
+
+            if (mgr) {
+                try {
+                    wmc::GlobalSystemMediaTransportControlsSession session{nullptr};
+                    const bool needReselect =
+                        forced || sessDirty || !boundSession ||
+                        (lastSessionReselectMs == 0 || nowMs - lastSessionReselectMs >= 6000ULL);
+                    if (needReselect) {
+                        lastSessionReselectMs = nowMs;
+                        session = universal_lyrics::SelectBestMediaSession(mgr);
+                    } else {
+                        session = boundSession;
+                    }
+                    if (session) {
+                        const auto pb = session.GetPlaybackInfo();
+                        const auto status = pb ? pb.PlaybackStatus()
+                                               : wmc::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Closed;
+                        if (status != wmc::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Closed) {
+                            smtcGotSession = true;
+                            next.hasSession = true;
+                            next.playing =
+                                (status == wmc::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
+                            next.rawAppId = std::wstring(session.SourceAppUserModelId());
+                            next.sourceApp = CleanSourceAppName(next.rawAppId);
+
+                            const bool sessionSwitched = bindSessionEvents(session, next.rawAppId);
+                            if (sessionSwitched) {
+                                cachedSmtcTitle.clear();
+                                cachedSmtcArtist.clear();
+                                cachedSmtcRawAppId = next.rawAppId;
+                                cachedSmtcSourceApp = next.sourceApp;
+                                lastPropsQueryMs = 0;
+                            }
+
+                            if (const auto tl = session.GetTimelineProperties()) {
+                                universal_lyrics::ExtractSmtcTimelineSeconds(
+                                    tl, next.playing, smtcRawPosSec, smtcExtrapPosSec, next.durationSec);
+                                next.positionSec = smtcExtrapPosSec;
+                            }
+
+                            const bool wantPropsQuery =
+                                forced ||
+                                universal_lyrics::ShouldQuerySmtcMediaProperties(
+                                    sessionSwitched, !cachedSmtcTitle.empty(), propsDirty, nowMs, lastPropsQueryMs);
+                            if (wantPropsQuery) {
+                                state->smtcPropsDirty.store(false, std::memory_order_release);
+                                lastPropsQueryMs = nowMs;
+                                const auto props = session.TryGetMediaPropertiesAsync().get();
+                                if (props) {
+                                    std::wstring t(props.Title());
+                                    std::wstring a(props.Artist());
+                                    universal_lyrics::NormalizeMediaMetadataForApp(next.rawAppId, t, a);
+                                    cachedSmtcTitle = std::move(t);
+                                    cachedSmtcArtist = std::move(a);
+                                    cachedSmtcRawAppId = next.rawAppId;
+                                    cachedSmtcSourceApp = next.sourceApp;
+                                    trackKey = cachedSmtcTitle + L"|" + cachedSmtcArtist + L"|" + cachedSmtcSourceApp;
+                                    if (trackKey != prevTrackKey) {
+                                        trackChanged = true;
+                                        next.albumArt = ReadThumbnailBitmap(props.Thumbnail());
+                                        ++next.artRevision;
+                                        next.hasSyncedLyrics = false;
+                                        next.lyricsLoading = !cachedSmtcTitle.empty();
+                                        next.lyricsChecked = false;
+                                    }
+                                }
+                            }
+                            next.title = cachedSmtcTitle;
+                            next.artist = cachedSmtcArtist;
+                            trackKey = next.title + L"|" + next.artist + L"|" + next.sourceApp;
+                        } else {
+                            unbindSession();
+                            cachedSmtcTitle.clear();
+                            cachedSmtcArtist.clear();
                         }
+                    } else {
+                        unbindSession();
+                        cachedSmtcTitle.clear();
+                        cachedSmtcArtist.clear();
+                    }
+                } catch (...) {
+                    unbindManager();
+                    cachedSmtcTitle.clear();
+                    cachedSmtcArtist.clear();
+                    next.hasSession = false;
+                    next.playing = false;
+                }
+            }
+
+            // 第 2 层全播放器兜底：仅当 SMTC 无曲名，或正在播放且尚无同步 LRC 歌词需要桌面歌词时才按间隔节流扫描，
+            // 彻底消除有 SMTC 播放时每 260ms 无谓执行 CreateToolhelp32Snapshot + EnumWindows！
+            const bool needWinScan = universal_lyrics::ShouldRunPlayerWindowFallbackScan(
+                smtcGotSession && !next.title.empty(), next.playing, hasSyncedLyricsPrev, nowMs,
+                lastWinFallbackScanMs);
+            if (needWinScan) {
+                lastWinFallbackScanMs = nowMs;
+                cachedWinFallback = universal_lyrics::ScanRunningMusicPlayerWindows();
+                lastDesktopLyric = cachedWinFallback.desktopLyricLine;
+            } else if (!smtcGotSession && !cachedWinFallback.found) {
+                lastDesktopLyric.clear();
+            }
+
+            if ((!next.hasSession || next.title.empty()) && cachedWinFallback.found) {
+                next.hasSession = true;
+                next.playing = IsDedicatedMusicAudioOutputActive();
+                next.title = cachedWinFallback.title;
+                next.artist = cachedWinFallback.artist;
+                next.sourceApp = cachedWinFallback.sourceApp;
+                next.rawAppId = cachedWinFallback.rawExePath;
+                smtcRawPosSec = 0.0;
+                smtcExtrapPosSec = 0.0;
+                next.durationSec = 0.0;
+                trackKey = next.title + L"|" + next.artist + L"|" + next.sourceApp;
+                if (trackKey != prevTrackKey) {
+                    trackChanged = true;
+                    next.albumArt = {};
+                    if (!cachedWinFallback.rawExePath.empty()) {
+                        next.albumArt = IconExtractor::Extract(cachedWinFallback.rawExePath, 96);
+                    }
+                    ++next.artRevision;
+                    next.hasSyncedLyrics = false;
+                    next.lyricsLoading = !next.title.empty();
+                    next.lyricsChecked = false;
+                }
+            }
+
+            if (!next.hasSession || next.title.empty()) {
+                next.hasSession = false;
+                next.title.clear();
+                next.artist.clear();
+                next.sourceApp.clear();
+                next.rawAppId.clear();
+                next.albumArt = {};
+                next.hasSyncedLyrics = false;
+                next.lyricsLoading = false;
+                next.lyricsChecked = false;
+                trackKey.clear();
+                lastDesktopLyric.clear();
+            }
+
+            if (state->shuttingDown.load(std::memory_order_acquire)) break;
+
+            bool shouldFetchLyrics = false;
+            std::wstring fetchTitle, fetchArtist, fetchSource;
+            double fetchDuration = 0.0;
+            {
+                std::lock_guard<std::mutex> lock(state->mutex);
+                if (trackChanged || !next.hasSession) {
+                    state->lyrics.clear();
+                    if (!next.hasSession) state->fetchedTrackKey.clear();
+                }
+                state->liveDesktopLyric = lastDesktopLyric;
+                const double trackedPos = state->timelineTracker.Update(
+                    trackKey, next.playing, smtcRawPosSec, smtcExtrapPosSec, next.durationSec,
+                    std::chrono::steady_clock::now());
+                next.positionSec = trackedPos;
+                state->snapshot = std::move(next);
+                state->lastTrackKey = trackKey;
+
+                if (!state->snapshot.title.empty() && state->fetchedTrackKey != trackKey) {
+                    bool exp = false;
+                    if (state->fetchingLyrics.compare_exchange_strong(exp, true)) {
+                        shouldFetchLyrics = true;
+                        state->snapshot.lyricsLoading = true;
+                        fetchTitle = state->snapshot.title;
+                        fetchArtist = state->snapshot.artist;
+                        fetchSource = state->snapshot.sourceApp;
+                        fetchDuration = state->snapshot.durationSec;
                     }
                 }
             }
-        }
-    } catch (...) {
-        next.hasSession = false;
-        next.playing = false;
-    }
 
-    if (!next.hasSession) {
-        next.title.clear();
-        next.artist.clear();
-        next.sourceApp.clear();
-        next.rawAppId.clear();
-        next.albumArt = {};
-        next.hasSyncedLyrics = false;
-        next.lyricsLoading = false;
-        next.lyricsChecked = false;
-        trackKey.clear();
-    }
-
-    if (state->shuttingDown.load()) return;
-
-    bool shouldFetchLyrics = false;
-    std::wstring fetchTitle, fetchArtist;
-    {
-        std::lock_guard<std::mutex> lock(state->mutex);
-        if (trackChanged || !next.hasSession) {
-            state->lyrics.clear();
-            if (!next.hasSession) state->fetchedTrackKey.clear();
-        }
-        state->snapshot = std::move(next);
-        state->lastTrackKey = trackKey;
-        state->anchorPosSec = state->snapshot.positionSec;
-        state->posAnchor = std::chrono::steady_clock::now();
-
-        // 若曲目尚未拉取过歌词（含上次拉取线程正忙时错过的切歌），立即补发异步检索
-        if (!state->snapshot.title.empty() && state->fetchedTrackKey != trackKey) {
-            bool exp = false;
-            if (state->fetchingLyrics.compare_exchange_strong(exp, true)) {
-                shouldFetchLyrics = true;
-                state->snapshot.lyricsLoading = true;
-                fetchTitle = state->snapshot.title;
-                fetchArtist = state->snapshot.artist;
+            if (shouldFetchLyrics) {
+                std::thread([state, trackKey, fetchTitle, fetchArtist, fetchSource, fetchDuration]() {
+                    FetchLyricsWorker(state, trackKey, fetchTitle, fetchArtist, fetchSource, fetchDuration);
+                }).detach();
             }
         }
+
+        const DWORD waitMs = playingPrev ? 450u : (hadSessionPrev ? 1000u : 1500u);
+        if (state->wakeEvent) {
+            WaitForSingleObject(state->wakeEvent, waitMs);
+        } else {
+            Sleep(waitMs);
+        }
     }
 
-    if (shouldFetchLyrics) {
-        std::thread([state, trackKey, fetchTitle, fetchArtist]() {
-            FetchLyricsWorker(state, trackKey, fetchTitle, fetchArtist);
-        }).detach();
-    }
+    unbindManager();
 }
 
 MediaSnapshot MediaSession::Snapshot() const {
@@ -647,16 +832,15 @@ MediaSnapshot MediaSession::Snapshot() const {
     std::lock_guard<std::mutex> lock(m_state->mutex);
     MediaSnapshot snap = m_state->snapshot;
     if (snap.hasSession) {
-        double livePos = m_state->anchorPosSec;
-        if (snap.playing && m_state->posAnchor.time_since_epoch().count() > 0) {
-            const double elapsed =
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - m_state->posAnchor).count();
-            livePos += std::clamp(elapsed, 0.0, 10.0);
-        }
-        if (snap.durationSec > 0.0) livePos = std::min(livePos, snap.durationSec);
+        const double livePos =
+            m_state->timelineTracker.InterpolateNow(snap.playing, snap.durationSec, std::chrono::steady_clock::now());
         snap.positionSec = livePos;
         if (!m_state->lyrics.empty()) {
             PickLyricAt(m_state->lyrics, livePos, snap.currentLyric, snap.nextLyric);
+            snap.hasSyncedLyrics = true;
+            snap.lyricsLoading = false;
+        } else if (!m_state->liveDesktopLyric.empty()) {
+            snap.currentLyric = m_state->liveDesktopLyric;
             snap.hasSyncedLyrics = true;
             snap.lyricsLoading = false;
         }
@@ -664,8 +848,55 @@ MediaSnapshot MediaSession::Snapshot() const {
     return snap;
 }
 
+namespace {
+
+// 进程正在后台托盘运行但无可见主窗（用户点了右上角 X 关闭到托盘）时，走完整托盘安全唤醒链路！
+bool WakeHiddenMusicProcess(const std::wstring& exePath, const std::wstring& fallbackDisplayName) {
+    if (exePath.empty()) return false;
+    const std::wstring exeLow = AppResolver::NormalizeLower(exePath);
+    const std::wstring fnLow =
+        AppResolver::NormalizeLower(std::filesystem::path(exePath).filename().wstring());
+    if (fnLow == L"applemusic.exe" || exeLow.find(L"\\windowsapps\\appleinc.applemusic") != std::wstring::npos) {
+        return Launcher::Launch(L"shell:AppsFolder\\AppleInc.AppleMusicWin_nzyj5cx40ttqa!App");
+    }
+
+    // 1. 优先复用 TrayBridge 缓存中的托盘对象（带精确 trayCallbackHwnd / notifyUid / tooltip）
+    const auto bgApps = TrayBridge::GetCachedBackgroundApps();
+    for (const auto& bg : bgApps) {
+        const std::wstring bgFnLow =
+            AppResolver::NormalizeLower(std::filesystem::path(bg.exePath).filename().wstring());
+        if (!fnLow.empty() && bgFnLow == fnLow) {
+            return TrayBridge::ActivateOrLaunchBackgroundApp(bg);
+        }
+    }
+
+    // 2. 缓存暂未命中时，直接收集运行中进程 PID 构造实时托盘对象走完整唤醒（原生回调 + UIA + 降权单实例唤醒 + 隐藏主窗恢复）
+    BackgroundTrayApp liveBg;
+    liveBg.exePath = exePath;
+    liveBg.name = fallbackDisplayName.empty() ? AppResolver::FriendlyNameForPath(exePath) : fallbackDisplayName;
+    liveBg.pinKey = std::filesystem::path(fnLow).stem().wstring();
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap != INVALID_HANDLE_VALUE) {
+        PROCESSENTRY32W pe{sizeof(pe)};
+        if (Process32FirstW(snap, &pe)) {
+            do {
+                if (pe.th32ProcessID > 4 && AppResolver::NormalizeLower(pe.szExeFile) == fnLow) {
+                    if (liveBg.pid == 0) liveBg.pid = pe.th32ProcessID;
+                    liveBg.pids.push_back(pe.th32ProcessID);
+                }
+            } while (Process32NextW(snap, &pe));
+        }
+        CloseHandle(snap);
+    }
+    if (liveBg.pid != 0) {
+        return TrayBridge::ActivateOrLaunchBackgroundApp(liveBg);
+    }
+    return Launcher::Launch(exePath);
+}
+
+}  // namespace
+
 bool MediaSession::ActivateOrLaunchPlayer(const std::wstring& preferredPath) const {
-    // 1. 若用户在设置中配置了专属音乐播放器路径，优先激活其运行窗口或直接启动它
     if (!preferredPath.empty()) {
         const std::wstring expanded = Str::ExpandEnv(preferredPath);
         const auto resolved = AppResolver::ResolveConfigTarget(expanded);
@@ -673,19 +904,32 @@ bool MediaSession::ActivateOrLaunchPlayer(const std::wstring& preferredPath) con
             std::wstring runExe;
             HWND runHwnd = nullptr;
             if (FindRunningMusicExe({resolved.exeNameLower}, runExe, runHwnd)) {
-                if (runHwnd && IsWindow(runHwnd)) {
-                    ShowWindow(runHwnd, IsIconic(runHwnd) ? SW_RESTORE : SW_SHOW);
+                if (runHwnd && IsWindow(runHwnd) && IsWindowVisible(runHwnd)) {
                     return Launcher::ActivateWindow(runHwnd);
+                }
+                if (!runExe.empty()) {
+                    return WakeHiddenMusicProcess(runExe, resolved.displayName);
                 }
             }
         }
         return Launcher::Launch(expanded);
     }
 
-    // 2. 若当前有正在活动的 SMTC 会话（如 cloudmusic.exe），优先唤起该播放器窗口
     const MediaSnapshot snap = Snapshot();
     if (!snap.rawAppId.empty()) {
-        std::wstring stem = AppResolver::NormalizeLower(snap.rawAppId);
+        const std::wstring lowId = AppResolver::NormalizeLower(snap.rawAppId);
+        if (lowId.find(L"applemusic") != std::wstring::npos ||
+            lowId.find(L"appleinc.applemusic") != std::wstring::npos ||
+            lowId.find(L"amplibraryagent") != std::wstring::npos) {
+            std::wstring runExe;
+            HWND runHwnd = nullptr;
+            if (FindRunningMusicExe({L"applemusic.exe"}, runExe, runHwnd) && runHwnd && IsWindow(runHwnd) &&
+                IsWindowVisible(runHwnd)) {
+                return Launcher::ActivateWindow(runHwnd);
+            }
+            if (Launcher::Launch(L"shell:AppsFolder\\AppleInc.AppleMusicWin_nzyj5cx40ttqa!App")) return true;
+        }
+        std::wstring stem = lowId;
         const size_t slash = stem.find_last_of(L"\\/");
         if (slash != std::wstring::npos) stem = stem.substr(slash + 1);
         if (stem.find(L".exe") == std::wstring::npos && stem.find(L'!') == std::wstring::npos) {
@@ -694,110 +938,157 @@ bool MediaSession::ActivateOrLaunchPlayer(const std::wstring& preferredPath) con
         std::wstring runExe;
         HWND runHwnd = nullptr;
         if (FindRunningMusicExe({stem}, runExe, runHwnd)) {
-            if (runHwnd && IsWindow(runHwnd)) {
-                ShowWindow(runHwnd, IsIconic(runHwnd) ? SW_RESTORE : SW_SHOW);
+            if (runHwnd && IsWindow(runHwnd) && IsWindowVisible(runHwnd)) {
                 return Launcher::ActivateWindow(runHwnd);
             }
-            if (!runExe.empty()) return Launcher::Launch(runExe);
+            if (!runExe.empty()) return WakeHiddenMusicProcess(runExe, snap.sourceApp);
         }
         if (snap.rawAppId.find(L'!') != std::wstring::npos) {
             if (Launcher::Launch(L"shell:AppsFolder\\" + snap.rawAppId)) return true;
         }
     }
 
-    // 3. 自动扫描运行中的主流音乐软件（网易云 / QQ音乐 / 汽水音乐 / 酷狗 / Spotify）
     {
         std::wstring runExe;
         HWND runHwnd = nullptr;
-        if (FindRunningMusicExe({L"cloudmusic.exe", L"qqmusic.exe", L"sodamusic.exe", L"kugou.exe",
-                                 L"kwmusic.exe", L"spotify.exe", L"lx-music-desktop.exe"},
+        if (FindRunningMusicExe({L"applemusic.exe", L"cloudmusic.exe", L"qqmusic.exe", L"sodamusic.exe",
+                                 L"qishui.exe", L"soda.exe", L"kugou.exe", L"kugou7.exe", L"kwmusic.exe",
+                                 L"kuwomusic.exe", L"spotify.exe", L"lx-music-desktop.exe",
+                                 L"yesplaymusic.exe", L"foobar2000.exe", L"musicbee.exe", L"aimp.exe",
+                                 L"itunes.exe"},
                                 runExe, runHwnd)) {
-            if (runHwnd && IsWindow(runHwnd)) {
-                ShowWindow(runHwnd, IsIconic(runHwnd) ? SW_RESTORE : SW_SHOW);
+            if (runHwnd && IsWindow(runHwnd) && IsWindowVisible(runHwnd)) {
                 return Launcher::ActivateWindow(runHwnd);
             }
-            if (!runExe.empty()) return Launcher::Launch(runExe);
+            if (!runExe.empty()) return WakeHiddenMusicProcess(runExe, snap.sourceApp);
         }
     }
 
-    // 4. 自动启动本机已安装的网易云音乐或其他主流音乐软件
     const std::wstring installed = FindInstalledMusicAppPath();
     if (!installed.empty()) {
         return Launcher::Launch(installed);
     }
 
-    // 5. 兜底启动 Windows 媒体播放器
     return Launcher::Launch(L"mswindowsmusic:");
 }
 
 std::wstring MediaSession::DetectInstalledMusicPlayerName(const std::wstring& preferredPath) {
     if (!preferredPath.empty()) {
+        const std::wstring low = AppResolver::NormalizeLower(preferredPath);
+        if (low.find(L"applemusic") != std::wstring::npos || low.find(L"appleinc.applemusic") != std::wstring::npos) {
+            return L"Apple Music";
+        }
         return AppResolver::FriendlyNameForPath(Str::ExpandEnv(preferredPath));
     }
+    static std::mutex s_cacheMutex;
+    static std::wstring s_cachedName;
+    static ULONGLONG s_cachedAtMs = 0;
+    const ULONGLONG now = GetTickCount64();
+    {
+        std::lock_guard<std::mutex> lk(s_cacheMutex);
+        if (!s_cachedName.empty() && now - s_cachedAtMs < 45000) {
+            return s_cachedName;
+        }
+    }
+
+    std::wstring result = L"自动识别（含 Apple Music / 网易云 / QQ音乐等）";
     std::wstring runExe;
     HWND runHwnd = nullptr;
-    if (FindRunningMusicExe({L"cloudmusic.exe", L"qqmusic.exe", L"sodamusic.exe", L"kugou.exe", L"spotify.exe"},
+    if (FindRunningMusicExe({L"applemusic.exe", L"cloudmusic.exe", L"qqmusic.exe", L"sodamusic.exe",
+                             L"qishui.exe", L"kugou.exe", L"kugou7.exe", L"kwmusic.exe",
+                             L"lx-music-desktop.exe", L"yesplaymusic.exe", L"spotify.exe",
+                             L"foobar2000.exe", L"musicbee.exe", L"aimp.exe"},
                             runExe, runHwnd) &&
         !runExe.empty()) {
-        return CleanSourceAppName(runExe) + L"（自动识别）";
+        result = CleanSourceAppName(runExe) + L"（自动识别）";
+    } else {
+        const std::wstring installed = FindInstalledMusicAppPath();
+        if (!installed.empty()) {
+            result = CleanSourceAppName(installed) + L"（自动识别）";
+        }
     }
-    const std::wstring installed = FindInstalledMusicAppPath();
-    if (!installed.empty()) {
-        return CleanSourceAppName(installed) + L"（自动识别）";
+    {
+        std::lock_guard<std::mutex> lk(s_cacheMutex);
+        s_cachedName = result;
+        s_cachedAtMs = now;
     }
-    return L"自动识别（网易云 / 系统播放器）";
+    return result;
 }
 
 void MediaSession::TogglePlayPause() {
-    std::thread([]() {
+    auto state = m_state;
+    std::thread([state]() {
         bool handled = false;
-        try {
-            winrt::init_apartment(winrt::apartment_type::multi_threaded);
-            const auto mgr = wmc::GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
-            if (mgr) {
-                if (auto session = mgr.GetCurrentSession()) {
-                    handled = session.TryTogglePlayPauseAsync().get();
+        {
+            ScopedWinRtApartment winrtGuard(winrt::apartment_type::multi_threaded);
+            try {
+                const auto mgr = wmc::GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+                if (mgr) {
+                    if (auto session = universal_lyrics::SelectBestMediaSession(mgr)) {
+                        handled = session.TryTogglePlayPauseAsync().get();
+                    }
                 }
+            } catch (...) {
             }
-            winrt::uninit_apartment();
-        } catch (...) {
         }
         if (!handled) SystemAudio::SendMediaPlayPause();
+        if (state && !state->shuttingDown.load(std::memory_order_acquire)) {
+            Sleep(120);
+            state->forceRefresh.store(true, std::memory_order_release);
+            state->smtcPlaybackDirty.store(true, std::memory_order_release);
+            if (state->wakeEvent) SetEvent(state->wakeEvent);
+        }
     }).detach();
 }
 
 void MediaSession::NextTrack() {
-    std::thread([]() {
+    auto state = m_state;
+    std::thread([state]() {
         bool handled = false;
-        try {
-            winrt::init_apartment(winrt::apartment_type::multi_threaded);
-            const auto mgr = wmc::GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
-            if (mgr) {
-                if (auto session = mgr.GetCurrentSession()) {
-                    handled = session.TrySkipNextAsync().get();
+        {
+            ScopedWinRtApartment winrtGuard(winrt::apartment_type::multi_threaded);
+            try {
+                const auto mgr = wmc::GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+                if (mgr) {
+                    if (auto session = universal_lyrics::SelectBestMediaSession(mgr)) {
+                        handled = session.TrySkipNextAsync().get();
+                    }
                 }
+            } catch (...) {
             }
-            winrt::uninit_apartment();
-        } catch (...) {
         }
         if (!handled) SystemAudio::SendMediaNext();
+        if (state && !state->shuttingDown.load(std::memory_order_acquire)) {
+            Sleep(180);
+            state->forceRefresh.store(true, std::memory_order_release);
+            state->smtcPropsDirty.store(true, std::memory_order_release);
+            if (state->wakeEvent) SetEvent(state->wakeEvent);
+        }
     }).detach();
 }
 
 void MediaSession::PrevTrack() {
-    std::thread([]() {
+    auto state = m_state;
+    std::thread([state]() {
         bool handled = false;
-        try {
-            winrt::init_apartment(winrt::apartment_type::multi_threaded);
-            const auto mgr = wmc::GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
-            if (mgr) {
-                if (auto session = mgr.GetCurrentSession()) {
-                    handled = session.TrySkipPreviousAsync().get();
+        {
+            ScopedWinRtApartment winrtGuard(winrt::apartment_type::multi_threaded);
+            try {
+                const auto mgr = wmc::GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+                if (mgr) {
+                    if (auto session = universal_lyrics::SelectBestMediaSession(mgr)) {
+                        handled = session.TrySkipPreviousAsync().get();
+                    }
                 }
+            } catch (...) {
             }
-            winrt::uninit_apartment();
-        } catch (...) {
         }
         if (!handled) SystemAudio::SendMediaPrev();
+        if (state && !state->shuttingDown.load(std::memory_order_acquire)) {
+            Sleep(180);
+            state->forceRefresh.store(true, std::memory_order_release);
+            state->smtcPropsDirty.store(true, std::memory_order_release);
+            if (state->wakeEvent) SetEvent(state->wakeEvent);
+        }
     }).detach();
 }

@@ -16,10 +16,12 @@ public:
 
     wuc::Desktop::DesktopWindowTarget CreateWindowTarget(HWND hwnd, bool isTopMost);
     wuc::CompositionDrawingSurface CreateDrawingSurface(int width, int height);
+    wuc::ICompositionSurface CreateSurfaceForSwapChain(IUnknown* swapChain);
 
     // 在绘制表面上用 D2D 绘图。坐标系：左上角 (0,0)，单位为物理像素，已清空为透明。
     template <typename Fn>
     bool Draw(const wuc::CompositionDrawingSurface& surface, int width, int height, Fn&& fn) {
+        if (!surface) return false;
         const auto interop = surface.as<ABI::Windows::UI::Composition::ICompositionDrawingSurfaceInterop>();
         winrt::com_ptr<ID2D1DeviceContext> ctx;
         POINT offset{};

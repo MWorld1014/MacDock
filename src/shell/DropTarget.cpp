@@ -33,19 +33,21 @@ std::vector<std::wstring> DockDropTarget::ExtractFilePaths(IDataObject* pDataObj
     STGMEDIUM stg{};
     if (FAILED(pDataObj->GetData(&fmt, &stg))) return paths;
 
-    if (HDROP hDrop = static_cast<HDROP>(GlobalLock(stg.hGlobal))) {
-        const UINT count = DragQueryFileW(hDrop, 0xFFFFFFFF, nullptr, 0);
-        paths.reserve(count);
-        for (UINT i = 0; i < count; ++i) {
-            const UINT chars = DragQueryFileW(hDrop, i, nullptr, 0);
-            if (chars == 0) continue;
-            std::wstring path(chars + 1, L'\0');
-            if (DragQueryFileW(hDrop, i, path.data(), chars + 1) > 0) {
-                path.resize(chars);
-                paths.push_back(std::move(path));
+    if (stg.tymed == TYMED_HGLOBAL && stg.hGlobal) {
+        if (HDROP hDrop = static_cast<HDROP>(GlobalLock(stg.hGlobal))) {
+            const UINT count = DragQueryFileW(hDrop, 0xFFFFFFFF, nullptr, 0);
+            paths.reserve(count);
+            for (UINT i = 0; i < count; ++i) {
+                const UINT chars = DragQueryFileW(hDrop, i, nullptr, 0);
+                if (chars == 0) continue;
+                std::wstring path(chars + 1, L'\0');
+                if (DragQueryFileW(hDrop, i, path.data(), chars + 1) > 0) {
+                    path.resize(chars);
+                    paths.push_back(std::move(path));
+                }
             }
+            GlobalUnlock(stg.hGlobal);
         }
-        GlobalUnlock(stg.hGlobal);
     }
     ReleaseStgMedium(&stg);
     return paths;
@@ -86,14 +88,18 @@ HRESULT STDMETHODCALLTYPE DockDropTarget::Drop(IDataObject* pDataObj, DWORD, POI
 
     if (paths.empty() || !m_callbacks.onDrop) {
         if (pdwEffect) *pdwEffect = DROPEFFECT_NONE;
+        if (m_callbacks.onDragLeave) m_callbacks.onDragLeave();
         return S_OK;
     }
 
     const DWORD desired = m_callbacks.onDragOver ? m_callbacks.onDragOver(POINT{pt.x, pt.y}, paths)
                                                  : DROPEFFECT_COPY;
-    if (desired != DROPEFFECT_NONE) {
+    const DWORD effective = pdwEffect ? (*pdwEffect & desired) : desired;
+    if (pdwEffect) *pdwEffect = effective;
+    if (effective != DROPEFFECT_NONE) {
         m_callbacks.onDrop(POINT{pt.x, pt.y}, paths);
+    } else if (m_callbacks.onDragLeave) {
+        m_callbacks.onDragLeave();
     }
-    if (pdwEffect) *pdwEffect &= desired;
     return S_OK;
 }

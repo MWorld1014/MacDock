@@ -1,0 +1,23 @@
+{
+    "version":  "4.0.2",
+    "tag_name":  "v4.0.2",
+    "published_at":  "2026-12-05T20:12:40+08:00",
+    "html_url":  "https://macdock-win.pages.dev/#download",
+    "quark_url":  "https://pan.quark.cn/s/5cda6f6ae11d",
+    "quark_code":  "",
+    "quark_token":  "",
+    "baidu_url":  "https://pan.baidu.com/s/17rabgHIWMRt87PayMdm5WA?pwd=985q",
+    "baidu_code":  "985q",
+    "compat_rules_url":  "https://macdock-win.pages.dev/compat_rules.json",
+    "download_url":  "https://macdock-win.pages.dev/downloads/MacDock-Setup-4.0.2-x64.exe",
+    "setupSizeBytes":  21136384,
+    "sha256_setup":  "3450DD1418D519EAB4556F941557381731E2C4E8BAD44DEDB5251D3703365760",
+    "notes":  "MacDock v4.0.2 正式更新：1) 原生拖拽直固与快捷方式自动脱敏；2) 自宿主防砖守护机制 (`--watchdog`) 与崩溃现场收集；3) 外置热更新兼容规则引擎 (`compat_rules.json`)；4) 笔记本独显 `D3` 休眠保护、三级节流与大面板显存用完即焚；5) 全系 `/guard:cf` 安全加固、免 UAC 极简 Apple 安装向导与包内精简。",
+    "assets":  [
+                   {
+                       "name":  "MacDock-Setup-4.0.2-x64.exe",
+                       "size":  21136384,
+                       "browser_download_url":  "https://macdock-win.pages.dev/downloads/MacDock-Setup-4.0.2-x64.exe"
+                   }
+               ]
+}

@@ -2,557 +2,707 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MacDock 3.2 — iOS 26 液态玻璃 Windows 原生 macOS 桌面套件 · 爱运动的Cc</title>
-  <meta name="description" content="MacDock 3.2 由爱运动的Cc基于原生 C++20 / DirectComposition 开源打造，仅 1.48MB、静止 0% CPU，带来 iOS 26 液态玻璃光学材质、右上角通知独占接管、原色全量后台托盘（支持一键收缩与固定）、右侧 Dock 自由拖拽编辑、原生 VSync 丝滑 Genie 神奇漏斗、3D 台前调度与双形态灵动岛。" />
-  <meta name="keywords" content="MacDock,Windows美化,macOS桌面,iOS 26液态玻璃,Dock程序坞,灵动岛,台前调度,Genie最小化,C++20开源软件,爱运动的Cc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <title>MacDock 4.0.2 — 液态玻璃，一眼恍若原生 Mac · 爱运动的Cc</title>
+  <meta name="description" content="MacDock v4.0.2 最终正式版。原生 C++20 空间液态玻璃桌面，静止 0% CPU，120–240Hz 满帧丝滑，含航空仪表盘、流量排行、农历日历、灵动岛与 Apple 旗舰安装程序。" />
+  <meta name="keywords" content="MacDock,Windows美化,macOS桌面,液态玻璃,灵动岛,航空仪表盘,Apple Music歌词,4K动态壁纸,爱运动的Cc" />
   <meta name="author" content="爱运动的Cc" />
   <link rel="canonical" href="https://macdock-win.pages.dev/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="MacDock" />
-  <meta property="og:title" content="MacDock 3.2 — Windows 原生 iOS 26 液态玻璃 macOS 桌面套件" />
-  <meta property="og:description" content="纯原生 C++20 打造 · 仅 1.48 MB · 静止 0% CPU · 60–240Hz 丝滑高刷。含液态玻璃程序坞、双形态灵动岛、原色后台托盘、3D 台前调度与 Genie 神奇漏斗。" />
+  <meta property="og:title" content="MacDock v4.0.2 — 液态玻璃，一眼恍若原生 Mac。" />
+  <meta property="og:description" content="原生 C++20 · 0% 静止占用 · 240Hz 满帧 · 12 款空间组件 · 全新旗舰安装包" />
   <meta property="og:url" content="https://macdock-win.pages.dev/" />
   <meta property="og:image" content="https://macdock-win.pages.dev/assets/og-cover.jpg" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="MacDock 3.2 — Native C++20 iOS 26 Liquid Glass macOS Suite for Windows" />
-  <meta name="twitter:description" content="Zero Electron, 1.48 MB static C++20 binary, 0% idle CPU, 240Hz Liquid Glass Dock, Dual Dynamic Island, 3D Stage Manager & VSync Genie Effect." />
+  <meta name="twitter:title" content="MacDock v4.0.2 — Native macOS Liquid Glass Experience on Windows" />
+  <meta name="twitter:description" content="C++20 DirectComposition · 0% Idle CPU · 240Hz Liquid Glass · Final Flagship Edition" />
   <meta name="twitter:image" content="https://macdock-win.pages.dev/assets/og-cover.jpg" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "MacDock",
-    "softwareVersion": "3.2.0",
+    "softwareVersion": "4.0.2",
     "operatingSystem": "Windows 10, Windows 11 (x64)",
     "applicationCategory": "DesktopEnhancementApplication",
     "license": "https://opensource.org/licenses/MIT",
     "url": "https://macdock-win.pages.dev/",
-    "downloadUrl": "https://macdock-win.pages.dev/downloads/MacDock-Setup-3.2.0-x64.exe",
-    "screenshot": "https://macdock-win.pages.dev/assets/hero-desktop.jpg",
+    "downloadUrl": "https://pan.quark.cn/s/5cda6f6ae11d",
+    "screenshot": "https://macdock-win.pages.dev/assets/v4-hero-studio.jpg",
     "author": { "@type": "Person", "name": "爱运动的Cc" },
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "CNY" }
   }
   </script>
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="icon" type="image/png" href="/favicon.png?v=402" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=402" />
+  <link rel="stylesheet" href="/styles.css?v=402" />
 </head>
-<body>
-  <div class="ambient-bg" aria-hidden="true">
-    <div class="orb orb-1"></div>
-    <div class="orb orb-2"></div>
-    <div class="orb orb-3"></div>
+<body id="top">
+  <!-- 极简苹果光学揭幕动画 (~1.5s 利落进场) -->
+  <div class="cinematic-intro" id="cinematicIntro" role="dialog" aria-label="MacDock 开场动画">
+    <div class="intro-aurora" aria-hidden="true"></div>
+    <button class="intro-skip-btn" id="introSkipBtn" type="button">跳过</button>
+    <div class="intro-stage">
+      <div class="intro-prism-ring" aria-hidden="true">
+        <div class="intro-prism-core">
+          <img src="/assets/app-icon.png?v=402" alt="MacDock 物理液态玻璃图标" />
+        </div>
+      </div>
+      <div class="intro-wordmark">MacDock <span class="intro-ver">4.0.2</span></div>
+      <div class="intro-progress-track"><div class="intro-progress-bar"></div></div>
+    </div>
   </div>
 
-  <!-- 顶部毛玻璃导航栏 -->
-  <header class="site-nav">
+  <div class="spatial-backdrop" aria-hidden="true">
+    <div class="mesh-glow glow-titanium"></div>
+    <div class="mesh-glow glow-cyan"></div>
+  </div>
+
+  <!-- Apple 官方级极简全宽毛玻璃顶栏 -->
+  <header class="site-header apple-navbar">
     <div class="container nav-inner">
-      <a class="brand" href="#top" aria-label="MacDock 首页">
-        <span class="brand-mark">
-          <svg viewBox="0 0 28 28" fill="none" aria-hidden="true">
-            <rect x="2" y="2" width="24" height="24" rx="7" fill="url(#brandGrad)"/>
-            <rect x="6" y="18.2" width="16" height="4.2" rx="2.1" fill="rgba(255,255,255,0.92)"/>
-            <circle cx="9.2" cy="11.5" r="2.3" fill="#fff"/>
-            <circle cx="14" cy="10.2" r="2.8" fill="#fff"/>
-            <circle cx="18.8" cy="11.5" r="2.3" fill="#fff"/>
-            <defs>
-              <linearGradient id="brandGrad" x1="2" y1="2" x2="26" y2="26" gradientUnits="userSpaceOnUse">
-                <stop stop-color="#0A84FF"/>
-                <stop offset="0.55" stop-color="#5E5CE6"/>
-                <stop offset="1" stop-color="#BF5AF2"/>
-              </linearGradient>
-            </defs>
-          </svg>
+      <a href="#top" class="brand" aria-label="MacDock 首页">
+        <span class="brand-emblem">
+          <img src="/assets/app-icon.png?v=402" alt="" aria-hidden="true" />
         </span>
-        <span class="brand-title">MacDock</span>
-        <span class="version-chip">v3.2</span>
+        <span class="brand-name">MacDock</span>
+        <span class="ver-pill" id="navVerChip">v4.0.2</span>
       </a>
 
-      <nav class="nav-links" aria-label="主导航">
-        <a href="#promo-video">官方宣传片</a>
-        <a href="#stage">实时交互预览</a>
-        <a href="#whats-new">3.2 旗舰升级</a>
-        <a href="#architecture">原生性能</a>
-        <a href="#download">免费下载</a>
+      <nav class="desktop-nav" aria-label="主导航">
+        <a href="#overview">概览</a>
+        <a href="#promo-video" id="navWhatsNewLink">实景影片</a>
+        <a href="#whats-new">设计画廊</a>
+        <a href="#features">4.0 特性</a>
+        <a href="#stage">交互沙盒</a>
+        <a href="#gallery">4K 壁纸</a>
+        <a href="#download">获取安装</a>
       </nav>
 
-      <div class="nav-actions">
-        <a class="btn btn-glass btn-sm" href="https://github.com/wanghcongcong-lulu/MacDock" target="_blank" rel="noopener">
-          <svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55 0-.27-.01-1.16-.02-2.1-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a10.98 10.98 0 0 1 5.77 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.58.24 2.75.12 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.07.78 2.15 0 1.55-.01 2.8-.01 3.18 0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
-          GitHub 开源
+      <div class="nav-cta-group">
+        <a class="btn btn-apple-blue btn-sm" id="navSetupBtn" href="https://pan.quark.cn/s/5cda6f6ae11d" target="_blank" rel="noopener" data-quark-dl="">
+          <span id="navSetupBtnText">立即下载 4.0.2</span>
         </a>
-        <a class="btn btn-primary btn-sm" href="/downloads/MacDock-Setup-3.2.0-x64.exe" download>
-          <svg class="ic" viewBox="0 0 20 20" fill="none"><path d="M10 3v9.5m0 0l-3.5-3.5M10 12.5l3.5-3.5M4 15.5h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          立即下载 3.2
-        </a>
+        <button class="mobile-menu-btn" id="mobileMenuBtn" type="button" aria-label="菜单" aria-expanded="false" aria-controls="mobileDrawer">
+          <span></span><span></span><span></span>
+        </button>
       </div>
     </div>
   </header>
 
-  <main id="top">
-    <!-- Hero 旗舰首屏 -->
-    <section class="hero">
-      <div class="container hero-inner">
-        <div class="hero-eyebrow">
-          <span class="live-dot"></span>
-          <span>MacDock 3.2 旗舰发布 · 开发者与署名：<strong>爱运动的Cc</strong></span>
+  <!-- 手机端抽屉 -->
+  <div class="mobile-drawer" id="mobileDrawer" hidden>
+    <div class="mobile-drawer-backdrop" data-close-drawer></div>
+    <div class="mobile-drawer-sheet">
+      <div class="mobile-drawer-head">
+        <span class="drawer-title">MacDock v4.0.2</span>
+        <button class="drawer-close" type="button" data-close-drawer aria-label="关闭">×</button>
+      </div>
+      <div class="mobile-drawer-links">
+        <a href="#overview" data-close-drawer>✦ 4.0 旗舰概览</a>
+        <a href="#promo-video" data-close-drawer>🎬 4.0 官方实景宣传片</a>
+        <a href="#whats-new" data-close-drawer>🖼 液态玻璃设计画廊</a>
+        <a href="#features" data-close-drawer>⚡ 4.0.2 全部核心升级</a>
+        <a href="#stage" data-close-drawer>🖥 在线交互桌面沙盒</a>
+        <a href="#gallery" data-close-drawer>🌌 44 款真 4K 壁纸</a>
+        <a href="#download" data-close-drawer>⬇ 免费下载官方安装包</a>
+      </div>
+    </div>
+  </div>
+
+  <main>
+    <!-- 1. Apple 旗舰发布 Hero（全新液态玻璃图标 + Studio 级 2K 主视觉） -->
+    <section class="hero-apple-section" id="overview">
+      <div class="container hero-center">
+        <div class="hero-icon-halo" aria-hidden="true">
+          <img src="/assets/app-icon.png?v=402" alt="MacDock v4.0.2 物理液态玻璃图标" />
         </div>
 
-        <h1 class="hero-title">
-          把完整的 <span class="grad-text">iOS 26 液态玻璃美学</span>，<br />
-          以原生 C++20 速度带到 Windows
+        <div class="eyebrow-badge">
+          <span class="pulse-dot"></span>
+          <span id="heroVerText">MacDock v4.0.2</span>
+          <span>·</span>
+          <span>最终正式旗舰版</span>
+        </div>
+
+        <h1 class="hero-headline">
+          液态玻璃，<br /><span class="text-apple-silver">一眼恍若原生 Mac。</span>
         </h1>
 
-        <p class="hero-subtitle">
-          零 Electron、零 WebView、静态 CRT 单文件驱动。MacDock 3.2 全面重构 <strong>iOS 26 液态玻璃光学材质</strong>、<strong>右上角通知独占接管</strong>、<strong>全量原色后台托盘（支持一键收缩与自定义固定）</strong>、<strong>Dock 右侧功能模块自由拖拽重排与编辑</strong>、<strong>原生 VSync 丝滑 Genie 神奇漏斗</strong>、<strong>3D 透视台前调度</strong> 与 <strong>双形态灵动岛</strong>。
+        <p class="hero-sublead">
+          纯血 C++20 与 DirectComposition 硬件级合成，将物理折射液态玻璃、240Hz 灵动岛、航空硬件仪表盘与三生态手机镜像带入 Windows 桌面。静止 0% CPU 占用，覆盖升级自动保留您的全部配置。
         </p>
 
-        <div class="hero-cta">
-          <a class="btn btn-primary btn-lg" href="/downloads/MacDock-Setup-3.2.0-x64.exe" download>
-            <svg class="ic" viewBox="0 0 20 20" fill="none"><path d="M10 3v9.5m0 0l-3.5-3.5M10 12.5l3.5-3.5M4 15.5h12" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            下载 Windows 安装包
-            <span class="btn-meta" id="heroSetupMeta">v3.2.0 · 自动升级旧版</span>
+        <div class="hero-cta-row">
+          <a class="btn btn-apple-blue btn-lg" id="heroSetupBtn" href="https://pan.quark.cn/s/5cda6f6ae11d" target="_blank" rel="noopener" data-quark-dl="">
+            <span class="btn-main-line">夸克网盘下载官方安装包</span>
+            <small id="heroSetupMeta">v4.0.2 最终正式版 · 免提取码直达</small>
           </a>
-          <a class="btn btn-glass btn-lg" href="/downloads/MacDock-v3.2.0-win64-portable.zip" download>
-            绿色便携免安装版
-            <span class="btn-meta" id="heroZipMeta">v3.2.0 ZIP</span>
+          <a class="btn btn-apple-outline btn-lg" id="heroBaiduBtn" href="https://pan.baidu.com/s/17rabgHIWMRt87PayMdm5WA?pwd=985q" target="_blank" rel="noopener" data-baidu-dl="985q">
+            <span class="btn-main-line">百度网盘高速通道</span>
+            <small id="heroBaiduMeta">v4.0.2 最终正式版 · 提取码 985q</small>
           </a>
-          <a class="btn btn-ghost btn-lg" href="https://github.com/wanghcongcong-lulu/MacDock" target="_blank" rel="noopener">
-            GitHub 开源仓库 ⭐
+          <a class="btn btn-titanium-glass btn-lg" id="heroZipBtn" href="#download">
+            <span class="btn-main-line">安装包校验与直达</span>
+            <small id="heroZipMeta">v4.0.2 · 旗舰图形向导 · 无损升级</small>
           </a>
         </div>
 
-        <div class="trust-strip">
-          <div class="trust-item"><strong>1.48 MB</strong><span>原生单文件核心</span></div>
-          <div class="trust-sep"></div>
-          <div class="trust-item"><strong>0% CPU</strong><span>静止零占用</span></div>
-          <div class="trust-sep"></div>
-          <div class="trust-item"><strong>60–240 Hz</strong><span>高刷物理弹簧</span></div>
-          <div class="trust-sep"></div>
-          <div class="trust-item"><strong>8 款组件</strong><span>桌面即点即写</span></div>
+        <div class="mirror-quick-bars">
+          <div class="quark-quick-bar">
+            <span class="qq-tag">夸克网盘</span>
+            <code class="qq-code" id="heroQuarkCode">免提取码直达</code>
+            <button class="qq-copy-btn" type="button" data-copy-share>复制口令</button>
+          </div>
+          <div class="quark-quick-bar">
+            <span class="qq-tag qq-tag-baidu">百度网盘</span>
+            <code class="qq-code" id="heroBaiduCode">提取码 985q</code>
+            <button class="qq-copy-btn" type="button" data-copy-baidu>复制链接</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Google Flow 2K Apple Studio 旗舰主视觉 -->
+      <div class="container hero-studio-wrap">
+        <figure class="studio-hero-frame">
+          <img src="/assets/v4-hero-studio.jpg?v=400" alt="MacDock v4.0.2 Apple Studio 旗舰桌面全景" fetchpriority="high" />
+          <div class="studio-hero-rim" aria-hidden="true"></div>
+        </figure>
+
+        <!-- Apple 风格核心硬件级性能指标带 -->
+        <div class="apple-stats-ribbon" aria-label="核心性能参数">
+          <div class="stat-pill">
+            <strong>0%</strong>
+            <span>桌面静止 CPU 占用</span>
+          </div>
+          <div class="stat-pill">
+            <strong>240Hz</strong>
+            <span>原生硬件帧时钟合成</span>
+          </div>
+          <div class="stat-pill">
+            <strong>12 款</strong>
+            <span>空间液态玻璃小组件</span>
+          </div>
+          <div class="stat-pill">
+            <strong>44 款</strong>
+            <span>真 4K 云端与动态壁纸</span>
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- 60fps 官方旗舰宣传片剧场 -->
-    <section id="promo-video" class="video-section">
+    <!-- 2. Apple 影院级新版 4.0.0 官方宣传片舞台（9:16 竖屏原比例零裁切 + 双栏导览） -->
+    <section class="section cinema-reserved-section" id="promo-video">
       <div class="container">
-        <div class="section-head">
-          <span class="section-kicker">OFFICIAL LAUNCH FILM · 1080P 60FPS</span>
-          <h2>42 秒看懂 MacDock 3.2 液态玻璃旗舰体验</h2>
-          <p>实景呈现 <strong>iOS 26 液态玻璃折射</strong>、<strong>原色后台托盘收缩与固定</strong>、<strong>双形态灵动岛</strong>、<strong>3D 台前调度</strong> 与 <strong>VSync 神奇漏斗吸入特效</strong>。</p>
-        </div>
-        <div class="video-shell">
-          <video class="promo-player" controls playsinline preload="metadata" poster="/assets/hero-desktop.jpg">
-            <source src="/assets/macdock-v3.2-promo.mp4" type="video/mp4" />
-            您的浏览器暂不支持 HTML5 视频播放。
-          </video>
-        </div>
-        <div class="gallery-strip">
-          <figure class="g-shot"><img src="/assets/control-center-tray.jpg" alt="原色后台托盘与液态玻璃控制中心" loading="lazy" /><figcaption>原色后台托盘 · 控制中心正下方弹出</figcaption></figure>
-          <figure class="g-shot"><img src="/assets/dynamic-island-notif.jpg" alt="双形态灵动岛与右上角通知接管" loading="lazy" /><figcaption>胶囊 / 刘海屏灵动岛 · 右上角通知</figcaption></figure>
-          <figure class="g-shot"><img src="/assets/genie-minimize.jpg" alt="3D 台前调度与 Genie 神奇漏斗" loading="lazy" /><figcaption>3D 台前调度 · VSync 神奇漏斗</figcaption></figure>
-          <figure class="g-shot"><img src="/assets/widgets-dock-edit.jpg" alt="Dock 右侧拖拽编辑与 8 款桌面组件" loading="lazy" /><figcaption>右侧自由拖拽 · 8 款交互桌面组件</figcaption></figure>
-        </div>
-      </div>
-    </section>
-
-    <!-- 实时交互 macOS 3.2 桌面演示舞台 -->
-    <section id="stage" class="stage-section">
-      <div class="container">
-        <div class="section-head">
-          <span class="section-kicker">INTERACTIVE LIVE STAGE · V3.2</span>
-          <h2>直接点击体验 MacDock 3.2 完整交互</h2>
-          <p>切换顶部 <strong>灵动胶囊 / 刘海屏灵动岛</strong>，点击菜单栏 <strong>原色全量后台托盘 / 内嵌电量电池 / 液态玻璃控制中心</strong>，或体验左侧 <strong>3D 透视台前调度</strong> 与底部 <strong>5 套皮肤 Dock</strong>。</p>
+        <div class="section-header apple-header">
+          <div class="section-kicker">OFFICIAL KEYNOTE FILM · V4.0.2</div>
+          <h2 class="section-title">实景大片，一镜到底。</h2>
+          <p class="section-desc">2 分 10 秒 1080P 竖屏实景演示，完整呈现物理液态玻璃图标、航空仪表盘、流量排行、农历日历与旗舰安装向导。</p>
         </div>
 
-        <div class="stage-toolbar" role="toolbar" aria-label="快捷演示按钮">
-          <button class="tool-pill is-active" data-action="toggle-island-style">灵动岛：胶囊模式</button>
-          <button class="tool-pill" data-action="push-island-notif">测试灵动岛弹通知</button>
-          <button class="tool-pill" data-action="open-cc">液态玻璃控制中心</button>
-          <button class="tool-pill" data-action="open-battery">电池充满时间面板</button>
-          <button class="tool-pill is-active" data-action="toggle-stage3d">3D 台前调度：开</button>
-          <button class="tool-pill" data-action="open-launchpad">丝滑启动台 (搜索/卸载)</button>
-          <button class="tool-pill is-active" data-action="toggle-widgets">桌面组件 (含便签编辑)</button>
-        </div>
+        <div class="promo-vertical-stage" id="promoCinemaFrame" data-video-ready="true">
+          <div class="pvs-ambient" aria-hidden="true"></div>
 
-        <div class="desktop-frame" id="desktopFrame">
-          <div class="screen-filter-overlay" id="screenFilterOverlay"></div>
-
-          <!-- 1. 顶部 macOS 菜单栏（真实头像 + 纯白常驻后台图标 + 内嵌电量百分比电池） -->
-          <div class="mac-menubar">
-            <div class="mb-left">
-              <button class="mb-item mb-user" data-action="open-power" title="当前 Windows 登录账户">
-                <span class="mb-avatar" aria-hidden="true">Cc</span>
-                <span class="mb-bold">爱运动的Cc</span>
-              </button>
-              <span class="mb-item mb-bold">访达</span>
-              <span class="mb-item">窗口</span>
-              <span class="mb-item">前往</span>
-            </div>
-
-            <!-- 顶部居中双形态灵动岛（胶囊 / 刘海屏） -->
-            <div class="dynamic-island is-capsule" id="demoIsland" title="点击或悬停展开灵动岛">
-              <span class="di-wave"><i></i><i></i><i></i><i></i></span>
-              <span class="di-text" id="diText">Gasolina Slow · 实时同步歌词</span>
-            </div>
-
-            <div class="mb-right">
-              <!-- 纯白单色后台运行应用图标（WorkBuddy / KeyBuddy / 微信） -->
-              <button class="mb-icon-btn" data-action="open-tray" title="WorkBuddy (后台运行中 · 点击唤起)">
-                <svg viewBox="0 0 18 18" fill="none"><path d="M3 5l3 8 3-5.5L12 13l3-8" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              </button>
-              <button class="mb-icon-btn" data-action="open-tray" title="KeyBuddy (后台运行中 · 点击唤起)">
-                <svg viewBox="0 0 18 18" fill="none"><rect x="2.5" y="4.5" width="13" height="9" rx="2" stroke="currentColor" stroke-width="1.45"/><path d="M5.5 8h1.2M8.4 8h1.2M11.3 8h1.2M6 11h6" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/></svg>
-              </button>
-              <button class="mb-icon-btn" id="mbWifiBtn" data-action="open-wifi" title="macOS Wi-Fi 面板">
-                <svg viewBox="0 0 18 18" fill="none"><path d="M2.5 7.2a9.5 9.5 0 0 1 13 0M5 9.8a6 6 0 0 1 8 0M7.5 12.4a2.6 2.6 0 0 1 3 0" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/><circle cx="9" cy="14.6" r="1.25" fill="currentColor"/></svg>
-              </button>
-              <!-- 内嵌电量数字的电池图标 -->
-              <button class="mb-item mb-battery" data-action="open-battery" title="点击查看预计充满时间与功率">
-                <span class="bat-shell"><span class="bat-fill"></span><b class="bat-num">86</b></span>
-              </button>
-              <button class="mb-icon-btn" data-action="open-cc" title="液态玻璃控制中心">
-                <svg viewBox="0 0 18 18" fill="none"><rect x="2.5" y="3.2" width="13" height="4.8" rx="2.4" stroke="currentColor" stroke-width="1.3"/><circle cx="13.1" cy="5.6" r="1.6" fill="currentColor"/><rect x="2.5" y="10" width="13" height="4.8" rx="2.4" fill="rgba(255,255,255,0.28)"/><circle cx="4.9" cy="12.4" r="1.6" fill="currentColor"/></svg>
-              </button>
-              <button class="mb-item mb-clock" data-action="open-notif" title="打开右上角通知中心">
-                <span id="liveClockText">22:08</span>
-                <span class="mb-badge-dot" id="notifUnreadDot"></span>
-              </button>
+          <div class="pvs-phone-col">
+            <div class="pvs-device-frame">
+              <video id="promoVideoEl" class="cinema-video cinema-video-vertical" autoplay muted loop playsinline controls preload="metadata" poster="/assets/v4-promo-poster.jpg?v=400">
+                <source src="/assets/macdock-v4.0-promo.mp4?v=400" type="video/mp4" />
+              </video>
+              <button class="cinema-sound-pill" id="unmutePromoBtn" type="button">🔇 已静音（点击开启配乐）</button>
             </div>
           </div>
 
-          <!-- 2. 左侧无边框 3D 透视台前调度（Stage Manager） -->
-          <div class="stage-3d-strip" id="stage3dStrip">
-            <div class="s3d-item">
-              <div class="s3d-win">VS Code · MacDock 3.1</div>
-              <span class="s3d-badge" style="background:linear-gradient(135deg,#3b82f6,#1d4ed8)">VS</span>
-            </div>
-            <div class="s3d-item">
-              <div class="s3d-win">备忘录 · 产品设计稿</div>
-              <span class="s3d-badge" style="background:linear-gradient(135deg,#facc15,#eab308);color:#1e293b">备</span>
-            </div>
-            <div class="s3d-item">
-              <div class="s3d-win">网易云音乐 · 歌词同步</div>
-              <span class="s3d-badge" style="background:linear-gradient(135deg,#fb7185,#e11d48)">乐</span>
-            </div>
-          </div>
+          <div class="pvs-editorial-col">
+            <div class="cpo-kicker">MAC DOCK 4.0.2 · FINAL FLAGSHIP</div>
+            <h3 class="pvs-title">两分钟，看尽<br />旗舰级桌面蜕变。</h3>
+            <p class="pvs-lead">无需复杂配置，安装即享与 macOS 同步呼吸的原生 C++20 桌面生态。点击影片右上角或下方按钮随时开启立体声配乐与全屏观看。</p>
 
-          <!-- 3. 桌面多小组件层（时钟 / 天气 / 可直接点击打字的快捷便签） -->
-          <div class="desktop-widgets-layer" id="widgetsLayer">
-            <div class="d-widget d-widget-clock">
-              <div class="analog-clock" aria-hidden="true">
-                <div class="hand hour-hand" id="clockHour"></div>
-                <div class="hand min-hand" id="clockMin"></div>
-                <div class="hand sec-hand" id="clockSec"></div>
-                <div class="clock-pin"></div>
-              </div>
-              <div class="clock-readout">
-                <div class="w-big-time" id="widgetTime">22:08</div>
-                <div class="w-sub" id="widgetDate">11月21日 周六</div>
-              </div>
-            </div>
-
-            <div class="d-widget d-widget-note">
-              <div class="w-title" style="color:#facc15">📌 桌面快捷便签（点击直接打字编辑）</div>
-              <textarea class="w-note-edit" rows="3" aria-label="快捷便签编辑">v3.1 已修复桌面便签：直接点击即可输入中文与粘贴，实时同步通知中心！</textarea>
-            </div>
-          </div>
-
-          <!-- 4. 动态液态玻璃悬浮面板容器 -->
-          <div class="stage-popover" id="stagePopover" hidden></div>
-
-          <!-- 5. 台前调度 Alt+Tab 居中任务切换器演示 -->
-          <div class="stage-switcher-modal" id="stageSwitcherModal" hidden>
-            <div class="switcher-head">台前调度 · 应用组任务切换器（替代原生 Alt+Tab）</div>
-            <div class="switcher-grid" id="switcherGrid">
-              <button class="sw-card is-selected" data-sw="0">
-                <div class="sw-thumb sw-t1"><span>Visual Studio Code</span></div>
-                <div class="sw-name">VS Code (2)</div>
-              </button>
-              <button class="sw-card" data-sw="1">
-                <div class="sw-thumb sw-t2"><span>Google Chrome</span></div>
-                <div class="sw-name">Chrome (4)</div>
-              </button>
-              <button class="sw-card" data-sw="2">
-                <div class="sw-thumb sw-t3"><span>访达 (Finder)</span></div>
-                <div class="sw-name">访达</div>
-              </button>
-              <button class="sw-card" data-sw="3">
-                <div class="sw-thumb sw-t4"><span>终端 (Terminal)</span></div>
-                <div class="sw-name">终端</div>
-              </button>
-            </div>
-            <div class="switcher-foot">松开 Alt 切换选中应用组 · Esc 取消 · 关闭开关 100% 恢复原生 Alt+Tab</div>
-          </div>
-
-          <!-- 6. 全屏丝滑启动台（支持中英文/拼音搜索 + 右键打开位置/卸载） -->
-          <div class="launchpad-overlay" id="launchpadOverlay" hidden>
-            <div class="lp-top">
-              <input type="text" id="lpSearchInput" class="lp-search" placeholder="搜索全部应用（支持中英文及拼音首字母，点击固定或卸载）" />
-              <button class="lp-close" data-action="close-all">完成</button>
-            </div>
-            <div class="lp-toast" id="lpToast"></div>
-            <div class="lp-grid" id="lpGrid"></div>
-          </div>
-
-          <!-- 7. 悬停 Dock 音乐区域弹出的毛玻璃控制卡片 -->
-          <div class="music-hover-card" id="musicHoverCard" hidden>
-            <div class="mh-top">
-              <div class="mh-art" id="mhArt">♪</div>
-              <div class="mh-meta">
-                <div class="mh-title" id="mhTitle">Gasolina Slow</div>
-                <div class="mh-artist" id="mhArtist">RANGE / NENX · 网易云音乐</div>
-                <div class="mh-prog"><div class="mh-prog-fill" id="mhProgFill"></div></div>
-              </div>
-            </div>
-            <div class="mh-lyrics">
-              <div class="mh-lyric-cur" id="mhLyricCur">♪ 网易云双引擎时间轴歌词精准同步</div>
-              <div class="mh-lyric-next" id="mhLyricNext">点击 Dock 音乐胶囊直接唤起网易云音乐</div>
-            </div>
-            <div class="mh-controls">
-              <button class="mh-btn" id="mhPrevBtn" title="上一首">
-                <svg viewBox="0 0 18 18" fill="currentColor"><rect x="3" y="4" width="2" height="10" rx="1"/><path d="M5.6 9l8.2-5v10L5.6 9z"/></svg>
-              </button>
-              <button class="mh-btn mh-play" id="mhPlayBtn" title="播放/暂停">
-                <svg viewBox="0 0 18 18" fill="currentColor"><rect x="4.5" y="3.5" width="3.2" height="11" rx="1.2"/><rect x="10.3" y="3.5" width="3.2" height="11" rx="1.2"/></svg>
-              </button>
-              <button class="mh-btn" id="mhNextBtn" title="下一首">
-                <svg viewBox="0 0 18 18" fill="currentColor"><rect x="13" y="4" width="2" height="10" rx="1"/><path d="M12.4 9l-8.2-5v10l8.2-5z"/></svg>
-              </button>
-            </div>
-          </div>
-
-          <!-- 8. 底部 1:1 macOS 鱼眼毛玻璃程序坞 (Dock) -->
-          <div class="dock-wrap">
-            <div class="mac-dock" id="interactiveDock">
-              <button class="dock-icon" data-label="启动台 (Alt+Space)" data-action="open-launchpad">
-                <span class="di-box di-launchpad">
-                  <span></span><span></span><span></span>
-                  <span></span><span></span><span></span>
-                  <span></span><span></span><span></span>
-                </span>
-              </button>
-
-              <div class="dock-pinned-group" id="dockPinnedGroup"></div>
-
-              <div class="dock-sep"></div>
-
-              <div class="dock-music-capsule" id="dockMusicSlot" tabindex="0">
-                <div class="dm-art" id="dmArt">♪</div>
-                <div class="dm-text">
-                  <div class="dm-title" id="dmTitle">Gasolina Slow</div>
-                  <div class="dm-lyric" id="dmLyric">♪ 网易云双引擎歌词同步中</div>
+            <ul class="pvs-highlights">
+              <li>
+                <span class="pvs-idx">01</span>
+                <div>
+                  <strong>物理液态玻璃图标 &amp; 旗舰安装向导</strong>
+                  <small>Google Flow 2K 光学精裁图标 · 覆盖升级无损保留全部设置</small>
                 </div>
-                <span class="dm-dot" id="dmDot"></span>
+              </li>
+              <li>
+                <span class="pvs-idx">02</span>
+                <div>
+                  <strong>顶栏流量排行 &amp; Dock 农历日历</strong>
+                  <small>统一苹果字体与等宽数字 · 1900–2100 完整农历节气节日</small>
+                </div>
+              </li>
+              <li>
+                <span class="pvs-idx">03</span>
+                <div>
+                  <strong>航空仪表盘 &amp; 12 款同步透明空间组件</strong>
+                  <small>三半圆弧表盘 + 10 分钟趋势曲线 · 番茄钟到期苹果风铃</small>
+                </div>
+              </li>
+              <li>
+                <span class="pvs-idx">04</span>
+                <div>
+                  <strong>双向神奇沙漏 &amp; 3D 台前调度联动</strong>
+                  <small>吸入与吐出双满帧无闪交棒 · 微信持久提醒 · 启动台纯图标模式</small>
+                </div>
+              </li>
+            </ul>
+
+            <div class="pvs-actions">
+              <button class="btn btn-apple-blue btn-sm" id="pvsToggleSoundBtn" type="button">🔊 开启原声配乐</button>
+              <a class="btn btn-titanium-glass btn-sm" href="#download">立即获取 4.0.2 安装包 ↓</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Apple Bento Grid 旗舰视觉画廊（Google Flow 2K 高端绘制） -->
+    <section class="section" id="whats-new">
+      <div class="container">
+        <div class="section-header apple-header">
+          <div class="section-kicker" id="whatsNewKicker">WHAT'S NEW IN 4.0.2</div>
+          <h2 class="section-title">每一帧，皆为旗舰工艺。</h2>
+          <p class="section-desc">从物理折射液态水晶图标，到三半圆弧航空仪表盘，每一处细节均以苹果级工业设计标准重新雕琢。</p>
+        </div>
+
+        <div class="visual-bento-grid apple-bento">
+          <figure class="visual-shot-card shot-wide">
+            <img src="/assets/v4-bento-glass.jpg?v=400" alt="MacDock 4.0.2 物理液态玻璃程序坞与纯图标启动台" loading="lazy" />
+            <figcaption>
+              <div class="bento-tag">LIQUID GLASS OPTICS</div>
+              <strong>物理液态玻璃 &amp; 纯净无字启动台</strong>
+              <span>1% 线性可调折射材质 · 启动台一键隐藏文字仅显图标 · 全新液态水晶图标</span>
+            </figcaption>
+          </figure>
+
+          <figure class="visual-shot-card">
+            <img src="/assets/v4-bento-island.jpg?v=400" alt="240Hz 独立灵动岛与微信持久消息提醒" loading="lazy" />
+            <figcaption>
+              <div class="bento-tag">240HZ DYNAMIC ISLAND</div>
+              <strong>灵动岛 &amp; 微信持久提醒</strong>
+              <span>根治长周期通知衰减 · 专注结束苹果风铃 · Apple Music 逐词追词</span>
+            </figcaption>
+          </figure>
+
+          <figure class="visual-shot-card">
+            <img src="/assets/v4-bento-widgets.jpg?v=400" alt="航空仪表盘硬件遥测与 12 款空间小组件" loading="lazy" />
+            <figcaption>
+              <div class="bento-tag">AVIATION TELEMETRY</div>
+              <strong>航空仪表盘 &amp; 12 款空间组件</strong>
+              <span>三半圆弧表盘 + 10 分钟趋势曲线 · 同步玻璃透明度 · Dock 含农历日历</span>
+            </figcaption>
+          </figure>
+
+          <figure class="visual-shot-card shot-wide">
+            <img src="/assets/v4-bento-mirror.jpg?v=400" alt="三生态手机镜像与全链路稳定内核" loading="lazy" />
+            <figcaption>
+              <div class="bento-tag">ECOSYSTEM &amp; CORE</div>
+              <strong>三生态手机镜像 &amp; 全链路稳定内核</strong>
+              <span>iPhone / 安卓 120Hz / 鸿蒙镜像 · 顶栏流量排行 · TUN Wi-Fi 与真蓝牙同步</span>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. MacDock 4.0.2 最终正式版核心升级矩阵 -->
+    <section class="section features-section" id="features">
+      <div class="container">
+        <div class="section-header apple-header">
+          <div class="section-kicker">FINAL RELEASE HIGHLIGHTS</div>
+          <h2 class="section-title">十七项深度进化，面面俱到。</h2>
+        </div>
+
+        <div class="apple-feature-grid">
+          <article class="af-card">
+            <span class="af-num">01</span>
+            <h3>顶栏流量排行 &amp; 苹果字体统一</h3>
+            <p>点击菜单栏实时网速，即刻展开各软件下载/上传速率与累计流量排行；全线统一字体配色与苹果等宽数字排版。</p>
+          </article>
+          <article class="af-card">
+            <span class="af-num">02</span>
+            <h3>航空仪表盘 &amp; 番茄钟风铃</h3>
+            <p>全新 3 枚半圆弧表盘 + 10 分钟折线趋势 + 频率/功耗/温度实时监测，同步系统玻璃透明度；番茄钟到期播苹果风铃。</p>
+          </article>
+          <article class="af-card">
+            <span class="af-num">03</span>
+            <h3>Dock 农历日历 &amp; 托盘交互保活</h3>
+            <p>程序坞支持开关时间与日期胶囊，点击展开含农历、节气与传统节日的完整月历；右键托盘应用时面板常驻不自动收起。</p>
+          </article>
+          <article class="af-card">
+            <span class="af-num">04</span>
+            <h3>TUN Wi-Fi 穿透 &amp; 蓝牙真实同步</h3>
+            <p>智能过滤代理虚拟网卡，TUN 模式下依然精准展示当前 Wi-Fi；废除陈旧缓存，实时同步 Windows 系统真实蓝牙连接状态。</p>
+          </article>
+          <article class="af-card">
+            <span class="af-num">05</span>
+            <h3>3D 台前调度联动 &amp; 全应用零卡死</h3>
+            <p>点击台前调度或 Dock 图标精准直返目标应用；彻底修复 QQ 最小化卡死、拼多多唤起失败，原生支持固定 Steam/Spotify 与启动 Windhawk/360。</p>
+          </article>
+          <article class="af-card">
+            <span class="af-num">06</span>
+            <h3>纯图标启动台 &amp; 旗舰安装体验</h3>
+            <p>启动台一键隐藏应用文字仅显图标；偏好设置首屏置顶开机自启开关；全系升级 Apple 旗舰图形安装程序，覆盖升级无损保留配置。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. 1:1 索诺玛海岸实景在线交互沙盒 -->
+    <section class="section" id="stage">
+      <div class="container">
+        <div class="section-header apple-header">
+          <div class="section-kicker">LIVE INTERACTIVE DESKTOP</div>
+          <h2 class="section-title">先在网页里，亲手试一试。</h2>
+        </div>
+
+        <div class="sandbox-toolbar" role="toolbar" aria-label="交互控制栏">
+          <button class="pill-ctrl is-active" type="button" data-action="sim-wechat">💬 微信来消息</button>
+          <button class="pill-ctrl" type="button" data-action="sim-mail">✉️ 邮箱提醒</button>
+          <button class="pill-ctrl" type="button" data-action="cycle-finder-pos">🧭 Finder：<span id="simFinderPosTxt">顶部</span></button>
+          <button class="pill-ctrl" type="button" data-action="open-launchpad">🚀 启动台</button>
+          <button class="pill-ctrl is-active" type="button" data-action="toggle-widgets">🗂 空间组件</button>
+          <div class="inline-glass-ctrl">
+            <span>玻璃浓度 <strong id="heroOpacityVal">0%</strong></span>
+            <input type="range" min="0" max="85" value="0" id="heroOpacitySlider" aria-label="调节 Finder 与 Dock 玻璃浓度" />
+          </div>
+        </div>
+
+        <div class="stage-viewport-wrap">
+          <div class="desktop-frame sonoma-live-bg" id="desktopFrame">
+            <div class="screen-filter-overlay" id="screenFilterOverlay"></div>
+
+            <div class="sim-menubar pos-top is-daylight" id="simMenuBar">
+              <div class="smb-left">
+                <span class="smb-avatar">○</span>
+                <strong class="smb-app">Admin</strong>
+                <span class="smb-menu-item">桌面</span>
+                <span class="smb-menu-item">窗口</span>
+                <span class="smb-menu-item">前往</span>
+              </div>
+              <div class="smb-right">
+                <span class="smb-tray" data-action="open-tray" title="系统托盘">🎵 · 抖 · 微 · Q</span>
+                <span class="smb-ic" data-action="open-wifi">Wi-Fi</span>
+                <span class="smb-ic" data-action="open-battery">84%</span>
+                <kbd class="smb-ime" id="simImeBtn" title="切换中/英输入法">中</kbd>
+                <span class="smb-ic" data-action="open-cc">🎛</span>
+                <span class="smb-clock" data-action="open-notif">
+                  <span id="liveClockText">12月3日 周四 21:00</span>
+                  <i class="unread-dot" id="notifUnreadDot"></i>
+                </span>
+              </div>
+            </div>
+
+            <div class="sim-island-cluster">
+              <button class="sim-island" id="demoIsland" type="button">
+                <span class="si-album" id="siAlbum">♪</span>
+                <span class="si-text" id="diText">MONTAGEM CORAL...</span>
+                <span class="si-wave"><i></i><i></i><i></i></span>
+              </button>
+              <button class="sim-island-droplet" id="islandAppDroplet" type="button" hidden title="点击打开消息并立即消除">
+                <span class="sid-glyph" id="dropletGlyph">微</span>
+              </button>
+            </div>
+
+            <div class="sim-desktop-shortcut" data-action="open-launchpad">
+              <div class="sds-icon">✦</div>
+              <span>MacDock</span>
+            </div>
+
+            <div class="sim-stage-strip is-hidden" id="stage3dStrip">
+              <div class="sss-card"><span class="sss-badge" style="background:#38bdf8">😊</span><span>访达</span></div>
+              <div class="sss-card"><span class="sss-badge" style="background:#fa2d48">♫</span><span>Apple Music</span></div>
+              <div class="sss-card"><span class="sss-badge" style="background:#22c55e">微</span><span>微信</span></div>
+            </div>
+
+            <div class="sim-widgets" id="widgetsLayer">
+              <div class="sw-card sw-daylight">
+                <div class="sw-clock-row">
+                  <div class="analog-dial">
+                    <i class="hand hr" id="clockHour"></i>
+                    <i class="hand mn" id="clockMin"></i>
+                    <i class="hand sc" id="clockSec"></i>
+                  </div>
+                  <div>
+                    <div class="sw-time" id="widgetTime">21:00</div>
+                    <div class="sw-date" id="widgetDate">12月3日 周四</div>
+                  </div>
+                </div>
               </div>
 
-              <button class="dock-icon" data-label="后台托盘应用 (纯白图标)" data-action="open-tray">
-                <span class="di-box di-tray">
-                  <svg viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="7" height="7" rx="2" fill="#fff"/><rect x="13" y="4" width="7" height="7" rx="2" fill="#fff"/><rect x="4" y="13" width="7" height="7" rx="2" fill="#fff"/><rect x="13" y="13" width="7" height="7" rx="2" fill="#30D158"/></svg>
-                </span>
-              </button>
+              <div class="sw-card sw-daylight sw-weather-mini">
+                <div>
+                  <div class="sww-city">Shanghai</div>
+                  <div class="sww-temp">14°</div>
+                  <div class="sww-cond">晴朗 · 9° / 18°</div>
+                </div>
+                <div class="sww-sun">⛅</div>
+              </div>
 
-              <button class="dock-icon" data-label="电源中心" data-action="open-power">
-                <span class="di-box di-power">
-                  <svg viewBox="0 0 24 24" fill="none"><path d="M12 4.2v7.2M7.5 6.8a7 7 0 1 0 9 0" stroke="#FF453A" stroke-width="2.4" stroke-linecap="round"/></svg>
-                </span>
-              </button>
+              <div class="sw-card sw-docs-card">
+                <div class="sw-docs-head">
+                  <span>📁 文档 (24)</span>
+                  <span class="sw-docs-pill">最近 · 打开↗</span>
+                </div>
+                <div class="sw-doc-row"><span>🟦</span><span>MacDock-v4.0</span><small>文件夹</small></div>
+                <div class="sw-doc-row"><span>🟦</span><span>DesignStudio</span><small>文件夹</small></div>
+                <div class="sw-doc-row"><span>🟦</span><span>SteamLibrary</span><small>文件夹</small></div>
+              </div>
+            </div>
+
+            <div class="sim-popover" id="stagePopover" hidden></div>
+
+            <div class="sim-launchpad" id="launchpadOverlay" hidden>
+              <div class="slp-head">
+                <input type="search" id="lpSearchInput" class="slp-search" placeholder="搜索应用（如 wx / am / fd）…" />
+                <button class="slp-close" type="button" data-action="close-all">完成</button>
+              </div>
+              <div class="slp-grid" id="lpGrid"></div>
+              <div class="slp-toast" id="lpToast">统一液态玻璃折射 · 点击任意图标体验</div>
+            </div>
+
+            <div id="stageSwitcherModal" hidden></div>
+
+            <div class="sim-music-popup" id="musicHoverCard" hidden>
+              <div class="smp-top">
+                <div class="smp-art" id="mhArt">♫</div>
+                <div class="smp-meta">
+                  <div class="smp-title" id="mhTitle">MONTAGEM CORAL</div>
+                  <div class="smp-artist" id="mhArtist">Apple Music · 60ms 实时追词</div>
+                </div>
+                <div class="smp-btns">
+                  <button type="button" id="mhPrevBtn" aria-label="上一首">⏮</button>
+                  <button type="button" id="mhPlayBtn" aria-label="播放暂停">⏯</button>
+                  <button type="button" id="mhNextBtn" aria-label="下一首">⏭</button>
+                </div>
+              </div>
+              <div class="smp-prog"><div class="smp-prog-fill" id="mhProgFill"></div></div>
+              <div class="smp-lyric-cur" id="mhLyricCur">Golden coastal light across the tide</div>
+              <div class="smp-lyric-next" id="mhLyricNext">Every wave in crystal motion</div>
+            </div>
+
+            <div class="sim-dock-wrap">
+              <div class="sim-dock sonoma-dock" id="interactiveDock">
+                <button class="dock-icon" type="button" data-action="open-launchpad" data-label="启动台">
+                  <span class="di-box" style="background:linear-gradient(135deg,#334155,#0f172a)">🚀</span>
+                </button>
+                <div class="dock-pinned-group" id="dockPinnedGroup"></div>
+                <span class="dock-sep"></span>
+                <div class="dock-music-capsule" id="dockMusicSlot" hidden>
+                  <span class="dmc-art" id="dmArt">♫</span>
+                  <div class="dmc-lines">
+                    <div class="dmc-title" id="dmTitle">MONTAGEM CORAL</div>
+                    <div class="dmc-lyric" id="dmLyric">♪ Golden coastal light</div>
+                  </div>
+                  <span class="dmc-dot" id="dmDot"></span>
+                </div>
+                <button class="dock-icon" type="button" data-action="open-tray" data-label="下载堆栈">
+                  <span class="di-box" style="background:linear-gradient(135deg,#60a5fa,#0284c7)">📁</span>
+                </button>
+                <button class="dock-icon" type="button" data-action="open-power" data-label="废纸篓">
+                  <span class="di-box" style="background:linear-gradient(135deg,#e2e8f0,#94a3b8);color:#1e293b">🗑</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- v3.2 旗舰升级亮点 Bento 网格 -->
-    <section id="whats-new" class="features-section">
+    <!-- 6. 44 款真 4K 壁纸画廊（保留全部官方 4K 精选资源） -->
+    <section class="section" id="gallery">
       <div class="container">
-        <div class="section-head">
-          <span class="section-kicker">WHAT'S NEW IN 3.2</span>
-          <h2>10 大核心进化，把 iOS 26 液态玻璃打磨到苹果原生级</h2>
-          <p>iOS 26 液态玻璃材质重构、原色全量后台托盘收缩固定、右上角通知接管、VSync 极速 Genie 漏斗与右侧可编辑 Dock。</p>
+        <div class="section-header apple-header">
+          <div class="section-kicker" id="suiteKicker">COMPLETE SUITE · V4.0.2</div>
+          <h2 class="section-title">44 款真 4K 壁纸，点一下即刻换装。</h2>
         </div>
 
-        <div class="bento-grid">
-          <article class="bento-card span-2">
-            <div class="bento-icon blue">
-              <svg viewBox="0 0 24 24" fill="none"><rect x="3" y="7" width="18" height="10" rx="5" stroke="currentColor" stroke-width="2"/><circle cx="8" cy="12" r="2" fill="currentColor"/><path d="M13 10v4M16 9v6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-            </div>
-            <h3>胶囊 / 刘海屏双形态灵动岛 + 右上角通知接管</h3>
-            <p>支持自由切换 <strong>iPhone 灵动胶囊</strong> 与 <strong>MacBook 贴顶刘海屏</strong> 模式，内置 120–240Hz 弹簧动画与音乐频谱。底层自动拦截隐藏 Windows 右下角原生弹窗，开启「灵动岛系统通知」后通知<strong>仅从灵动岛弹出，绝不重复显示右上角横幅</strong>。</p>
-          </article>
+        <div class="wp-filter-tabs" role="tablist">
+          <button class="wp-tab is-active" type="button" data-wp-filter="all">全部</button>
+          <button class="wp-tab" type="button" data-wp-filter="landscape">海岸与风光</button>
+          <button class="wp-tab" type="button" data-wp-filter="architecture">建筑美学</button>
+          <button class="wp-tab" type="button" data-wp-filter="nature">自然生态</button>
+          <button class="wp-tab" type="button" data-wp-filter="abstract">抽象光影</button>
+          <button class="wp-tab" type="button" data-wp-filter="anime">动漫意境</button>
+          <button class="wp-tab" type="button" data-wp-filter="portrait">人物光影</button>
+        </div>
 
-          <article class="bento-card">
-            <div class="bento-icon purple">
-              <svg viewBox="0 0 24 24" fill="none"><path d="M4 6l8-2 8 2v12l-8 2-8-2V6z" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></svg>
-            </div>
-            <h3>无边框 3D 台前调度 &amp; 咻一下最小化</h3>
-            <p>1:1 还原 macOS 壁纸悬浮 3D 透视侧倾预览与左下角应用角标；窗口最小化瞬间化作 56 层漏斗曲线「咻」地吸入对应 Dock 图标。</p>
-          </article>
-
-          <article class="bento-card">
-            <div class="bento-icon pink">
-              <svg viewBox="0 0 24 24" fill="none"><path d="M9 17.5a2.5 2.5 0 1 1-2.5-2.5A2.5 2.5 0 0 1 9 17.5zm9-2a2.5 2.5 0 1 1-2.5-2.5 2.5 2.5 0 0 1 2.5 2.5zM9 17.5V6.5l9-2v11" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </div>
-            <h3>网易云同步歌词 + 点击唤起播放器</h3>
-            <p>内置国内高速网易云音乐 + 全球 LRCLIB 双引擎 LRC 时间轴歌词同步；点击 Dock 音乐胶囊直接调起网易云音乐或自定义音乐软件。</p>
-          </article>
-
-          <article class="bento-card">
-            <div class="bento-icon green">
-              <svg viewBox="0 0 24 24" fill="none"><circle cx="7" cy="12" r="2.5" fill="#FF5F56"/><circle cx="12" cy="12" r="2.5" fill="#FFBD2E"/><circle cx="17" cy="12" r="2.5" fill="#27C93F"/></svg>
-            </div>
-            <h3>全局窗口左上角红黄绿 &amp; 原生图标</h3>
-            <p>支持为系统软件窗口开启左上角 macOS 红/黄/绿关闭、最小化、放大按钮并取消右侧原生按钮；自动把资源管理器、终端、记事本等替换为原生 Mac 图标。</p>
-          </article>
-
-          <article class="bento-card">
-            <div class="bento-icon amber">
-              <svg viewBox="0 0 24 24" fill="none"><rect x="3" y="7" width="16" height="10" rx="2.5" stroke="currentColor" stroke-width="1.9"/><path d="M21 10v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-            </div>
-            <h3>原色全量后台托盘（支持收缩与固定）+ 电池充满时间</h3>
-            <p>完整枚举并按原色清晰展示所有后台常驻应用，支持点击收缩箭头折叠多余图标、右键自由固定常用软件到顶部菜单栏；电池内嵌电量数字，点击查看实时功率与预计充满时间。</p>
-          </article>
-
-          <article class="bento-card span-2">
-            <div class="bento-icon cyan">
-              <svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="3.5" width="7" height="7" rx="2" stroke="currentColor" stroke-width="1.9"/><rect x="13.5" y="3.5" width="7" height="7" rx="2" stroke="currentColor" stroke-width="1.9"/><rect x="3.5" y="13.5" width="7" height="7" rx="2" stroke="currentColor" stroke-width="1.9"/><rect x="13.5" y="13.5" width="7" height="7" rx="2" stroke="currentColor" stroke-width="1.9"/></svg>
-            </div>
-            <h3>液态玻璃控制中心 + 8 款可交互桌面组件 + 丝滑启动台</h3>
-            <p>控制中心焕新为 macOS 液态玻璃折射胶囊与水晶圆钮布局；桌面小组件扩充至 <strong>时钟、天气、月历、系统监控、点击直接打字的快捷便签、电池健康、黑胶音乐歌词、专注番茄钟</strong> 共 8 款；启动台采用后台 GPU 缓存零卡顿加载，支持拼音首字母检索与右键直接打开文件位置、一键卸载软件。</p>
-          </article>
+        <div class="wp-showcase-grid" id="wpShowcaseGrid">
+          <div class="wp-card is-selected" data-cat="landscape" data-wp-full="/wallpapers/43_beach_shell_shore.jpg">
+            <img src="/wallpapers/thumbs/43_beach_shell_shore.jpg" alt="翡翠阳光贝壳海滩" loading="lazy" />
+            <div class="wp-card-meta"><strong>翡翠阳光贝壳海滩 · 4K</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="landscape" data-wp-full="/wallpapers/44_beach_sunset_shells.jpg">
+            <img src="/wallpapers/thumbs/44_beach_sunset_shells.jpg" alt="落日鎏金贝壳海滩" loading="lazy" />
+            <div class="wp-card-meta"><strong>落日鎏金贝壳海滩 · 4K</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="landscape" data-wp-full="/wallpapers/33_landscape_kyoto_autumn.jpg">
+            <img src="/wallpapers/thumbs/33_landscape_kyoto_autumn.jpg" alt="京都红叶古寺" loading="lazy" />
+            <div class="wp-card-meta"><strong>京都红叶古寺 · 4K</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="landscape" data-wp-full="/wallpapers/34_landscape_amalfi_sunset.jpg">
+            <img src="/wallpapers/thumbs/34_landscape_amalfi_sunset.jpg" alt="阿马尔菲海岸暮色" loading="lazy" />
+            <div class="wp-card-meta"><strong>阿马尔菲海岸暮色 · 4K</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="architecture" data-wp-full="/wallpapers/35_arch_minimal_concrete.jpg">
+            <img src="/wallpapers/thumbs/35_arch_minimal_concrete.jpg" alt="极简光影清水建筑" loading="lazy" />
+            <div class="wp-card-meta"><strong>极简光影清水建筑 · 4K</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="architecture" data-wp-full="/wallpapers/36_arch_marina_bay_glass.jpg">
+            <img src="/wallpapers/thumbs/36_arch_marina_bay_glass.jpg" alt="滨海湾未来天际线" loading="lazy" />
+            <div class="wp-card-meta"><strong>滨海湾未来天际线 · 4K</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="architecture" data-wp-full="/wallpapers/37_arch_nordic_opera.jpg">
+            <img src="/wallpapers/thumbs/37_arch_nordic_opera.jpg" alt="北欧奥斯陆纯白歌剧院" loading="lazy" />
+            <div class="wp-card-meta"><strong>北欧奥斯陆纯白歌剧院 · 4K</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="nature" data-wp-full="/wallpapers/38_nature_pine_mist.jpg">
+            <img src="/wallpapers/thumbs/38_nature_pine_mist.jpg" alt="苍翠冷杉晨雾山峦" loading="lazy" />
+            <div class="wp-card-meta"><strong>苍翠冷杉晨雾山峦 · 4K</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="nature" data-wp-full="/wallpapers/39_nature_basalt_waterfall.jpg">
+            <img src="/wallpapers/thumbs/39_nature_basalt_waterfall.jpg" alt="冰岛玄武岩秘境飞瀑" loading="lazy" />
+            <div class="wp-card-meta"><strong>冰岛玄武岩秘境飞瀑 · 4K</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="nature" data-wp-full="/wallpapers/40_nature_bamboo_mist.jpg">
+            <img src="/wallpapers/thumbs/40_nature_bamboo_mist.jpg" alt="幽谷翠竹云海晨光" loading="lazy" />
+            <div class="wp-card-meta"><strong>幽谷翠竹云海晨光 · 4K</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="abstract" data-wp-full="/wallpapers/41_abstract_liquid_silk.jpg">
+            <img src="/wallpapers/thumbs/41_abstract_liquid_silk.jpg" alt="液态钛金丝绸波纹" loading="lazy" />
+            <div class="wp-card-meta"><strong>液态钛金丝绸波纹 · 4K</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="abstract" data-wp-full="/wallpapers/42_abstract_obsidian_prism.jpg">
+            <img src="/wallpapers/thumbs/42_abstract_obsidian_prism.jpg" alt="黑曜石光学折射棱镜" loading="lazy" />
+            <div class="wp-card-meta"><strong>黑曜石光学折射棱镜 · 4K</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="landscape" data-wp-full="/wallpapers/26_landscape_nyc_bridge_night.jpg">
+            <img src="/wallpapers/thumbs/26_landscape_nyc_bridge_night.jpg" alt="纽约大桥霓虹夜" loading="lazy" />
+            <div class="wp-card-meta"><strong>纽约大桥霓虹夜 · 4K</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="landscape" data-wp-full="/wallpapers/27_landscape_alpine_snow_peak.jpg">
+            <img src="/wallpapers/thumbs/27_landscape_alpine_snow_peak.jpg" alt="阿尔卑斯雪峰" loading="lazy" />
+            <div class="wp-card-meta"><strong>阿尔卑斯雪峰 · 4K</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="landscape" data-wp-full="/wallpapers/28_landscape_snow_panorama.jpg">
+            <img src="/wallpapers/thumbs/28_landscape_snow_panorama.jpg" alt="雪域群峰全景" loading="lazy" />
+            <div class="wp-card-meta"><strong>雪域群峰全景 · 4K</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="landscape" data-wp-full="/wallpapers/29_landscape_milky_way_dunes.jpg">
+            <img src="/wallpapers/thumbs/29_landscape_milky_way_dunes.jpg" alt="沙海银河星穹" loading="lazy" />
+            <div class="wp-card-meta"><strong>沙海银河星穹 · 4K</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="landscape" data-wp-full="/wallpapers/30_landscape_antarctica_ice.jpg">
+            <img src="/wallpapers/thumbs/30_landscape_antarctica_ice.jpg" alt="南极冰原极境" loading="lazy" />
+            <div class="wp-card-meta"><strong>南极冰原极境 · 4K</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="landscape" data-wp-full="/wallpapers/31_landscape_storm_lake.jpg">
+            <img src="/wallpapers/thumbs/31_landscape_storm_lake.jpg" alt="风暴云海静湖" loading="lazy" />
+            <div class="wp-card-meta"><strong>风暴云海静湖 · 4K</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="landscape" data-wp-full="/wallpapers/32_landscape_polar_glacier.jpg">
+            <img src="/wallpapers/thumbs/32_landscape_polar_glacier.jpg" alt="极地蓝冰冰川" loading="lazy" />
+            <div class="wp-card-meta"><strong>极地蓝冰冰川 · 4K</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="landscape" data-wp-full="/wallpapers/06_sonoma_horizon.jpg">
+            <img src="/wallpapers/thumbs/06_sonoma_horizon.jpg" alt="索诺玛海岸" loading="lazy" />
+            <div class="wp-card-meta"><strong>索诺玛海岸</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="landscape" data-wp-full="/wallpapers/23_landscape_dolomites_alpenglow.jpg">
+            <img src="/wallpapers/thumbs/23_landscape_dolomites_alpenglow.jpg" alt="多洛米蒂金山" loading="lazy" />
+            <div class="wp-card-meta"><strong>多洛米蒂金山</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="landscape" data-wp-full="/wallpapers/24_landscape_iceland_aurora.jpg">
+            <img src="/wallpapers/thumbs/24_landscape_iceland_aurora.jpg" alt="冰岛极光" loading="lazy" />
+            <div class="wp-card-meta"><strong>冰岛极光</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="landscape" data-wp-full="/wallpapers/25_landscape_turquoise_fjord.jpg">
+            <img src="/wallpapers/thumbs/25_landscape_turquoise_fjord.jpg" alt="翡翠冰川峡湾" loading="lazy" />
+            <div class="wp-card-meta"><strong>翡翠冰川峡湾</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="anime" data-wp-full="/wallpapers/16_anime_starlight_train.jpg">
+            <img src="/wallpapers/thumbs/16_anime_starlight_train.jpg" alt="星河铁道列车" loading="lazy" />
+            <div class="wp-card-meta"><strong>星河铁道列车</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="anime" data-wp-full="/wallpapers/17_anime_sakura_harbor.jpg">
+            <img src="/wallpapers/thumbs/17_anime_sakura_harbor.jpg" alt="樱吹雪海港" loading="lazy" />
+            <div class="wp-card-meta"><strong>樱吹雪海港</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="anime" data-wp-full="/wallpapers/18_anime_cyber_rain.jpg">
+            <img src="/wallpapers/thumbs/18_anime_cyber_rain.jpg" alt="霓虹雨夜" loading="lazy" />
+            <div class="wp-card-meta"><strong>霓虹雨夜</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="portrait" data-wp-full="/wallpapers/20_portrait_golden_breeze.jpg">
+            <img src="/wallpapers/thumbs/20_portrait_golden_breeze.jpg" alt="逆光晚风" loading="lazy" />
+            <div class="wp-card-meta"><strong>逆光晚风</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="portrait" data-wp-full="/wallpapers/21_portrait_neon_silhouette.jpg">
+            <img src="/wallpapers/thumbs/21_portrait_neon_silhouette.jpg" alt="流光剪影" loading="lazy" />
+            <div class="wp-card-meta"><strong>流光剪影</strong><em>点击预览 ↗</em></div>
+          </div>
+          <div class="wp-card" data-cat="portrait" data-wp-full="/wallpapers/22_portrait_snow_lantern.jpg">
+            <img src="/wallpapers/thumbs/22_portrait_snow_lantern.jpg" alt="冬夜雪灯" loading="lazy" />
+            <div class="wp-card-meta"><strong>冬夜雪灯</strong><em>点击预览 ↗</em></div>
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- 功能全景对比矩阵 -->
-    <section id="matrix" class="matrix-section">
+    <!-- 7. 唯一官方旗舰图形安装包 · 双网盘高速通道 -->
+    <section class="section download-section" id="download">
       <div class="container">
-        <div class="section-head">
-          <span class="section-kicker">COMPLETE SUITE · V3.2</span>
-          <h2>不止于停靠栏，而是整套 macOS 桌面生态</h2>
+        <div class="section-header apple-header">
+          <div class="section-kicker" id="archKicker">NATIVE C++20 ENGINE · V4.0.2</div>
+          <h2 class="section-title" id="dlSectionTitle">立即获取 MacDock v4.0.2 官方安装包</h2>
+          <p class="section-desc">自 4.0.0 起统一采用 Apple 旗舰风格正规图形安装程序，已安装旧版本可直接覆盖升级并自动保留全部偏好设置与 Dock 固定栏。</p>
         </div>
 
-        <div class="matrix-grid">
-          <div class="matrix-item">
-            <h4>Spotlight 聚焦搜索与计算器</h4>
-            <p>按 Alt+Q 秒开居中液态毛玻璃搜索框，支持全盘应用秒启、实时四则数学计算与一键隐藏桌面图标等系统指令。</p>
-          </div>
-          <div class="matrix-item">
-            <h4>5 套高定 Dock 皮肤 &amp; 右侧自由编辑</h4>
-            <p>内置冰晶玻璃、黑曜石、凝霜白、赛博极光与无底托悬浮 5 种主题，支持左右两侧全部应用与功能模块自由拖拽重排与编辑。</p>
-          </div>
-          <div class="matrix-item">
-            <h4>弹窗正下方贴顶直出 + 非置顶设置</h4>
-            <p>顶部栏所有控制中心、电池、托盘弹窗均精准弹出在对应按钮正下方；偏好设置非置顶且支持左上角红/黄/绿三色控制。</p>
-          </div>
-          <div class="matrix-item">
-            <h4>100% 安全无损还原护航 · MIT 开源</h4>
-            <p>全局窗口红黄绿样式、隐藏任务栏、台前调度窗口与色温均在关闭开关或退出时自动 100% 恢复系统原貌，源码公开透明可审计。</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 原生 C++20 架构与性能优势 -->
-    <section id="architecture" class="arch-section">
-      <div class="container">
-        <div class="arch-card">
-          <div class="arch-left">
-            <span class="section-kicker">NATIVE C++20 ENGINE</span>
-            <h2>告别臃肿浏览器套壳，真正为高刷桌面而生</h2>
-            <p>MacDock 3.2 拒绝 Electron 与 WebView，全链路直接调用 <strong>Direct3D 11 + Direct2D 1.1 + Windows.UI.Composition</strong> 合成引擎，采用静态 CRT (<code>/MT</code>) 编译为纯原生单文件，无任何外部 DLL 依赖。</p>
-            <ul class="arch-list">
-              <li>静止状态完全休眠，<strong>0% CPU 占用</strong>，游戏与续航零负担</li>
-              <li>固定时间步长弹簧阻尼，<strong>60Hz / 120Hz / 144Hz / 240Hz</strong> 手感完全一致</li>
-              <li>启动台 GPU 纹理常驻缓存与异步预提取，翻页搜索丝滑零卡顿</li>
-            </ul>
-          </div>
-
-          <div class="arch-stats">
-            <div class="stat-box">
-              <div class="stat-num">1.48 MB</div>
-              <div class="stat-lbl">MacDock.exe 核心体积</div>
-              <div class="stat-note">相比传统美化软件 150MB+ 缩小百倍</div>
+        <div class="download-grid">
+          <div class="dl-card dl-featured">
+            <div class="dl-ribbon">官方唯一 · Apple 液态玻璃旗舰安装程序</div>
+            <h3 id="dlSetupTitle">MacDock v4.0.2 旗舰图形安装包</h3>
+            <div class="dl-filename" id="dlSetupFile">MacDock-Setup-4.0.2-x64.exe</div>
+            <div class="dl-size" id="dlSetupSize">大小：<strong>20.16 MB</strong> (21,136,384 字节) · 旗舰图形向导 · 自动保留历史 Dock 固定栏</div>
+            <div class="dl-btn-stack">
+              <a class="btn btn-apple-blue btn-block" id="dlSetupBtn" href="https://pan.quark.cn/s/5cda6f6ae11d" target="_blank" rel="noopener" data-quark-dl="">
+                <span id="dlSetupBtnText">前往夸克网盘下载 v4.0.2 官方安装包</span>
+              </a>
+              <a class="btn btn-baidu-glass btn-block" id="dlSetupBaiduBtn" href="https://pan.baidu.com/s/17rabgHIWMRt87PayMdm5WA?pwd=985q" target="_blank" rel="noopener" data-baidu-dl="985q">
+                <span id="dlSetupBaiduBtnText">前往百度网盘下载 v4.0.2 官方安装包（提取码 985q）</span>
+              </a>
             </div>
-            <div class="stat-box">
-              <div class="stat-num">0 DLL</div>
-              <div class="stat-lbl">外部运行库依赖</div>
-              <div class="stat-note">纯系统原生 API，双击即开即用</div>
-            </div>
-            <div class="stat-box">
-              <div class="stat-num">6 面板</div>
-              <div class="stat-lbl">液态玻璃控制中心</div>
-              <div class="stat-note">主控台 / Wi-Fi / 蓝牙 / 显示器 / 声音 / 电池</div>
-            </div>
-            <div class="stat-box">
-              <div class="stat-num">8 组件</div>
-              <div class="stat-lbl">可交互桌面小组件</div>
-              <div class="stat-note">时钟/天气/月历/监控/便签/电池/黑胶/番茄钟</div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 下载中心 -->
-    <section id="download" class="download-section">
-      <div class="container">
-        <div class="section-head">
-          <span class="section-kicker">FREE DOWNLOAD</span>
-          <h2>立即获取 MacDock v3.2.0</h2>
-          <p>公开直链下载 · 支持 Windows 10 (1903+) 与 Windows 11 (64 位) · 开发者：<strong>爱运动的Cc</strong></p>
-        </div>
-
-        <div class="dl-grid">
-          <div class="dl-card featured">
-            <div class="dl-badge">推荐安装版</div>
-            <h3>MacDock v3.2.0 标准安装程序</h3>
-            <p class="dl-desc">内置原生 Windows 安装向导，自动检测并卸载旧版本同时保留个人配置、创建桌面与开始菜单快捷方式、可选开机自启，支持控制面板一键干净卸载。</p>
-            <div class="dl-meta">
-              <span>文件：<code>MacDock-Setup-3.2.0-x64.exe</code></span>
-              <span id="dlSetupSize">大小：<strong>1.85 MB</strong> (1,938,944 字节)</span>
-            </div>
-            <a class="btn btn-primary btn-block" href="/downloads/MacDock-Setup-3.2.0-x64.exe" download>
-              <svg class="ic" viewBox="0 0 20 20" fill="none"><path d="M10 3v9.5m0 0l-3.5-3.5M10 12.5l3.5-3.5M4 15.5h12" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              立即下载 v3.2.0 安装包 (.exe)
-            </a>
-            <div class="sha-box">
-              <span class="sha-label">SHA-256</span>
-              <code id="shaSetup">C94EC7717A6328B5D7D6948F4E0947DC6EA8EBCEAB23D3F129A510849991D4C4</code>
-              <button class="copy-btn" data-copy="shaSetup">复制</button>
+            <div class="dl-hash-box">
+              <div class="dh-head"><span>SHA-256 完整性校验 · <em id="dlChangelogFile">CHANGELOG-v4.0.2.md</em></span><button type="button" data-copy="shaSetup">复制</button></div>
+              <code id="shaSetup">3450DD1418D519EAB4556F941557381731E2C4E8BAD44DEDB5251D3703365760</code>
             </div>
           </div>
 
           <div class="dl-card">
-            <div class="dl-badge secondary">免安装绿色版</div>
-            <h3>MacDock v3.2.0 便携压缩包</h3>
-            <p class="dl-desc">包含零依赖单文件 <code>MacDock.exe</code> 与完整使用说明 <code>README.md</code>，解压到任意目录双击即可运行，适合多设备随身携带。</p>
-            <div class="dl-meta">
-              <span>文件：<code>MacDock-v3.2.0-win64-portable.zip</code></span>
-              <span id="dlZipSize">大小：<strong>738 KB</strong> (756,189 字节)</span>
+            <div class="dl-ribbon dl-ribbon-alt">夸克 · 百度 双网盘永久分享口令</div>
+            <h3 id="dlZipTitle">MacDock v4.0.2 镜像直链与完整套件说明</h3>
+            <div class="dl-filename" id="dlMirrorMeta">主程序 · 240Hz 独立灵动岛 · 4K 壁纸引擎 · 三生态镜像</div>
+            <div class="dl-size" id="dlMirrorDesc">全量静态 CRT 零外部依赖 · 无损覆盖升级旧版本 · 支持 Windows 10 / 11 (64 位)</div>
+            <div class="quark-share-card">
+              <div class="qsc-val" id="quarkShareFull">夸克链接：https://pan.quark.cn/s/5cda6f6ae11d</div>
+              <span id="quarkCodeSetup" hidden>https://pan.quark.cn/s/5cda6f6ae11d</span>
+              <button class="qsc-btn" type="button" data-copy-share>复制夸克</button>
             </div>
-            <a class="btn btn-glass btn-block" href="/downloads/MacDock-v3.2.0-win64-portable.zip" download>
-              <svg class="ic" viewBox="0 0 20 20" fill="none"><path d="M10 3v9.5m0 0l-3.5-3.5M10 12.5l3.5-3.5M4 15.5h12" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              下载 v3.2.0 绿色便携包 (.zip)
-            </a>
-            <div class="sha-box">
-              <span class="sha-label">SHA-256</span>
-              <code id="shaZip">DB4507D271ECD6A6D3FF2B9236644896DEDB1D2FCA595E7ACF1072BF0FC60BD0</code>
-              <button class="copy-btn" data-copy="shaZip">复制</button>
+            <div class="quark-share-card baidu-share-card">
+              <div class="qsc-val" id="baiduShareFull">百度链接：https://pan.baidu.com/s/17rabgHIWMRt87PayMdm5WA?pwd=985q（提取码：985q）</div>
+              <span id="baiduCodeSetup" hidden>985q</span>
+              <button class="qsc-btn" type="button" data-copy-baidu>复制百度</button>
             </div>
-          </div>
-        </div>
-
-        <div class="shortcuts-bar">
-          <div class="sc-title">默认效率快捷键（可在设置自由更改）</div>
-          <div class="sc-chips">
-            <span><kbd>Alt</kbd> + <kbd>Space</kbd> 启动台</span>
-            <span><kbd>Alt</kbd> + <kbd>Q</kbd> Spotlight 搜索与计算</span>
-            <span><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>↑</kbd> 调度中心</span>
-            <span><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>S</kbd> 3D 台前调度</span>
-            <span><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>C</kbd> 液态玻璃控制中心</span>
-            <span><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd> 恢复/隐藏任务栏</span>
+            <div class="dl-btn-stack">
+              <a class="btn btn-titanium-glass btn-block" id="dlZipBtn" href="https://pan.quark.cn/s/5cda6f6ae11d" target="_blank" rel="noopener" data-quark-dl="">
+                <span id="dlZipBtnText">跳转夸克网盘获取 v4.0.2（免提取码直达）</span>
+              </a>
+              <a class="btn btn-baidu-glass btn-block" id="dlBaiduBtn" href="https://pan.baidu.com/s/17rabgHIWMRt87PayMdm5WA?pwd=985q" target="_blank" rel="noopener" data-baidu-dl="985q">
+                <span id="dlBaiduBtnText">跳转百度网盘获取 v4.0.2（提取码 985q）</span>
+              </a>
+            </div>
           </div>
         </div>
       </div>
@@ -561,15 +711,21 @@
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <div>
-        <strong>MacDock v3.2.0</strong> · 原生 Windows iOS 26 液态玻璃 macOS 桌面体验套件
+      <div class="footer-brand">
+        <strong id="footerVersionText">MacDock v4.0.2</strong>
+        <span>·</span>
+        <span>Designed by 爱运动的Cc</span>
       </div>
-      <div>
-        开发者与软件署名：<strong>爱运动的Cc</strong> · Copyright © 2026 爱运动的Cc
+      <div class="footer-links">
+        <a href="#top">返回顶部 ↑</a>
+        <a href="#promo-video">实景影片</a>
+        <a href="#features">4.0 特性</a>
+        <a href="#stage">交互沙盒</a>
+        <a href="#download">官方下载</a>
       </div>
     </div>
   </footer>
 
-  <script src="/app.js"></script>
+  <script src="/app.js?v=402" defer></script>
 </body>
 </html>

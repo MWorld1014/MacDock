@@ -7,21 +7,24 @@
 
 enum class DockOrientation {
     Bottom,
+    Top,
     Left,
     Right,
 };
 
 enum class DockSlotKind {
-    Launchpad,   // 左侧固定启动台入口
-    Pinned,      // 用户固定应用
-    Separator,   // 竖向/横向分割线
-    Recent,      // 未固定运行中应用
-    Minimized,   // 最小化窗口缩略图
-    Music,       // Dock 整合音乐与实时歌词模块（悬停弹出控制卡片）
-    Stack,       // 文件夹堆栈（如下载）
-    Tray,        // Dock 系统托盘与快捷操作抽屉
-    Power,       // Dock 关机/重启/睡眠/锁屏电源中心入口
-    Trash,       // 系统回收站
+    Launchpad,     // 左侧固定启动台入口
+    Pinned,        // 用户固定应用
+    Separator,     // 竖向/横向分割线
+    Recent,        // 未固定运行中应用
+    Minimized,     // 最小化窗口缩略图
+    Music,         // Dock 整合音乐与实时歌词模块（悬停弹出控制卡片）
+    IPhoneMirror,  // iOS (iPhone) 屏幕镜像快捷入口
+    Stack,         // 文件夹堆栈（如下载）
+    Tray,          // Dock 系统托盘与快捷操作抽屉
+    Power,         // Dock 关机/重启/睡眠/锁屏电源中心入口
+    Clock,         // Dock 时间与日期胶囊（点击查看含农历日历）
+    Trash,         // 系统回收站
 };
 
 struct DockSlotInput {
@@ -72,6 +75,7 @@ struct BounceSample {
 namespace DockLayout {
 
 DockOrientation ParseOrientation(const std::wstring& position);
+bool IsVertical(DockOrientation ori);
 
 // 计算带分割线的未放大槽位主轴中心坐标（相对于容器主轴中心）。
 std::vector<float> ComputeRestCenters(const std::vector<DockSlotKind>& kinds, const DockConfig& cfg,

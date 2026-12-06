@@ -18,6 +18,12 @@ void DockEffects::Initialize(CompositionHost& host, float dpiScale, const Theme&
     m_puffBrush = c.CreateSurfaceBrush();
     m_puffBrush.Stretch(wuc::CompositionStretch::Fill);
 
+    m_reflectionMaskBrush = c.CreateSurfaceBrush();
+    m_reflectionMaskBrush.Stretch(wuc::CompositionStretch::Fill);
+
+    m_badgeBrush = c.CreateSurfaceBrush();
+    m_badgeBrush.Stretch(wuc::CompositionStretch::Fill);
+
     RebuildResources(dpiScale, theme);
 }
 
@@ -27,6 +33,8 @@ void DockEffects::RebuildResources(float dpiScale, const Theme& theme) {
     if (!m_host) return;
     RenderIndicator();
     RenderPuffTexture();
+    RenderReflectionMask();
+    RenderAttentionBadge();
 }
 
 void DockEffects::ApplyTheme(const Theme& theme) {
@@ -65,20 +73,24 @@ void DockEffects::RenderIndicator() {
             const float pw = 11.5f * m_dpiScale;
             const float ph = 3.0f * m_dpiScale;
             winrt::com_ptr<ID2D1SolidColorBrush> glowB, coreB;
-            ctx->CreateSolidColorBrush(
-                m_theme.dark ? D2D1::ColorF(0.28f, 0.72f, 1.0f, 0.34f)
-                             : D2D1::ColorF(0.06f, 0.48f, 0.96f, 0.28f),
-                glowB.put());
-            ctx->CreateSolidColorBrush(
-                m_theme.dark ? D2D1::ColorF(0.76f, 0.92f, 1.0f, 0.96f) : dot.ToD2D(), coreB.put());
-            ctx->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(cx - pw * 0.60f, cy - ph * 0.78f, cx + pw * 0.60f, cy + ph * 0.78f),
-                                  ph, ph),
-                glowB.get());
-            ctx->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(cx - pw * 0.5f, cy - ph * 0.5f, cx + pw * 0.5f, cy + ph * 0.5f),
-                                  ph * 0.5f, ph * 0.5f),
-                coreB.get());
+            if (SUCCEEDED(ctx->CreateSolidColorBrush(
+                    m_theme.dark ? D2D1::ColorF(0.28f, 0.72f, 1.0f, 0.34f)
+                                 : D2D1::ColorF(0.06f, 0.48f, 0.96f, 0.28f),
+                    glowB.put())) &&
+                glowB) {
+                ctx->FillRoundedRectangle(
+                    D2D1::RoundedRect(
+                        D2D1::RectF(cx - pw * 0.60f, cy - ph * 0.78f, cx + pw * 0.60f, cy + ph * 0.78f), ph, ph),
+                    glowB.get());
+            }
+            if (SUCCEEDED(ctx->CreateSolidColorBrush(
+                    m_theme.dark ? D2D1::ColorF(0.76f, 0.92f, 1.0f, 0.96f) : dot.ToD2D(), coreB.put())) &&
+                coreB) {
+                ctx->FillRoundedRectangle(
+                    D2D1::RoundedRect(D2D1::RectF(cx - pw * 0.5f, cy - ph * 0.5f, cx + pw * 0.5f, cy + ph * 0.5f),
+                                      ph * 0.5f, ph * 0.5f),
+                    coreB.get());
+            }
             return;
         }
 
@@ -86,12 +98,14 @@ void DockEffects::RenderIndicator() {
         D2D1_COLOR_F glowColor = dot.ToD2D();
         glowColor.a *= 0.28f;
         winrt::com_ptr<ID2D1SolidColorBrush> glowBrush;
-        ctx->CreateSolidColorBrush(glowColor, glowBrush.put());
-        ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), radius * 1.45f, radius * 1.45f), glowBrush.get());
+        if (SUCCEEDED(ctx->CreateSolidColorBrush(glowColor, glowBrush.put())) && glowBrush) {
+            ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), radius * 1.45f, radius * 1.45f), glowBrush.get());
+        }
 
         winrt::com_ptr<ID2D1SolidColorBrush> coreBrush;
-        ctx->CreateSolidColorBrush(dot.ToD2D(), coreBrush.put());
-        ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), radius, radius), coreBrush.get());
+        if (SUCCEEDED(ctx->CreateSolidColorBrush(dot.ToD2D(), coreBrush.put())) && coreBrush) {
+            ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), radius, radius), coreBrush.get());
+        }
     });
 }
 
@@ -124,6 +138,61 @@ void DockEffects::RenderPuffTexture() {
         }
     }
     m_host->Upload(m_puffSurface, kSide, kSide, pixels.data());
+}
+
+void DockEffects::RenderReflectionMask() {
+    constexpr int kW = 16;
+    constexpr int kH = 64;
+    if (!m_reflectionMaskSurface) {
+        m_reflectionMaskSurface = m_host->CreateDrawingSurface(kW, kH);
+        m_reflectionMaskBrush.Surface(m_reflectionMaskSurface);
+    }
+
+    // 倒影 SpriteVisual 采用负向 Y 缩放（Scale.y < 0），因此 UV 底部（y = kH-1）紧贴原图标底沿，向上渐隐至透明
+    std::vector<uint8_t> pixels(kW * kH * 4, 0);
+    for (int y = 0; y < kH; ++y) {
+        const float v = static_cast<float>(y) / static_cast<float>(kH - 1);
+        const float t = mathx::Clamp((v - 0.22f) / 0.78f, 0.0f, 1.0f);
+        const float a = std::pow(t, 1.75f);
+        const auto byteA = static_cast<uint8_t>(std::lround(a * 255.0f));
+        for (int x = 0; x < kW; ++x) {
+            const size_t idx = (static_cast<size_t>(y) * kW + x) * 4;
+            pixels[idx + 0] = byteA;
+            pixels[idx + 1] = byteA;
+            pixels[idx + 2] = byteA;
+            pixels[idx + 3] = byteA;
+        }
+    }
+    m_host->Upload(m_reflectionMaskSurface, kW, kH, pixels.data());
+}
+
+void DockEffects::RenderAttentionBadge() {
+    const int sz = std::max(24, static_cast<int>(std::lround(AttentionBadgeSizeDip() * m_dpiScale * 1.5f)));
+    if (!m_badgeSurface) {
+        m_badgeSurface = m_host->CreateDrawingSurface(sz, sz);
+        m_badgeBrush.Surface(m_badgeSurface);
+    } else {
+        m_badgeSurface.Resize({sz, sz});
+    }
+
+    const float cx = sz * 0.5f;
+    const float cy = sz * 0.5f;
+    const float r = sz * 0.34f;
+    m_host->Draw(m_badgeSurface, sz, sz, [&](ID2D1DeviceContext* ctx) {
+        winrt::com_ptr<ID2D1SolidColorBrush> glowB, ringB, redB, coreB;
+        if (FAILED(ctx->CreateSolidColorBrush(D2D1::ColorF(1.0f, 0.20f, 0.16f, 0.36f), glowB.put())) || !glowB ||
+            FAILED(ctx->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.96f), ringB.put())) || !ringB ||
+            FAILED(ctx->CreateSolidColorBrush(D2D1::ColorF(1.0f, 0.23f, 0.19f, 0.99f), redB.put())) || !redB ||
+            FAILED(ctx->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.95f), coreB.put())) || !coreB) {
+            return;
+        }
+
+        ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy + 1.0f), r * 1.32f, r * 1.32f), glowB.get());
+        ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r + 1.6f * m_dpiScale, r + 1.6f * m_dpiScale),
+                         ringB.get());
+        ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r), redB.get());
+        ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r * 0.32f, r * 0.32f), coreB.get());
+    });
 }
 
 void DockEffects::SpawnPuff(float centerDipX, float centerDipY, float iconSizeDip,

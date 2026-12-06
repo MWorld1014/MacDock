@@ -1,6 +1,103 @@
 (() => {
+  /* ---------------- 1. 极简 ~2.8 秒开场揭幕控制 ---------------- */
+  const introEl = document.getElementById("cinematicIntro");
+  const introSkipBtn = document.getElementById("introSkipBtn");
+
+  function dismissIntro() {
+    if (!introEl || introEl.classList.contains("is-leaving")) return;
+    introEl.classList.add("is-leaving");
+    setTimeout(() => {
+      if (introEl && introEl.parentNode) introEl.hidden = true;
+    }, 660);
+  }
+
+  if (introEl) {
+    const prefersReduced =
+      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (prefersReduced) {
+      introEl.hidden = true;
+    } else {
+      setTimeout(dismissIntro, 1450);
+    }
+  }
+  if (introSkipBtn) introSkipBtn.addEventListener("click", dismissIntro);
+
+  /* ---------------- 2. 新版 4.0.0 影院宣传片槽位（预留就绪 + 一键启用原声配乐） ---------------- */
+  const promoCinemaFrame = document.getElementById("promoCinemaFrame");
+  const promoVideoEl = document.getElementById("promoVideoEl");
+  const promoPlaceholderOverlay = document.getElementById("promoPlaceholderOverlay");
+  const unmutePromoBtn = document.getElementById("unmutePromoBtn");
+  const pvsToggleSoundBtn = document.getElementById("pvsToggleSoundBtn");
+  if (promoVideoEl) {
+    const hasVideoSource =
+      promoCinemaFrame &&
+      promoCinemaFrame.dataset.videoReady === "true" &&
+      promoVideoEl.querySelector("source[src]");
+    if (hasVideoSource) {
+      if (promoPlaceholderOverlay) promoPlaceholderOverlay.hidden = true;
+      promoCinemaFrame.classList.remove("cinema-frame-reserved");
+      promoVideoEl.autoplay = true;
+      promoVideoEl.muted = true;
+      promoVideoEl.loop = true;
+      promoVideoEl.play().catch(() => {});
+      const syncPromoSoundLabel = () => {
+        const isMuted = promoVideoEl.muted || promoVideoEl.volume === 0;
+        if (unmutePromoBtn) {
+          unmutePromoBtn.hidden = false;
+          unmutePromoBtn.textContent = isMuted
+            ? "🔇 已静音（点击开启配乐）"
+            : "🔊 原声配乐播放中";
+        }
+        if (pvsToggleSoundBtn) {
+          pvsToggleSoundBtn.textContent = isMuted
+            ? "🔊 开启原声配乐"
+            : "🔇 静音播放";
+        }
+      };
+      const togglePromoSound = () => {
+        const isMuted = promoVideoEl.muted || promoVideoEl.volume === 0;
+        if (isMuted) {
+          promoVideoEl.muted = false;
+          if (promoVideoEl.volume === 0 || promoVideoEl.volume === 1) {
+            promoVideoEl.volume = 0.88;
+          }
+          promoVideoEl.play().catch(() => {});
+        } else {
+          promoVideoEl.muted = true;
+        }
+        syncPromoSoundLabel();
+      };
+      if (unmutePromoBtn) unmutePromoBtn.addEventListener("click", togglePromoSound);
+      if (pvsToggleSoundBtn) pvsToggleSoundBtn.addEventListener("click", togglePromoSound);
+      promoVideoEl.addEventListener("volumechange", syncPromoSoundLabel);
+      syncPromoSoundLabel();
+    } else {
+      promoVideoEl.controls = false;
+      if (unmutePromoBtn) unmutePromoBtn.hidden = true;
+      if (promoPlaceholderOverlay) promoPlaceholderOverlay.hidden = false;
+    }
+  }
+
+  /* ---------------- 3. 手机端导航抽屉 ---------------- */
+  const mobileMenuBtn = document.getElementById("mobileMenuBtn");
+  const mobileDrawer = document.getElementById("mobileDrawer");
+  function setDrawerOpen(open) {
+    if (!mobileDrawer || !mobileMenuBtn) return;
+    mobileDrawer.hidden = !open;
+    mobileMenuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  if (mobileMenuBtn) {
+    mobileMenuBtn.addEventListener("click", () => {
+      setDrawerOpen(mobileDrawer ? mobileDrawer.hidden : false);
+    });
+  }
+
+  /* ---------------- 4. 桌面实时交互沙盒引擎 ---------------- */
   const frame = document.getElementById("desktopFrame");
   const filterOverlay = document.getElementById("screenFilterOverlay");
+  const simMenuBar = document.getElementById("simMenuBar");
+  const simFinderPosTxt = document.getElementById("simFinderPosTxt");
+  const simImeBtn = document.getElementById("simImeBtn");
   const popover = document.getElementById("stagePopover");
   const launchpad = document.getElementById("launchpadOverlay");
   const lpGrid = document.getElementById("lpGrid");
@@ -11,63 +108,128 @@
   const stage3dStrip = document.getElementById("stage3dStrip");
   const demoIsland = document.getElementById("demoIsland");
   const diText = document.getElementById("diText");
+  const islandAppDroplet = document.getElementById("islandAppDroplet");
+  const dropletGlyph = document.getElementById("dropletGlyph");
   const dock = document.getElementById("interactiveDock");
   const dockPinnedGroup = document.getElementById("dockPinnedGroup");
-  const dockMusicSlot = document.getElementById("dockMusicSlot");
   const musicHoverCard = document.getElementById("musicHoverCard");
   const notifUnreadDot = document.getElementById("notifUnreadDot");
+
+  /* 1% 线性光学毛玻璃实时滑杆（直接控制沙盒内 Finder 栏与 Dock！） */
+  const heroOpacitySlider = document.getElementById("heroOpacitySlider");
+  const heroOpacityVal = document.getElementById("heroOpacityVal");
+  function syncLiveGlass() {
+    const pct = heroOpacitySlider ? (Number(heroOpacitySlider.value) || 0) : 0;
+    if (heroOpacityVal) heroOpacityVal.textContent = `${pct}%`;
+    if (simMenuBar) {
+      const isSidePos =
+        simMenuBar.classList.contains("pos-left") || simMenuBar.classList.contains("pos-right");
+      if (isSidePos && pct === 0) {
+        // 侧边模式 0% 滑杆时清除内联覆盖，交由 CSS 侧边毛玻璃生效
+        simMenuBar.style.removeProperty("background");
+        simMenuBar.style.removeProperty("backdrop-filter");
+        simMenuBar.classList.toggle("is-dark-ink-off", false);
+      } else {
+        const a = (pct / 100).toFixed(3);
+        simMenuBar.style.background = pct === 0 ? "rgba(255,255,255,0)" : `rgba(14, 18, 28, ${a})`;
+        simMenuBar.style.backdropFilter = pct === 0 ? "none" : `blur(${Math.round(8 + pct * 0.28)}px)`;
+        simMenuBar.classList.toggle("is-dark-ink-off", pct > 36);
+      }
+    }
+    if (dock) {
+      const dockAlpha = (0.22 + (pct / 100) * 0.55).toFixed(3);
+      dock.style.background = `rgba(236, 242, 250, ${dockAlpha})`;
+    }
+  }
+  if (heroOpacitySlider && heroOpacityVal) {
+    heroOpacitySlider.addEventListener("input", syncLiveGlass);
+    syncLiveGlass();
+  }
+
+  /* 4K 壁纸画廊筛选 + 点击即刻换装上方沙盒桌面 */
+  const wpTabs = document.querySelectorAll("[data-wp-filter]");
+  const wpCards = document.querySelectorAll(".wp-card[data-cat]");
+  wpTabs.forEach((tab) => {
+    tab.addEventListener("click", () => {
+      const cat = tab.dataset.wpFilter || "all";
+      wpTabs.forEach((t) => t.classList.toggle("is-active", t === tab));
+      wpCards.forEach((card) => {
+        card.hidden = cat !== "all" && card.dataset.cat !== cat;
+      });
+    });
+  });
+
+  wpCards.forEach((card) => {
+    card.addEventListener("click", () => {
+      const fullUrl = card.dataset.wpFull;
+      if (!fullUrl || !frame) return;
+      wpCards.forEach((c) => c.classList.toggle("is-selected", c === card));
+      frame.style.backgroundImage = `url("${fullUrl}")`;
+      frame.scrollIntoView({ behavior: "smooth", block: "center" });
+      showQuarkToast("✨ 已切换交互沙盒 4K 壁纸预览");
+    });
+  });
 
   const state = {
     activePanel: null,
     widgetsOn: true,
-    stage3dOn: true,
-    islandNotch: false,
+    finderPosIndex: 0,
+    imeZh: true,
     wifiOn: true,
-    wifiSsid: "CMCC-GtKR-5G",
-    btOn: true,
+    wifiSsid: "Studio-WiFi7-5G",
     darkMode: true,
     nightShift: false,
-    trueTone: false,
     brightness: 100,
-    refreshHz: 120,
-    volume: 72,
     playing: true,
     trackIndex: 0,
     lyricIndex: 0,
-    pinnedIds: ["finder", "terminal", "notes", "music", "settings"],
+    wechatUnread: 1,
+    dropletTimer: null,
+    pinnedIds: ["finder", "chrome", "douyin", "wechat", "applemusic", "gemini", "qq"],
     notifications: [
-      { id: 1, app: "MacDock 3.1", time: "刚刚", title: "灵动岛与液态玻璃已就绪", body: "开启灵动岛独占通知后，通知仅从灵动岛弹出，右上角绝不重复弹窗。" },
-      { id: 2, app: "微信", time: "2 分钟前", title: "爱运动的Cc", body: "晚上 8 点一起夜跑 5 公里，配速 530 走起！" }
+      { id: 1, app: "微信", time: "刚刚", title: "设计工作室群", body: "刚截了张桌面，完全分不出是 Win 还是 Mac！" }
     ]
   };
 
   const allApps = [
-    { id: "finder", name: "访达 (资源管理器)", py: "fd", short: "😊", grad: "linear-gradient(135deg,#38bdf8,#2563eb)" },
-    { id: "terminal", name: "终端 (Terminal)", py: "zd", short: ">_", grad: "linear-gradient(135deg,#1e293b,#09090b)" },
-    { id: "notes", name: "备忘录 (记事本)", py: "bwl", short: "📝", grad: "linear-gradient(135deg,#fde047,#eab308)" },
-    { id: "music", name: "网易云音乐", py: "wyyyy", short: "♪", grad: "linear-gradient(135deg,#fb7185,#e11d48)" },
-    { id: "settings", name: "系统设置", py: "xtsz", short: "⚙️", grad: "linear-gradient(135deg,#94a3b8,#475569)" },
-    { id: "paint", name: "画图 (ArtStudio)", py: "ht", short: "🎨", grad: "linear-gradient(135deg,#38bdf8,#6366f1)" },
-    { id: "calc", name: "计算器", py: "jsq", short: "±", grad: "linear-gradient(135deg,#fb923c,#ea580c)" },
-    { id: "wechat", name: "微信", py: "wx", short: "微", grad: "linear-gradient(135deg,#4ade80,#16a34a)" },
-    { id: "vscode", name: "VS Code", py: "vsc", short: "VS", grad: "linear-gradient(135deg,#3b82f6,#1d4ed8)" },
-    { id: "photos", name: "照片", py: "zp", short: "✿", grad: "linear-gradient(135deg,#c084fc,#ec4899)" }
+    { id: "finder", name: "访达", py: "fd", short: "😊", grad: "linear-gradient(135deg,#38bdf8,#0284c7)" },
+    { id: "chrome", name: "Chrome", py: "ch", short: "🌐", grad: "linear-gradient(135deg,#facc15,#ef4444)" },
+    { id: "douyin", name: "抖音", py: "dy", short: "♪", grad: "linear-gradient(135deg,#18181b,#09090b)" },
+    { id: "wechat", name: "微信", py: "wx", short: "微", grad: "linear-gradient(135deg,#22c55e,#16a34a)" },
+    { id: "applemusic", name: "Apple Music", py: "am", short: "♫", grad: "linear-gradient(135deg,#fa2d48,#fb7185)" },
+    { id: "gemini", name: "Gemini", py: "gm", short: "✦", grad: "linear-gradient(135deg,#3b82f6,#8b5cf6)" },
+    { id: "qq", name: "QQ", py: "qq", short: "Q", grad: "linear-gradient(135deg,#0ea5e9,#2563eb)" },
+    { id: "qianniu", name: "千牛工作台", py: "qn", short: "牛", grad: "linear-gradient(135deg,#f97316,#ea580c)" }
   ];
 
   const tracks = [
     {
-      title: "Gasolina Slow", artist: "RANGE / NENX · 网易云音乐", color: "linear-gradient(135deg,#e11d48,#881337)",
-      lyrics: ["♪ 网易云双引擎实时 LRC 时间轴歌词同步", "♪ 点击 Dock 音乐胶囊直接调起网易云音乐", "♪ 灵动岛与桌面黑胶唱片同步滚动歌词"]
+      title: "MONTAGEM CORAL", artist: "Apple Music · 60ms 实时追词", color: "linear-gradient(135deg,#fa2d48,#ff6b81)",
+      lyrics: ["MONTAGEM CORAL...", "Golden coastal light across the tide", "Every wave in crystal motion"]
     },
     {
-      title: "晴天", artist: "周杰伦 · 网易云音乐", color: "linear-gradient(135deg,#ff375f,#ff6b81)",
-      lyrics: ["故事的小黄花 从出生那年就飘着", "刮风这天 我试过握着你手", "但偏偏 雨渐渐 大到我看你不见"]
-    },
-    {
-      title: "夜曲", artist: "周杰伦 · QQ 音乐", color: "linear-gradient(135deg,#5e5ce6,#bf5af2)",
-      lyrics: ["一群嗜血的蚂蚁 被腐肉所吸引", "为你弹奏肖邦的夜曲 纪念我死去的爱情", "跟夜风一样的声音 心碎的很好听"]
+      title: "晴天", artist: "周杰伦 · Apple Music 无损", color: "linear-gradient(135deg,#6366f1,#a855f7)",
+      lyrics: ["故事的小黄花 从出生那年就飘着", "童年的荡秋千 随记忆一直晃到现在", "刮风这天 我试过握着你手"]
     }
   ];
+
+  function copyTextSafe(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+    }
+    return Promise.resolve(fallbackCopy(text));
+  }
+
+  function fallbackCopy(text) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); } catch (_) {}
+    document.body.removeChild(ta);
+  }
 
   function updateClock() {
     const now = new Date();
@@ -94,35 +256,58 @@
   }
 
   function applyDisplayVisuals() {
-    frame.classList.toggle("is-light", !state.darkMode);
-    const dimAlpha = ((100 - state.brightness) / 100) * 0.62;
-    if (state.nightShift) {
-      filterOverlay.style.background = `rgba(255, 166, 68, ${0.18 + dimAlpha * 0.15})`;
-      filterOverlay.style.boxShadow = `inset 0 0 0 9999px rgba(0, 0, 0, ${dimAlpha})`;
-    } else if (state.trueTone) {
-      filterOverlay.style.background = `rgba(255, 220, 175, 0.08)`;
-      filterOverlay.style.boxShadow = `inset 0 0 0 9999px rgba(0, 0, 0, ${dimAlpha})`;
-    } else {
-      filterOverlay.style.background = "transparent";
-      filterOverlay.style.boxShadow = `inset 0 0 0 9999px rgba(0, 0, 0, ${dimAlpha})`;
-    }
+    if (!filterOverlay) return;
+    const dimAlpha = ((100 - state.brightness) / 100) * 0.55;
+    filterOverlay.style.background = state.nightShift
+      ? `rgba(255, 166, 68, ${0.15 + dimAlpha * 0.12})`
+      : "transparent";
+    filterOverlay.style.boxShadow = `inset 0 0 0 9999px rgba(0, 0, 0, ${dimAlpha})`;
   }
 
-  function renderDockPinned() {
+  function renderDockPinned(bounceId = "") {
+    if (!dockPinnedGroup) return;
     dockPinnedGroup.innerHTML = "";
     state.pinnedIds.forEach((id) => {
       const app = allApps.find((a) => a.id === id);
       if (!app) return;
       const btn = document.createElement("button");
-      btn.className = "dock-icon";
-      btn.dataset.label = app.name;
-      btn.innerHTML = `<span class="di-box" style="background:${app.grad}">${app.short}</span>`;
+      btn.type = "button";
+      btn.className = "dock-icon" + (bounceId === id ? " is-bouncing" : "");
+      btn.dataset.dockApp = id;
+      btn.title = app.name;
+      let badgeCount = 0;
+      if (id === "douyin") badgeCount = 1;
+      if (id === "wechat") badgeCount = state.wechatUnread;
+      const badgeHtml = badgeCount > 0 ? `<span class="dock-badge">${badgeCount}</span>` : "";
+      btn.innerHTML = `<span class="di-box" style="background:${app.grad}">${app.short}</span>${badgeHtml}`;
       dockPinnedGroup.appendChild(btn);
     });
   }
 
+  function showIslandDroplet(glyph, bgGrad, bannerText) {
+    if (!islandAppDroplet || !dropletGlyph) return;
+    dropletGlyph.textContent = glyph;
+    dropletGlyph.style.background = bgGrad;
+    islandAppDroplet.hidden = false;
+    if (diText) diText.textContent = bannerText;
+    clearTimeout(state.dropletTimer);
+    state.dropletTimer = setTimeout(() => {
+      if (islandAppDroplet) islandAppDroplet.hidden = true;
+      renderMusic();
+    }, 5000);
+  }
+
+  function clearWeChatAttention() {
+    state.wechatUnread = 0;
+    if (islandAppDroplet) islandAppDroplet.hidden = true;
+    clearTimeout(state.dropletTimer);
+    renderDockPinned();
+    renderMusic();
+  }
+
   function renderLaunchpad() {
-    const q = (lpSearch.value || "").trim().toLowerCase();
+    if (!lpGrid) return;
+    const q = ((lpSearch && lpSearch.value) || "").trim().toLowerCase();
     lpGrid.innerHTML = "";
     allApps
       .filter((a) => !q || a.name.toLowerCase().includes(q) || a.py.includes(q))
@@ -131,13 +316,10 @@
         const tile = document.createElement("div");
         tile.className = "lp-tile";
         tile.dataset.launchId = app.id;
-        tile.title = "单击启动演示 · 右键打开菜单（打开 / 所在位置 / 卸载）";
         tile.innerHTML = `
-          <div class="lp-app-ic" style="background:${app.grad}">${app.short}${isPinned ? '<span class="lp-pinned-dot" title="已固定到 Dock"></span>' : ""}</div>
+          <div class="lp-app-ic" style="background:${app.grad}">${app.short}</div>
           <div class="lp-app-name">${app.name}</div>
-          <button class="lp-pin-btn ${isPinned ? "pinned" : ""}" data-pin-id="${app.id}">
-            ${isPinned ? "已固定" : "+ 固定"}
-          </button>
+          <button type="button" class="lp-pin-btn" data-pin-id="${app.id}">${isPinned ? "已固定" : "+ 固定"}</button>
         `;
         lpGrid.appendChild(tile);
       });
@@ -147,38 +329,26 @@
     const t = tracks[state.trackIndex];
     const curL = t.lyrics[state.lyricIndex % t.lyrics.length];
     const nextL = t.lyrics[(state.lyricIndex + 1) % t.lyrics.length];
-    document.getElementById("dmTitle").textContent = `${t.title}`;
-    document.getElementById("dmLyric").textContent = curL;
-    document.getElementById("dmArt").style.background = t.color;
-    document.getElementById("dmDot").style.opacity = state.playing ? "1" : "0.25";
-    document.getElementById("mhArt").style.background = t.color;
-    document.getElementById("mhTitle").textContent = t.title;
-    document.getElementById("mhArtist").textContent = t.artist;
-    document.getElementById("mhLyricCur").textContent = curL;
-    document.getElementById("mhLyricNext").textContent = nextL;
-    document.getElementById("mhProgFill").style.width = `${26 + ((state.lyricIndex % t.lyrics.length) * 28)}%`;
-    if (!demoIsland.classList.contains("is-expanded")) {
-      diText.textContent = `${t.title} · ${curL.replace(/^♪\s*/, "")}`;
+    const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    setTxt("mhTitle", t.title);
+    setTxt("mhArtist", t.artist);
+    setTxt("mhLyricCur", curL);
+    setTxt("mhLyricNext", nextL);
+    if (diText && (!islandAppDroplet || islandAppDroplet.hidden)) {
+      diText.textContent = curL;
     }
-  }
-
-  function pushIslandDemoNotification() {
-    demoIsland.classList.add("is-expanded");
-    diText.textContent = "🔔 灵动岛独占通知：微信 · 今晚 8 点夜跑 5 公里！（右上角不再重复弹窗）";
-    setTimeout(() => {
-      demoIsland.classList.remove("is-expanded");
-      renderMusic();
-    }, 3400);
   }
 
   function closeAllOverlays() {
     state.activePanel = null;
-    popover.hidden = true;
-    launchpad.hidden = true;
-    switcherModal.hidden = true;
+    if (popover) popover.hidden = true;
+    if (launchpad) launchpad.hidden = true;
+    if (switcherModal) switcherModal.hidden = true;
+    if (musicHoverCard) musicHoverCard.hidden = true;
   }
 
   function openPanel(kind) {
+    if (!popover) return;
     if (state.activePanel === kind && !popover.hidden) {
       closeAllOverlays();
       return;
@@ -190,167 +360,142 @@
   }
 
   function renderPopover() {
+    if (!popover || !state.activePanel) return;
     const k = state.activePanel;
-    if (!k) return;
-
     if (k === "battery") {
-      popover.innerHTML = `
-        <div class="pop-head">
-          <span class="pop-title">电池与充电详情</span>
-          <span style="font-weight:800;color:#30d158;font-size:15px">86%</span>
-        </div>
-        <div class="pop-card">
-          <div style="font-weight:700;margin-bottom:4px">电源状态：正在使用交流电源快充</div>
-          <div style="font-size:12px;color:#7cc4ff;margin-bottom:8px">⚡ 预计充满还需 24 分钟 · 实时功率 42.6 W</div>
-          <div class="w-bar"><div class="w-bar-fill green" style="width:86%"></div></div>
-          <div style="font-size:11px;opacity:.68;margin-top:8px">当前容量 61,800 / 71,800 mWh · 电池图标内已开启数字电量显示</div>
-        </div>
-      `;
+      popover.innerHTML = `<div class="pop-head"><span>电池状态</span><span style="color:#34d399">84%</span></div><div class="pop-card">静止态 0% CPU · 续航零损耗</div>`;
       return;
     }
-
+    if (k === "wifi") {
+      const nets = ["Studio-WiFi7-5G", "Home-5G", "iPhone-Hotspot"];
+      popover.innerHTML = `
+        <div class="pop-head"><span>Wi-Fi</span><button type="button" class="small-btn" data-pop="toggle-wifi">${state.wifiOn ? "开启" : "关闭"}</button></div>
+        ${state.wifiOn ? nets.map((n) => `<div class="pop-row" data-wifi-ssid="${n}"><div class="pop-row-left"><span class="circle-ic ${n === state.wifiSsid ? "on" : ""}">W</span><span>${n}</span></div></div>`).join("") : ""}`;
+      return;
+    }
     if (k === "cc") {
       popover.innerHTML = `
-        <div class="pop-head"><span class="pop-title">液态玻璃控制中心 (v3.1)</span><span style="font-size:11px;opacity:.65">Liquid Glass</span></div>
-        <div class="pop-card">
-          <div class="pop-row" data-action="open-wifi">
-            <div class="pop-row-left"><span class="circle-ic ${state.wifiOn ? "on" : ""}">W</span><div><div style="font-weight:600">Wi-Fi</div><div style="font-size:11px;opacity:.68">${state.wifiOn ? state.wifiSsid : "已关闭"}</div></div></div><span>›</span>
-          </div>
-          <div class="pop-row" data-action="open-bt">
-            <div class="pop-row-left"><span class="circle-ic ${state.btOn ? "on" : ""}">ᛒ</span><div><div style="font-weight:600">蓝牙</div><div style="font-size:11px;opacity:.68">${state.btOn ? "AirPods Pro" : "已关闭"}</div></div></div><span>›</span>
-          </div>
-        </div>
+        <div class="pop-head"><span>控制中心</span></div>
         <div class="mode-3grid">
-          <button class="mode-btn" data-pop="toggle-dark">
-            <span class="circle-ic ${state.darkMode ? "on" : ""}">◐</span>
-            <span>深色外观</span>
-          </button>
-          <button class="mode-btn" data-pop="toggle-night">
-            <span class="circle-ic ${state.nightShift ? "amber" : ""}">☀</span>
-            <span>夜览护眼</span>
-          </button>
-          <button class="mode-btn" data-action="open-battery">
-            <span class="circle-ic cyan">86%</span>
-            <span>充满时间</span>
-          </button>
+          <button type="button" class="mode-btn" data-pop="toggle-night"><span class="circle-ic ${state.nightShift ? "amber" : ""}">☀</span><span>夜览</span></button>
+          <button type="button" class="mode-btn" data-action="open-launchpad"><span class="circle-ic on">🚀</span><span>启动台</span></button>
+          <button type="button" class="mode-btn" data-action="open-battery"><span class="circle-ic cyan">84%</span><span>电池</span></button>
         </div>
         <div class="pop-card">
-          <div style="display:flex;justify-content:space-between;font-weight:600"><span>显示器亮度</span><span>${state.brightness}%</span></div>
-          <div class="mac-slider-wrap"><input type="range" min="25" max="100" value="${state.brightness}" class="mac-range" id="demoBriRange"/></div>
-        </div>
-        <div class="pop-card">
-          <div style="display:flex;justify-content:space-between;font-weight:600"><span>声音</span><span>${state.volume}%</span></div>
-          <div class="mac-slider-wrap"><input type="range" min="0" max="100" value="${state.volume}" class="mac-range" id="demoVolRange"/></div>
-        </div>
-      `;
+          <div style="display:flex;justify-content:space-between;margin-bottom:4px"><span>亮度</span><span id="demoBriVal">${state.brightness}%</span></div>
+          <input type="range" min="35" max="100" value="${state.brightness}" style="width:100%" id="demoBriRange" />
+        </div>`;
       const bri = document.getElementById("demoBriRange");
-      if (bri) bri.addEventListener("input", (e) => { state.brightness = Number(e.target.value); applyDisplayVisuals(); renderPopover(); });
-      const vr = document.getElementById("demoVolRange");
-      if (vr) vr.addEventListener("input", (e) => { state.volume = Number(e.target.value); renderPopover(); });
+      const briVal = document.getElementById("demoBriVal");
+      if (bri) {
+        bri.addEventListener("input", (e) => {
+          state.brightness = Number(e.target.value);
+          if (briVal) briVal.textContent = `${state.brightness}%`;
+          applyDisplayVisuals();
+        });
+      }
       return;
     }
-
-    if (k === "wifi") {
-      const nets = ["CMCC-GtKR-5G", "Studio-WiFi6E", "Home-5G"];
-      popover.innerHTML = `
-        <div class="pop-head">
-          <span class="pop-title">Wi-Fi</span>
-          <button class="mac-switch ${state.wifiOn ? "on" : ""}" data-pop="toggle-wifi" aria-label="开关 Wi-Fi"></button>
-        </div>
-        ${state.wifiOn ? nets.map((n) => `
-          <div class="pop-row" data-wifi-ssid="${n}">
-            <div class="pop-row-left"><span class="circle-ic ${n === state.wifiSsid ? "on" : ""}">W</span><span>${n}</span></div>
-            <span style="font-size:11px;opacity:.7">${n === state.wifiSsid ? "已连接" : "点击连接"}</span>
-          </div>
-        `).join("") : `<div class="pop-card" style="text-align:center;padding:20px;opacity:.7">Wi-Fi 已关闭</div>`}
-      `;
-      return;
-    }
-
     if (k === "notif") {
-      notifUnreadDot.style.display = state.notifications.length ? "block" : "none";
+      if (notifUnreadDot) notifUnreadDot.style.display = state.notifications.length ? "inline-block" : "none";
       popover.innerHTML = `
-        <div class="pop-head">
-          <span class="pop-title">右上角通知中心 (${state.notifications.length})</span>
-          <button class="small-btn danger" data-pop="clear-notifs">全部清除</button>
-        </div>
+        <div class="pop-head"><span>通知中心</span><button type="button" class="small-btn" data-pop="clear-notifs">清空</button></div>
         ${state.notifications.length ? state.notifications.map((n) => `
           <div class="notif-card">
             <div class="notif-app">${n.app} · ${n.time}</div>
             <div class="notif-title">${n.title}</div>
             <div class="notif-body">${n.body}</div>
-            <button class="notif-x" data-dismiss-notif="${n.id}">×</button>
-          </div>
-        `).join("") : `<div class="pop-card" style="text-align:center;padding:24px;opacity:.72">已清空全部系统通知</div>`}
-      `;
+            <button type="button" class="notif-x" data-dismiss-notif="${n.id}">×</button>
+          </div>`).join("") : `<div class="pop-card">无未读通知</div>`}`;
       return;
     }
-
     if (k === "tray") {
       popover.innerHTML = `
-        <div class="pop-head"><span class="pop-title">后台运行应用（纯白图标风格）</span></div>
+        <div class="pop-head"><span>全量系统托盘同步</span></div>
         <div class="pop-card">
-          <div class="pop-row"><div class="pop-row-left"><span class="circle-ic">W</span><span>WorkBuddy · 点击唤起主窗口</span></div></div>
-          <div class="pop-row"><div class="pop-row-left"><span class="circle-ic">K</span><span>KeyBuddy · 点击唤起主窗口</span></div></div>
-          <div class="pop-row"><div class="pop-row-left"><span class="circle-ic">微</span><span>微信 · 后台常驻运行中</span></div></div>
-          <div class="pop-row"><div class="pop-row-left"><span class="circle-ic">⚡</span><span>Clash Verge · 系统代理中</span></div></div>
-        </div>
-      `;
+          <div class="pop-row"><div class="pop-row-left"><span class="circle-ic on">牛</span><span>千牛 · 账号 1 (独立切回)</span></div></div>
+          <div class="pop-row"><div class="pop-row-left"><span class="circle-ic amber">牛</span><span>千牛 · 账号 2 (独立切回)</span></div></div>
+          <div class="pop-row"><div class="pop-row-left"><span class="circle-ic cyan">Q</span><span>QQ · 直唤已登录主窗</span></div></div>
+        </div>`;
       return;
     }
-
     if (k === "power") {
-      popover.innerHTML = `
-        <div class="pop-head"><span class="pop-title">电源中心 · 爱运动的Cc</span></div>
-        <div class="pop-card">
-          <div class="pop-row" data-pop="power-msg"><span>🔒 锁定屏幕</span><span style="opacity:.6">Win+L</span></div>
-          <div class="pop-row" data-pop="power-msg"><span>🌙 睡眠</span><span style="opacity:.6">低功耗</span></div>
-          <div class="pop-row" data-pop="power-msg" style="color:#ff8580"><span>↻ 重新启动…</span><span style="opacity:.7">二次确认</span></div>
-          <div class="pop-row" data-pop="power-msg" style="color:#ff6961"><span>⏻ 关机…</span><span style="opacity:.7">二次确认</span></div>
-        </div>
-      `;
+      popover.innerHTML = `<div class="pop-head"><span>废纸篓</span></div><div class="pop-card">当前为空 · 支持拖拽文件移入</div>`;
     }
   }
 
-  dock.addEventListener("mousemove", (e) => {
-    dock.querySelectorAll(".dock-icon").forEach((ic) => {
-      const r = ic.getBoundingClientRect();
-      const cx = r.left + r.width / 2;
-      const dist = Math.abs(e.clientX - cx);
-      const scale = 1 + 0.56 * Math.exp(-(dist * dist) / (2 * 64 * 64));
-      ic.style.transform = `scale(${scale.toFixed(3)}) translateY(${-((scale - 1) * 14).toFixed(1)}px)`;
+  if (dock && window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
+    dock.addEventListener("mousemove", (e) => {
+      dock.querySelectorAll(".dock-icon").forEach((ic) => {
+        const r = ic.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const dist = Math.abs(e.clientX - cx);
+        const scale = 1 + 0.45 * Math.exp(-(dist * dist) / (2 * 56 * 56));
+        ic.style.transform = `scale(${scale.toFixed(3)}) translateY(${-((scale - 1) * 12).toFixed(1)}px)`;
+      });
     });
-  });
-  dock.addEventListener("mouseleave", () => {
-    dock.querySelectorAll(".dock-icon").forEach((ic) => { ic.style.transform = ""; });
-  });
+    dock.addEventListener("mouseleave", () => {
+      dock.querySelectorAll(".dock-icon").forEach((ic) => { ic.style.transform = ""; });
+    });
+  }
 
-  demoIsland.addEventListener("click", pushIslandDemoNotification);
+  if (simImeBtn) {
+    simImeBtn.addEventListener("click", () => {
+      state.imeZh = !state.imeZh;
+      simImeBtn.textContent = state.imeZh ? "中" : "A";
+    });
+  }
 
-  let hideMusicTimer = null;
-  function showMusicCard() { clearTimeout(hideMusicTimer); musicHoverCard.hidden = false; }
-  function scheduleHideMusic() { clearTimeout(hideMusicTimer); hideMusicTimer = setTimeout(() => { musicHoverCard.hidden = true; }, 220); }
-  dockMusicSlot.addEventListener("mouseenter", showMusicCard);
-  dockMusicSlot.addEventListener("mouseleave", scheduleHideMusic);
-  musicHoverCard.addEventListener("mouseenter", showMusicCard);
-  musicHoverCard.addEventListener("mouseleave", scheduleHideMusic);
+  if (demoIsland) {
+    demoIsland.addEventListener("click", () => {
+      if (musicHoverCard) musicHoverCard.hidden = !musicHoverCard.hidden;
+    });
+  }
+  if (islandAppDroplet) {
+    islandAppDroplet.addEventListener("click", () => {
+      clearWeChatAttention();
+      showQuarkToast("✅ 已唤醒消息窗口，圆形图标与角标立即消除");
+    });
+  }
 
-  document.getElementById("mhPrevBtn").addEventListener("click", () => {
-    state.trackIndex = (state.trackIndex + tracks.length - 1) % tracks.length;
-    state.lyricIndex = 0;
-    renderMusic();
-  });
-  document.getElementById("mhNextBtn").addEventListener("click", () => {
-    state.trackIndex = (state.trackIndex + 1) % tracks.length;
-    state.lyricIndex = 0;
-    renderMusic();
-  });
-  document.getElementById("mhPlayBtn").addEventListener("click", () => {
-    state.playing = !state.playing;
-    renderMusic();
+  const prevBtn = document.getElementById("mhPrevBtn");
+  const nextBtn = document.getElementById("mhNextBtn");
+  const playBtn = document.getElementById("mhPlayBtn");
+  if (prevBtn) prevBtn.addEventListener("click", () => { state.trackIndex = (state.trackIndex + tracks.length - 1) % tracks.length; state.lyricIndex = 0; renderMusic(); });
+  if (nextBtn) nextBtn.addEventListener("click", () => { state.trackIndex = (state.trackIndex + 1) % tracks.length; state.lyricIndex = 0; renderMusic(); });
+  if (playBtn) playBtn.addEventListener("click", () => { state.playing = !state.playing; renderMusic(); });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      dismissIntro();
+      setDrawerOpen(false);
+      closeAllOverlays();
+    }
   });
 
   document.addEventListener("click", (e) => {
+    if (e.target.closest("[data-close-drawer]")) {
+      setDrawerOpen(false);
+      return;
+    }
+
+    const dockAppBtn = e.target.closest("[data-dock-app]");
+    if (dockAppBtn) {
+      const appId = dockAppBtn.dataset.dockApp;
+      if (appId === "wechat") {
+        clearWeChatAttention();
+        showQuarkToast("💬 已唤醒微信主窗口并清除未读角标");
+      } else if (appId === "applemusic") {
+        if (musicHoverCard) musicHoverCard.hidden = !musicHoverCard.hidden;
+      } else if (appId === "qq") {
+        showQuarkToast("🐧 已唤醒后台已登录 QQ 主窗口");
+      } else {
+        const app = allApps.find((a) => a.id === appId);
+        if (app) showQuarkToast(`✨ 单击切换「${app.name}」`);
+      }
+      return;
+    }
+
     const actEl = e.target.closest("[data-action]");
     if (actEl) {
       const act = actEl.dataset.action;
@@ -360,27 +505,32 @@
       else if (act === "open-notif") openPanel("notif");
       else if (act === "open-tray") openPanel("tray");
       else if (act === "open-power") openPanel("power");
-      else if (act === "toggle-island-style") {
-        state.islandNotch = !state.islandNotch;
-        demoIsland.classList.toggle("is-notch", state.islandNotch);
-        actEl.textContent = state.islandNotch ? "灵动岛：刘海屏模式" : "灵动岛：胶囊模式";
-      } else if (act === "push-island-notif") {
-        pushIslandDemoNotification();
-      } else if (act === "toggle-stage3d") {
-        state.stage3dOn = !state.stage3dOn;
-        stage3dStrip.classList.toggle("is-hidden", !state.stage3dOn);
-        actEl.classList.toggle("is-active", state.stage3dOn);
-        actEl.textContent = state.stage3dOn ? "3D 台前调度：开" : "3D 台前调度：关";
-      } else if (act === "open-launchpad") {
+      else if (act === "sim-wechat") {
+        state.wechatUnread += 1;
+        renderDockPinned("wechat");
+        showIslandDroplet("微", "linear-gradient(135deg,#22c55e,#16a34a)", `💬 微信 (${state.wechatUnread}) · 新消息`);
+      } else if (act === "sim-mail") {
+        showIslandDroplet("✉", "linear-gradient(135deg,#38bdf8,#2563eb)", "✉️ 邮箱 · 1 封新邮件");
+      } else if (act === "cycle-finder-pos" && simMenuBar) {
+        const modes = [
+          { cls: "pos-top", label: "顶部" },
+          { cls: "pos-left", label: "左侧" },
+          { cls: "pos-right", label: "右侧" }
+        ];
+        state.finderPosIndex = (state.finderPosIndex + 1) % modes.length;
+        const nextMode = modes[state.finderPosIndex];
+        simMenuBar.classList.remove("pos-top", "pos-left", "pos-right");
+        simMenuBar.classList.add(nextMode.cls);
+        if (simFinderPosTxt) simFinderPosTxt.textContent = nextMode.label;
+        syncLiveGlass();
+      } else if (act === "open-launchpad" && launchpad) {
         const wasHidden = launchpad.hidden;
         closeAllOverlays();
         if (wasHidden) {
           launchpad.hidden = false;
-          lpToast.textContent = "";
           renderLaunchpad();
-          lpSearch.focus();
         }
-      } else if (act === "toggle-widgets") {
+      } else if (act === "toggle-widgets" && widgetsLayer) {
         state.widgetsOn = !state.widgetsOn;
         widgetsLayer.classList.toggle("is-hidden", !state.widgetsOn);
         actEl.classList.toggle("is-active", state.widgetsOn);
@@ -393,15 +543,9 @@
     const pinBtn = e.target.closest("[data-pin-id]");
     if (pinBtn) {
       const id = pinBtn.dataset.pinId;
-      const app = allApps.find((a) => a.id === id);
       const idx = state.pinnedIds.indexOf(id);
-      if (idx >= 0) {
-        state.pinnedIds.splice(idx, 1);
-        lpToast.textContent = `已从 Dock 取消固定「${app.name}」`;
-      } else {
-        state.pinnedIds.push(id);
-        lpToast.textContent = `已固定「${app.name}」到 Dock`;
-      }
+      if (idx >= 0) state.pinnedIds.splice(idx, 1);
+      else state.pinnedIds.push(id);
       renderDockPinned();
       renderLaunchpad();
       return;
@@ -409,9 +553,18 @@
 
     const launchTile = e.target.closest("[data-launch-id]");
     if (launchTile) {
-      const app = allApps.find((a) => a.id === launchTile.dataset.launchId);
+      const id = launchTile.dataset.launchId;
+      const app = allApps.find((a) => a.id === id);
       if (app) {
-        lpToast.textContent = `🚀 网页交互演示：桌面版 MacDock 中单击将立即启动「${app.name}」，右键可打开文件位置或卸载`;
+        if (lpToast) lpToast.textContent = `🚀 已启动「${app.name}」 · 240Hz 液态玻璃丝滑响应`;
+        if (id === "wechat") clearWeChatAttention();
+        closeAllOverlays();
+        if (id === "applemusic") {
+          if (musicHoverCard) musicHoverCard.hidden = false;
+        } else {
+          renderDockPinned(id);
+        }
+        showQuarkToast(`🚀 启动台已打开「${app.name}」`);
       }
       return;
     }
@@ -420,20 +573,14 @@
     if (popBtn) {
       const p = popBtn.dataset.pop;
       if (p === "toggle-wifi") state.wifiOn = !state.wifiOn;
-      else if (p === "toggle-dark") { state.darkMode = !state.darkMode; applyDisplayVisuals(); }
       else if (p === "toggle-night") { state.nightShift = !state.nightShift; applyDisplayVisuals(); }
-      else if (p === "clear-notifs") { state.notifications = []; notifUnreadDot.style.display = "none"; }
-      else if (p === "power-msg") { closeAllOverlays(); return; }
+      else if (p === "clear-notifs") { state.notifications = []; if (notifUnreadDot) notifUnreadDot.style.display = "none"; }
       renderPopover();
       return;
     }
 
     const wifiRow = e.target.closest("[data-wifi-ssid]");
-    if (wifiRow) {
-      state.wifiSsid = wifiRow.dataset.wifiSsid;
-      renderPopover();
-      return;
-    }
+    if (wifiRow) { state.wifiSsid = wifiRow.dataset.wifiSsid; renderPopover(); return; }
 
     const disBtn = e.target.closest("[data-dismiss-notif]");
     if (disBtn) {
@@ -443,30 +590,196 @@
       return;
     }
 
+    const quarkBtn = e.target.closest("[data-quark-dl]");
+    if (quarkBtn) {
+      const code = (quarkBtn.dataset.quarkDl || currentQuarkCode || "").trim();
+      if (code) {
+        copyTextSafe(code);
+        showQuarkToast(`✅ 已复制提取码：${code}，正在跳转夸克…`);
+      } else {
+        showQuarkToast("🚀 正在打开夸克高速通道…");
+      }
+      return;
+    }
+
+    const baiduBtn = e.target.closest("[data-baidu-dl]");
+    if (baiduBtn) {
+      const code = (baiduBtn.dataset.baiduDl || currentBaiduCode || "").trim();
+      if (code) {
+        copyTextSafe(code);
+        showQuarkToast(`✅ 已复制百度网盘提取码：${code}，正在跳转百度网盘…`);
+      } else {
+        showQuarkToast("🚀 正在打开百度网盘通道…");
+      }
+      return;
+    }
+
+    const shareBtn = e.target.closest("[data-copy-share]");
+    if (shareBtn) {
+      const tokenLine = currentQuarkToken ? `\n${currentQuarkToken}` : "";
+      const codeLine = currentQuarkCode ? `\n提取码：${currentQuarkCode}` : "";
+      const shareText = `我用夸克网盘给你分享了「${currentSetupPkgName}」，点击链接或复制整段内容，打开「夸克APP」即可获取。${tokenLine}\n链接：${currentQuarkUrl}${codeLine}`;
+      copyTextSafe(shareText).then(() => {
+        showQuarkToast("✅ 已复制夸克分享口令");
+      });
+      return;
+    }
+
+    const baiduShareBtn = e.target.closest("[data-copy-baidu]");
+    if (baiduShareBtn) {
+      const codePart = currentBaiduCode ? ` 提取码：${currentBaiduCode}` : "";
+      const shareText = `通过百度网盘分享的「${currentSetupPkgName}」\n链接：${currentBaiduUrl}${codePart}`;
+      copyTextSafe(shareText).then(() => {
+        showQuarkToast("✅ 已复制百度网盘分享链接与提取码");
+      });
+      return;
+    }
+
     const copyBtn = e.target.closest("[data-copy]");
     if (copyBtn) {
       const target = document.getElementById(copyBtn.dataset.copy);
-      if (target && navigator.clipboard) {
-        navigator.clipboard.writeText(target.textContent.trim()).then(() => {
+      if (target) {
+        const oldTxt = copyBtn.textContent;
+        copyTextSafe(target.textContent.trim()).then(() => {
           copyBtn.textContent = "已复制";
-          setTimeout(() => { copyBtn.textContent = "复制"; }, 1600);
+          setTimeout(() => { copyBtn.textContent = oldTxt; }, 1500);
         });
       }
     }
   });
 
-  lpSearch.addEventListener("input", renderLaunchpad);
+  if (lpSearch) lpSearch.addEventListener("input", renderLaunchpad);
 
   setInterval(() => {
     if (state.playing) {
       state.lyricIndex = (state.lyricIndex + 1) % tracks[state.trackIndex].lyrics.length;
       renderMusic();
     }
-  }, 3200);
+  }, 3000);
 
   updateClock();
   setInterval(updateClock, 1000);
   renderDockPinned();
   renderMusic();
   applyDisplayVisuals();
+
+  /* ---------------- 5. 唯一版本清单 /version.json 动态强一致同步 ---------------- */
+  let currentQuarkUrl = "https://pan.quark.cn/s/5cda6f6ae11d";
+  let currentQuarkCode = "";
+  let currentQuarkToken = "";
+  let currentBaiduUrl = "https://pan.baidu.com/s/17rabgHIWMRt87PayMdm5WA?pwd=985q";
+  let currentBaiduCode = "985q";
+  let currentSetupPkgName = "MacDock-Setup-4.0.2-x64.exe";
+
+  function showQuarkToast(msg) {
+    let el = document.getElementById("quarkGlobalToast");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "quarkGlobalToast";
+      el.className = "quark-toast";
+      document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.classList.add("is-visible");
+    clearTimeout(el._hideTimer);
+    el._hideTimer = setTimeout(() => { el.classList.remove("is-visible"); }, 2800);
+  }
+
+  fetch(`/version.json?t=${Date.now()}`, { cache: "no-store" })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((info) => {
+      if (!info || !info.version) return;
+      const v = String(info.version).replace(/^v/i, "");
+      currentSetupPkgName = `MacDock-Setup-${v}-x64.exe`;
+      if (info.quark_url) currentQuarkUrl = info.quark_url;
+      if (typeof info.quark_code === "string") currentQuarkCode = info.quark_code.trim();
+      if (typeof info.quark_token === "string") currentQuarkToken = info.quark_token.trim();
+      if (info.baidu_url) currentBaiduUrl = info.baidu_url;
+      if (typeof info.baidu_code === "string") currentBaiduCode = info.baidu_code.trim();
+
+      const fmtSize = (bytes, suffix = "") => {
+        if (!bytes || bytes <= 0) return "";
+        const mb = (bytes / (1024 * 1024)).toFixed(2);
+        return `大小：<strong>${mb} MB</strong> (${Number(bytes).toLocaleString()} 字节)${suffix}`;
+      };
+
+      const shaSetup = document.getElementById("shaSetup");
+      const shaZip = document.getElementById("shaZip");
+      const dlSetupSize = document.getElementById("dlSetupSize");
+      const dlZipSize = document.getElementById("dlZipSize");
+      const setupShaVal = info.sha256_setup || info.setupSha256;
+      const zipShaVal = info.sha256_zip || info.portableSha256;
+      const setupSizeVal = info.setupSizeBytes || (info.assets && info.assets[0] && info.assets[0].size);
+      const zipSizeVal = info.portableSizeBytes;
+      if (shaSetup && setupShaVal) shaSetup.textContent = setupShaVal;
+      if (shaZip && zipShaVal) shaZip.textContent = zipShaVal;
+      if (dlSetupSize && setupSizeVal) dlSetupSize.innerHTML = fmtSize(setupSizeVal, " · 旗舰图形向导 · 自动保留历史 Dock 固定栏");
+      if (dlZipSize && zipSizeVal) dlZipSize.innerHTML = fmtSize(zipSizeVal, " · 完整安装归档");
+
+      ["navSetupBtn", "heroSetupBtn", "dlSetupBtn", "dlZipBtn"].forEach((id) => {
+        const btn = document.getElementById(id);
+        if (btn) {
+          btn.href = currentQuarkUrl;
+          btn.dataset.quarkDl = currentQuarkCode;
+          btn.removeAttribute("download");
+          btn.target = "_blank";
+          btn.rel = "noopener";
+        }
+      });
+      ["heroBaiduBtn", "dlSetupBaiduBtn", "dlBaiduBtn"].forEach((id) => {
+        const btn = document.getElementById(id);
+        if (btn) {
+          btn.href = currentBaiduUrl;
+          btn.dataset.baiduDl = currentBaiduCode;
+          btn.removeAttribute("download");
+          btn.target = "_blank";
+          btn.rel = "noopener";
+        }
+      });
+
+      const heroQuarkCode = document.getElementById("heroQuarkCode");
+      const quarkCodeSetup = document.getElementById("quarkCodeSetup");
+      const quarkShareFull = document.getElementById("quarkShareFull");
+      if (heroQuarkCode) heroQuarkCode.textContent = currentQuarkCode || currentQuarkToken || "免提取码直达";
+      if (quarkCodeSetup) quarkCodeSetup.textContent = currentQuarkCode || currentQuarkUrl;
+      if (quarkShareFull) {
+        quarkShareFull.textContent = currentQuarkCode
+          ? `夸克链接：${currentQuarkUrl}（提取码：${currentQuarkCode}）`
+          : `夸克链接：${currentQuarkToken ? currentQuarkToken + " " : ""}${currentQuarkUrl}`;
+      }
+      const heroBaiduCode = document.getElementById("heroBaiduCode");
+      const baiduCodeSetup = document.getElementById("baiduCodeSetup");
+      const baiduShareFull = document.getElementById("baiduShareFull");
+      if (heroBaiduCode) heroBaiduCode.textContent = currentBaiduCode ? `提取码 ${currentBaiduCode}` : "免提取码直达";
+      if (baiduCodeSetup) baiduCodeSetup.textContent = currentBaiduCode || currentBaiduUrl;
+      if (baiduShareFull) {
+        baiduShareFull.textContent = currentBaiduCode
+          ? `百度链接：${currentBaiduUrl}（提取码：${currentBaiduCode}）`
+          : `百度链接：${currentBaiduUrl}`;
+      }
+
+      const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+      setTxt("heroSetupMeta", currentQuarkCode ? `v${v} 最终正式版 · 提取码：${currentQuarkCode}` : `v${v} 最终正式版 · 免提取码直达`);
+      setTxt("heroBaiduMeta", currentBaiduCode ? `v${v} 最终正式版 · 提取码 ${currentBaiduCode}` : `v${v} 最终正式版 · 免提取码直达`);
+      setTxt("heroZipMeta", `v${v} · 旗舰图形向导 · 无损升级`);
+      setTxt("dlSectionTitle", `立即获取 MacDock v${v} 官方安装包`);
+      setTxt("dlSetupTitle", `MacDock v${v} 旗舰图形安装包`);
+      setTxt("dlZipTitle", `MacDock v${v} 镜像直链与完整套件说明`);
+      setTxt("dlSetupFile", `MacDock-Setup-${v}-x64.exe`);
+      setTxt("dlSetupBtnText", `前往夸克网盘下载 v${v} 官方安装包`);
+      setTxt("dlSetupBaiduBtnText", currentBaiduCode ? `前往百度网盘下载 v${v} 官方安装包（提取码 ${currentBaiduCode}）` : `前往百度网盘下载 v${v} 官方安装包`);
+      setTxt("dlZipBtnText", currentQuarkCode ? `跳转夸克网盘获取 v${v}（提取码 ${currentQuarkCode}）` : `跳转夸克网盘获取 v${v}（免提取码直达）`);
+      setTxt("dlBaiduBtnText", currentBaiduCode ? `跳转百度网盘获取 v${v}（提取码 ${currentBaiduCode}）` : `跳转百度网盘获取 v${v}（免提取码直达）`);
+      setTxt("navSetupBtnText", `立即下载 ${v}`);
+      setTxt("navVerChip", `v${v}`);
+      setTxt("heroVerText", `MacDock v${v}`);
+      setTxt("whatsNewKicker", `WHAT'S NEW IN ${v}`);
+      setTxt("suiteKicker", `COMPLETE SUITE · V${v}`);
+      setTxt("archKicker", `NATIVE C++20 ENGINE · V${v}`);
+      setTxt("dlChangelogFile", `CHANGELOG-v${v}.md`);
+      setTxt("footerVersionText", `MacDock v${v}`);
+    })
+    .catch(() => {});
 })();
+
+/* v4.0.2-quark-sync */

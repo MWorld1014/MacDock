@@ -13,9 +13,11 @@ struct PlateMetrics {
     float shadowSigma = 5.0f;               // 投影高斯 σ（px）
     float shadowOffsetY = 2.0f;
     int hairline = 1;                       // 描边线宽（px）
-    int maxLength = 1920;                   // 底托长边最大尺寸（噪点纹理长度）
+    int maxLength = 1920;                   // 底托长边最大尺寸
     bool vertical = false;                  // true 表示左侧/右侧竖排 Dock
+    bool glassEnabled = true;               // 是否开启实时高斯毛玻璃背景折射（关闭则使用纯净磨砂实色）
     std::wstring stylePreset = L"sequoia_glass";  // sequoia_glass | obsidian_noir | pearl_frost | aurora_neon | minimal_float
+    std::wstring tintStyle = L"ice_crystal";      // ice_crystal | auto | frost_white | ocean_cyan | rose_quartz | obsidian_dark
 };
 
 // macOS 风格毛玻璃底托（支持 5 种外观美化预设）：

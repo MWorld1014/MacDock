@@ -16,7 +16,7 @@ namespace {
 
 constexpr wchar_t kMusicPopupClass[] = L"MacDockMusicPopup";
 constexpr float kCardW = 328.0f;
-constexpr float kCardH = 188.0f;
+constexpr float kCardH = 218.0f;
 constexpr float kShadowPad = 14.0f;
 constexpr UINT_PTR kTimerMediaTick = 601;
 
@@ -66,9 +66,11 @@ void DockMusicPopupWindow::Initialize(HINSTANCE hInst, CompositionHost& host, Gr
     m_rcNext = {100.0f, btnY, 34.0f, 30.0f};
     m_rcMute = {152.0f, btnY + 3.0f, 24.0f, 24.0f};
     m_rcVolBar = {180.0f, btnY + 3.0f, kCardW - 196.0f, 24.0f};
+    m_rcAudioPill = {16.0f, 174.0f, kCardW - 32.0f, 28.0f};
 }
 
-void DockMusicPopupWindow::Show(int anchorScreenX, int anchorScreenY, const Theme& theme, float dpiScale) {
+void DockMusicPopupWindow::Show(int anchorScreenX, int anchorScreenY, const Theme& theme, float dpiScale,
+                                int sideMode) {
     if (!m_hwnd) return;
     m_theme = theme;
     m_dpiScale = std::max(1.0f, dpiScale);
@@ -80,6 +82,7 @@ void DockMusicPopupWindow::Show(int anchorScreenX, int anchorScreenY, const Them
         m_snap = m_media->Snapshot();
     }
     SystemAudio::GetVolume(m_volume, m_muted);
+    m_audioDevices = SystemAudio::EnumerateOutputDevices();
 
     m_glass.ConfigureCard(kCardW, kCardH, kShadowPad, 22.0f, m_dpiScale, m_theme, 30.0f,
                           m_theme.dark ? 0.36f : 0.48f);
@@ -91,23 +94,34 @@ void DockMusicPopupWindow::Show(int anchorScreenX, int anchorScreenY, const Them
         m_glass.CreateTextFormat(10.5f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, true);
     m_smallFmt = m_glass.CreateTextFormat(10.0f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_LEADING, false);
 
-    HMONITOR mon = MonitorFromPoint(POINT{anchorScreenX, anchorScreenY}, MONITOR_DEFAULTTOPRIMARY);
+    HMONITOR mon = MonitorFromPoint(POINT{anchorScreenX, anchorScreenY}, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi{};
     mi.cbSize = sizeof(mi);
-    GetMonitorInfoW(mon, &mi);
+    if (!GetMonitorInfoW(mon, &mi)) {
+        mi.rcMonitor = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    }
 
     const int winW = m_glass.WindowWidthPx();
     const int winH = m_glass.WindowHeightPx();
     const int padPx = static_cast<int>(m_glass.ShadowPadPx());
+    const int gapPx = static_cast<int>(6.0f * m_dpiScale);
     int left = anchorScreenX - winW / 2;
-    int top = anchorScreenY - winH + padPx - static_cast<int>(10.0f * m_dpiScale);
-    if (top < mi.rcMonitor.top + 32) {
-        top = anchorScreenY + static_cast<int>(10.0f * m_dpiScale) - padPx;
+    int top = anchorScreenY - winH + padPx - gapPx;
+    if (sideMode == 2) {  // Left dock -> pop to right
+        left = anchorScreenX + gapPx - padPx;
+        top = anchorScreenY - winH / 2;
+    } else if (sideMode == 3) {  // Right dock -> pop to left
+        left = anchorScreenX - winW + padPx - gapPx;
+        top = anchorScreenY - winH / 2;
+    } else if (sideMode == 1 || top < mi.rcMonitor.top + 32) {
+        top = anchorScreenY + gapPx - padPx;
     }
-    left = std::clamp(left, static_cast<int>(mi.rcMonitor.left) + 8 - padPx,
-                      static_cast<int>(mi.rcMonitor.right) - winW + padPx - 8);
-    top = std::clamp(top, static_cast<int>(mi.rcMonitor.top) + 30 - padPx,
-                     static_cast<int>(mi.rcMonitor.bottom) - winH + padPx - 8);
+    const int minLeft = static_cast<int>(mi.rcMonitor.left) + 8 - padPx;
+    const int maxLeft = std::max(minLeft, static_cast<int>(mi.rcMonitor.right) - winW + padPx - 8);
+    const int minTop = static_cast<int>(mi.rcMonitor.top) + 30 - padPx;
+    const int maxTop = std::max(minTop, static_cast<int>(mi.rcMonitor.bottom) - winH + padPx - 8);
+    left = std::clamp(left, minLeft, maxLeft);
+    top = std::clamp(top, minTop, maxTop);
 
     Redraw();
     SetWindowPos(m_hwnd, HWND_TOPMOST, left, top, winW, winH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -139,8 +153,32 @@ DockMusicPopupWindow::HitId DockMusicPopupWindow::HitTest(float lx, float ly) co
     if (m_rcNext.Contains(lx, ly)) return HitId::Next;
     if (m_rcMute.Contains(lx, ly)) return HitId::Mute;
     if (m_rcVolBar.Contains(lx, ly)) return HitId::VolumeBar;
+    if (m_rcAudioPill.Contains(lx, ly)) return HitId::AudioDevicePill;
     if (m_rcHeader.Contains(lx, ly)) return HitId::OpenPlayer;
     return HitId::None;
+}
+
+void DockMusicPopupWindow::CycleNextAudioOutputDevice() {
+    m_audioDevices = SystemAudio::EnumerateOutputDevices();
+    if (m_audioDevices.size() < 2) {
+        Redraw();
+        return;
+    }
+    size_t curIdx = 0;
+    for (size_t i = 0; i < m_audioDevices.size(); ++i) {
+        if (m_audioDevices[i].isDefault) {
+            curIdx = i;
+            break;
+        }
+    }
+    const size_t nextIdx = (curIdx + 1) % m_audioDevices.size();
+    if (SystemAudio::SetDefaultOutputDevice(m_audioDevices[nextIdx].id)) {
+        Sleep(40);
+        m_audioDevices = SystemAudio::EnumerateOutputDevices();
+        SystemAudio::GetVolume(m_volume, m_muted);
+        if (m_callbacks.onStateChanged) m_callbacks.onStateChanged();
+    }
+    Redraw();
 }
 
 void DockMusicPopupWindow::UpdateVolumeFromX(float lx) {
@@ -164,23 +202,31 @@ void DockMusicPopupWindow::Redraw() {
 
         winrt::com_ptr<ID2D1SolidColorBrush> textB, subB, lyricB, cardBg, hoverB, accentB,
             pinkB, trackB, whiteB;
-        ctx->CreateSolidColorBrush(m_theme.tooltipText.ToD2D(), textB.put());
         D2D1_COLOR_F sc = m_theme.tooltipText.ToD2D();
         sc.a *= 0.66f;
-        ctx->CreateSolidColorBrush(sc, subB.put());
-        ctx->CreateSolidColorBrush(
-            m_theme.dark ? D2D1::ColorF(1.0f, 0.48f, 0.64f, 0.98f)
-                         : D2D1::ColorF(0.88f, 0.14f, 0.34f, 0.98f),
-            lyricB.put());
-        ctx->CreateSolidColorBrush(
-            m_theme.dark ? D2D1::ColorF(1, 1, 1, 0.10f) : D2D1::ColorF(1, 1, 1, 0.42f), cardBg.put());
-        ctx->CreateSolidColorBrush(
-            m_theme.dark ? D2D1::ColorF(1, 1, 1, 0.22f) : D2D1::ColorF(1, 1, 1, 0.66f), hoverB.put());
-        ctx->CreateSolidColorBrush(D2D1::ColorF(10 / 255.0f, 132 / 255.0f, 1.0f, 0.95f), accentB.put());
-        ctx->CreateSolidColorBrush(D2D1::ColorF(0.98f, 0.24f, 0.42f, 0.95f), pinkB.put());
-        ctx->CreateSolidColorBrush(
-            m_theme.dark ? D2D1::ColorF(1, 1, 1, 0.18f) : D2D1::ColorF(0, 0, 0, 0.14f), trackB.put());
-        ctx->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.98f), whiteB.put());
+        if (FAILED(ctx->CreateSolidColorBrush(m_theme.tooltipText.ToD2D(), textB.put())) || !textB ||
+            FAILED(ctx->CreateSolidColorBrush(sc, subB.put())) || !subB ||
+            FAILED(ctx->CreateSolidColorBrush(
+                m_theme.dark ? D2D1::ColorF(1.0f, 0.48f, 0.64f, 0.98f)
+                             : D2D1::ColorF(0.88f, 0.14f, 0.34f, 0.98f),
+                lyricB.put())) ||
+            !lyricB ||
+            FAILED(ctx->CreateSolidColorBrush(
+                m_theme.dark ? D2D1::ColorF(1, 1, 1, 0.10f) : D2D1::ColorF(1, 1, 1, 0.42f), cardBg.put())) ||
+            !cardBg ||
+            FAILED(ctx->CreateSolidColorBrush(
+                m_theme.dark ? D2D1::ColorF(1, 1, 1, 0.22f) : D2D1::ColorF(1, 1, 1, 0.66f), hoverB.put())) ||
+            !hoverB ||
+            FAILED(ctx->CreateSolidColorBrush(D2D1::ColorF(10 / 255.0f, 132 / 255.0f, 1.0f, 0.95f),
+                                              accentB.put())) ||
+            !accentB ||
+            FAILED(ctx->CreateSolidColorBrush(D2D1::ColorF(0.98f, 0.24f, 0.42f, 0.95f), pinkB.put())) || !pinkB ||
+            FAILED(ctx->CreateSolidColorBrush(
+                m_theme.dark ? D2D1::ColorF(1, 1, 1, 0.18f) : D2D1::ColorF(0, 0, 0, 0.14f), trackB.put())) ||
+            !trackB ||
+            FAILED(ctx->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.98f), whiteB.put())) || !whiteB) {
+            return;
+        }
 
         if (m_hoverId == HitId::OpenPlayer) {
             ctx->FillRoundedRectangle(
@@ -347,6 +393,41 @@ void DockMusicPopupWindow::Redraw() {
                                       accentB.get());
             ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(kx, vy), 6.2f * s, 6.2f * s), whiteB.get());
         }
+
+        // 6. 音频输出设备一键切换胶囊（耳机 / 音响直接切换，无需跳 Windows 界面！）
+        {
+            const D2D1_RECT_F ar =
+                D2D1::RectF(m_rcAudioPill.x * s, m_rcAudioPill.y * s,
+                            (m_rcAudioPill.x + m_rcAudioPill.w) * s, (m_rcAudioPill.y + m_rcAudioPill.h) * s);
+            const float arad = 9.0f * s;
+            ctx->FillRoundedRectangle(D2D1::RoundedRect(ar, arad, arad),
+                                      m_hoverId == HitId::AudioDevicePill ? hoverB.get() : cardBg.get());
+            std::wstring devName = L"系统默认输出";
+            const wchar_t* prefix = L"🔊 ";
+            for (const auto& d : m_audioDevices) {
+                if (d.isDefault) {
+                    devName = d.name;
+                    prefix = (d.deviceKind == 1) ? L"🎧 " : (d.deviceKind == 2 ? L"🖥️ " : L"🔊 ");
+                    break;
+                }
+            }
+            const std::wstring lbl = std::wstring(prefix) + devName;
+            if (m_subFmt) {
+                ctx->DrawTextW(lbl.c_str(), static_cast<UINT32>(lbl.size()), m_subFmt.get(),
+                               D2D1::RectF((m_rcAudioPill.x + 10.0f) * s, m_rcAudioPill.y * s,
+                                           (m_rcAudioPill.x + m_rcAudioPill.w - 66.0f) * s,
+                                           (m_rcAudioPill.y + m_rcAudioPill.h) * s),
+                               textB.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            }
+            if (m_smallFmt) {
+                const wchar_t* act = (m_audioDevices.size() > 1) ? L"切换设备 ›" : L"当前输出";
+                ctx->DrawTextW(act, static_cast<UINT32>(wcslen(act)), m_smallFmt.get(),
+                               D2D1::RectF((m_rcAudioPill.x + m_rcAudioPill.w - 64.0f) * s, m_rcAudioPill.y * s,
+                                           (m_rcAudioPill.x + m_rcAudioPill.w - 8.0f) * s,
+                                           (m_rcAudioPill.y + m_rcAudioPill.h) * s),
+                               (m_audioDevices.size() > 1) ? accentB.get() : subB.get());
+            }
+        }
     });
 }
 
@@ -364,6 +445,18 @@ LRESULT CALLBACK DockMusicPopupWindow::WndProc(HWND hwnd, UINT msg, WPARAM wPara
 
 LRESULT DockMusicPopupWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
+        case WM_NCHITTEST: {
+            // 透明阴影外扩带彻底穿透鼠标，严禁覆盖 Dock 图标顶部边缘吞掉点击！
+            POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            ScreenToClient(hwnd, &pt);
+            const int padPx = static_cast<int>(std::lround(m_glass.ShadowPadPx()));
+            const int cardR = padPx + static_cast<int>(std::lround(m_glass.CardWidthPx()));
+            const int cardB = padPx + static_cast<int>(std::lround(m_glass.CardHeightPx()));
+            if (pt.x < padPx || pt.x > cardR || pt.y < padPx || pt.y > cardB) {
+                return HTTRANSPARENT;
+            }
+            return HTCLIENT;
+        }
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
 
@@ -418,6 +511,10 @@ LRESULT DockMusicPopupWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, 
             return 0;
         }
 
+        case WM_CAPTURECHANGED:
+            m_draggingVol = false;
+            return 0;
+
         case WM_LBUTTONUP: {
             if (m_draggingVol) {
                 m_draggingVol = false;
@@ -449,6 +546,8 @@ LRESULT DockMusicPopupWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, 
                 m_muted = !m_muted;
                 SystemAudio::SetMute(m_muted);
                 Redraw();
+            } else if (hit == HitId::AudioDevicePill) {
+                CycleNextAudioOutputDevice();
             }
             return 0;
         }

@@ -27,12 +27,20 @@ public:
 
     void Initialize(HINSTANCE hInst, CompositionHost& host, GraphicsDevice& gfx, Callbacks callbacks);
 
-    // 在锚点上方展示该应用的所有窗口实时缩略图。
+    // 在锚点旁展示该应用的所有窗口实时缩略图（sideMode: 0=Bottom, 1=Top, 2=Left, 3=Right）。
     void Show(const std::wstring& appName, const std::vector<TrackedWindow>& windows, int anchorScreenX,
-              int anchorScreenY, const Theme& theme, float dpiScale);
+              int anchorScreenY, const Theme& theme, float dpiScale, int sideMode = 0);
     void Hide();
     bool IsVisible() const { return m_visible; }
-    bool IsPointerOver() const { return m_pointerOver; }
+    bool IsPointerOver() const {
+        if (!m_visible || !m_hwnd) return false;
+        POINT pt{};
+        RECT rc{};
+        if (GetCursorPos(&pt) && GetWindowRect(m_hwnd, &rc)) {
+            return PtInRect(&rc, pt) != FALSE;
+        }
+        return m_pointerOver;
+    }
     HWND Hwnd() const { return m_hwnd; }
 
 private:
@@ -63,6 +71,8 @@ private:
     bool m_pointerOver = false;
     int m_hoverCard = -1;
     bool m_hoverClose = false;
+    int m_pressedCard = -1;
+    bool m_pressedClose = false;
     std::wstring m_appName;
     std::vector<CardSlot> m_cards;
     winrt::com_ptr<IDWriteTextFormat> m_titleFmt;

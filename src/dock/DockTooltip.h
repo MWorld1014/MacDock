@@ -1,9 +1,34 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 
 #include "app/Theme.h"
 #include "core/Spring.h"
+
+namespace tooltip_logic {
+
+inline constexpr float kArrowRebuildHysteresisDip = 6.0f;
+
+// 桶化单调不缩容 GPU 表面尺寸：扫过 24 个长短不一的图标时避免反复调用 CompositionDrawingSurface::Resize 触发显存重分配卡顿！
+inline int ComputeBucketedSurfaceSize(int requiredPx, int currentCapPx, int stepPx, int minPx) {
+    const int safeStep = std::max(1, stepPx);
+    const int need = std::max(minPx, requiredPx);
+    if (currentCapPx >= need) {
+        return currentCapPx;
+    }
+    return ((need + safeStep - 1) / safeStep) * safeStep;
+}
+
+inline bool ShouldRebuildTooltipContent(const std::wstring& targetText, const std::wstring& builtText,
+                                        bool dropBelow, bool builtArrowOnTop, float desiredArrowDip,
+                                        float builtArrowDip) {
+    return (targetText != builtText) || (dropBelow != builtArrowOnTop) ||
+           (std::fabs(desiredArrowDip - builtArrowDip) > kArrowRebuildHysteresisDip);
+}
+
+}  // namespace tooltip_logic
 
 class CompositionHost;
 class GraphicsDevice;
@@ -19,9 +44,9 @@ public:
 
     wuc::Visual Root() const { return m_root; }
 
-    // 更新悬停目标。wantShow=false 时平滑淡出；连续浏览图标时跳过弹出延迟并平滑滑动跟随。
-    void SetTarget(bool wantShow, const std::wstring& text, float iconCenterDipX, float iconTopDipY,
-                   float containerDipW, float delayMs);
+    // 更新悬停目标。wantShow=false 时平滑淡出；dropBelow=true（顶部 Dock）时气泡在图标下方展开且箭头朝上。
+    void SetTarget(bool wantShow, const std::wstring& text, float iconCenterDipX, float iconAnchorDipY,
+                   float containerDipW, float delayMs, bool dropBelow = false);
 
     // 立即关闭（如开始拖拽）。
     void HideImmediately();
@@ -29,7 +54,7 @@ public:
     bool Step(float dt);
 
 private:
-    void RebuildContent(const std::wstring& text, float arrowOffsetDip);
+    void RebuildContent(const std::wstring& text, float arrowOffsetDip, bool arrowOnTop);
     void UpdateBackdropAppearance();
 
     CompositionHost* m_host = nullptr;
@@ -51,11 +76,22 @@ private:
 
     wuc::CompositionDrawingSurface m_shadowSurface{nullptr};
     wuc::CompositionDrawingSurface m_fgSurface{nullptr};
+    int m_shadowCapW = 0;
+    int m_shadowCapH = 0;
+    int m_fgCapW = 0;
+    int m_fgCapH = 0;
+    float m_lastClipW = -1.0f;
+    float m_lastClipH = -1.0f;
+    float m_lastClipArrowPx = -1.0f;
+    bool m_lastClipArrowOnTop = false;
+    bool m_lastRootVisible = false;
     winrt::com_ptr<IDWriteTextFormat> m_textFormat;
 
     // 期望目标状态
     bool m_wantShow = false;
     bool m_active = false;
+    bool m_dropBelow = false;
+    bool m_builtArrowOnTop = false;
     std::wstring m_targetText;
     std::wstring m_builtText;
     float m_targetCenterDipX = 0.0f;

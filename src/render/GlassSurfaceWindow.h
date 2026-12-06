@@ -14,10 +14,17 @@ public:
 
     void ConfigureCard(float cardWidthDip, float cardHeightDip, float shadowPadDip, float cornerRadiusDip,
                        float dpiScale, const Theme& theme, float blurSigmaDip = 22.0f,
-                       float tintAlphaOverride = -1.0f);
+                       float tintAlphaOverride = -1.0f, bool useThemeTintRgb = false);
 
     void ConfigureFullWindow(int widthPx, int heightPx, float dpiScale, const Theme& theme,
-                             float blurSigmaDip = 28.0f, float darkAlpha = 0.50f);
+                             float blurSigmaDip = 28.0f, float darkAlpha = 0.50f,
+                             bool useThemeTintRgb = false);
+
+    // 专用于菜单栏：支持全透明无底色、智能吸取最大化页面顶部颜色与 0%~85% 连续无断层毛玻璃三种形态！
+    void ConfigureMenuBar(int widthPx, int heightPx, float dpiScale, const Theme& theme,
+                          float barOpacity = 0.16f);
+    void SetMenuBarBackdropState(bool enableBlur, RgbaColor tint, float barOpacity = -1.0f);
+    void ReapplyWindowBlurAccent();
 
     void ApplyTheme(const Theme& theme, float tintAlphaOverride = -1.0f);
     // 窗口隐藏时释放离屏 GPU/D2D 表面与模糊效果，保持长驻零额外显存与极低内存。
@@ -36,6 +43,8 @@ public:
                                                        bool ellipsis = true) const;
 
     const wuc::ContainerVisual& Root() const { return m_root; }
+    const wuc::ContainerVisual& CardVisual() const { return m_cardVisual; }
+    void SetCardTransform(float offsetXPx, float offsetYPx, float scale = 1.0f, float opacity = 1.0f);
     int WindowWidthPx() const { return m_winWidthPx; }
     int WindowHeightPx() const { return m_winHeightPx; }
     float ShadowPadPx() const { return m_shadowPadPx; }
@@ -46,6 +55,7 @@ public:
 private:
     void RebuildBackdropBrush();
     void RedrawShadow();
+    void EnsureMicroNoise();
 
     CompositionHost* m_host = nullptr;
     GraphicsDevice* m_gfx = nullptr;
@@ -53,20 +63,29 @@ private:
 
     wuc::Desktop::DesktopWindowTarget m_target{nullptr};
     wuc::ContainerVisual m_root{nullptr};
+    wuc::ContainerVisual m_cardVisual{nullptr};
     wuc::SpriteVisual m_shadow{nullptr};
     wuc::ContainerVisual m_plate{nullptr};
     wuc::CompositionRoundedRectangleGeometry m_clipGeometry{nullptr};
     wuc::SpriteVisual m_backdrop{nullptr};
     wuc::SpriteVisual m_tint{nullptr};
+    wuc::SpriteVisual m_noise{nullptr};
     wuc::CompositionColorBrush m_tintBrush{nullptr};
     wuc::SpriteVisual m_foreground{nullptr};
 
     wuc::CompositionBackdropBrush m_hostBackdrop{nullptr};
     wuc::CompositionDrawingSurface m_shadowSurface{nullptr};
+    wuc::CompositionDrawingSurface m_noiseSurface{nullptr};
     wuc::CompositionDrawingSurface m_fgSurface{nullptr};
 
     bool m_backdropSupported = false;
     bool m_fullWindow = false;
+    bool m_menuBarMode = false;
+    bool m_useThemeTintRgb = false;
+    bool m_wcaBlurActive = false;
+    bool m_menuBarHasCustomState = false;
+    bool m_menuBarCustomBlur = false;
+    RgbaColor m_menuBarCustomTint{};
     Theme m_theme{};
     float m_dpiScale = 1.0f;
     float m_blurSigmaDip = 22.0f;
@@ -79,4 +98,17 @@ private:
     int m_winHeightPx = 100;
     int m_fgWidthPx = 100;
     int m_fgHeightPx = 100;
+    int m_fgAllocatedW = 0;
+    int m_fgAllocatedH = 0;
+    bool m_lastBgValid = false;
+    bool m_lastBgGlass = false;
+    float m_lastBgSigmaPx = -1.0f;
+    float m_lastBgBackdropOp = -1.0f;
+    bool m_lastMbValid = false;
+    bool m_lastMbBlur = false;
+    float m_lastMbSigmaPx = -1.0f;
+    int m_lastShadowWinW = 0;
+    int m_lastShadowWinH = 0;
+    float m_lastShadowRadPx = -1.0f;
+    bool m_lastShadowDark = false;
 };

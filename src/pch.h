@@ -4,7 +4,9 @@
 #define NOMINMAX
 #endif
 
-// ---- Win32 ----
+// ---- WinSock2 & Win32 ----
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <windowsx.h>
 #include <unknwn.h>
@@ -24,7 +26,6 @@
 #include <endpointvolume.h>
 #include <powrprof.h>
 #include <commdlg.h>
-#include <wininet.h>
 #include <winhttp.h>
 #include <sddl.h>
 #include <uiautomation.h>
@@ -54,6 +55,7 @@
 #include <winrt/Windows.Graphics.Effects.h>
 #include <windows.graphics.effects.interop.h>
 #include <winrt/Windows.System.h>
+#include <winrt/Windows.Devices.Enumeration.h>
 #include <winrt/Windows.Devices.Radios.h>
 #include <winrt/Windows.Media.Control.h>
 #include <winrt/Windows.Storage.Streams.h>

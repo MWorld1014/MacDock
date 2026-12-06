@@ -10,8 +10,15 @@ namespace MacIcons {
 void DrawWifi(ID2D1DeviceContext* ctx, float cx, float cy, float sizePx, ID2D1Brush* activeBrush,
               ID2D1Brush* dimBrush, int bars = 3, bool disabled = false);
 
+// macOS SF Symbols 风格联网/有线网络地球经纬标志（无 Wi-Fi 模块电脑专用）
+void DrawEthernetNetwork(ID2D1DeviceContext* ctx, float cx, float cy, float sizePx, ID2D1Brush* activeBrush,
+                         ID2D1Brush* dimBrush, bool disconnected = false);
+
 void DrawBluetooth(ID2D1DeviceContext* ctx, float cx, float cy, float sizePx, ID2D1Brush* brush,
                    bool disabled = false);
+
+// macOS / iOS SF Symbols 风格个人热点（双环互扣）矢量图标
+void DrawPersonalHotspot(ID2D1DeviceContext* ctx, float cx, float cy, float sizePx, ID2D1Brush* brush);
 
 void DrawSun(ID2D1DeviceContext* ctx, float cx, float cy, float sizePx, ID2D1Brush* brush);
 
@@ -51,5 +58,9 @@ void DrawMediaNext(ID2D1DeviceContext* ctx, float cx, float cy, float sizePx, ID
 
 void DrawDeviceIcon(ID2D1DeviceContext* ctx, float cx, float cy, float sizePx, ID2D1Brush* brush,
                     int deviceKind);  // 0=Audio, 1=Input, 2=Phone, 3=Other
+
+// macOS SF Symbols 风格外接存储/U 盘弹出图标（⏏ + 盘体徽标）
+void DrawExternalDrive(ID2D1DeviceContext* ctx, float cx, float cy, float sizePx, ID2D1Brush* brush,
+                       ID2D1Brush* accentBrush = nullptr);
 
 }  // namespace MacIcons

@@ -7,10 +7,20 @@ RecycleBin::~RecycleBin() {
 }
 
 bool RecycleBin::QueryHasItems() {
-    SHQUERYRBINFO info{};
-    info.cbSize = sizeof(info);
-    if (FAILED(SHQueryRecycleBinW(nullptr, &info))) return false;
-    return info.i64NumItems > 0 || info.i64Size > 0;
+    // 仅扫描本地固定磁盘（DRIVE_FIXED），跳过断连 SMB 网络共享盘或休眠外置光驱，防止 SHQueryRecycleBinW 阻塞主线程
+    const DWORD mask = GetLogicalDrives();
+    wchar_t root[] = L"A:\\";
+    for (int i = 0; i < 26; ++i) {
+        if ((mask & (1u << i)) == 0) continue;
+        root[0] = static_cast<wchar_t>(L'A' + i);
+        if (GetDriveTypeW(root) != DRIVE_FIXED) continue;
+        SHQUERYRBINFO info{};
+        info.cbSize = sizeof(info);
+        if (SUCCEEDED(SHQueryRecycleBinW(root, &info)) && (info.i64NumItems > 0 || info.i64Size > 0)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void RecycleBin::Register(HWND hwnd, UINT notifyMsg) {

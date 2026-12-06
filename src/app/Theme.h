@@ -4,6 +4,7 @@
 #include <winrt/Windows.UI.h>
 
 #include <cstdint>
+#include <string>
 
 struct RgbaColor {
     uint8_t r = 0;
@@ -44,4 +45,6 @@ struct Theme {
     static Theme Light(bool transparency);
 
     Theme WithGlassOpacity(float opacity) const;
+    Theme ResolveDockStyle(const std::wstring& stylePreset, const std::wstring& tintStyle,
+                           float glassOpacity) const;
 };
