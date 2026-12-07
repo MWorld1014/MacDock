@@ -340,6 +340,7 @@ private:
     int m_monTopPx = 0;
     HMONITOR m_monitor = nullptr;
     bool m_windowed = true;
+    bool m_trafficLights = true;  // #1：是否绘制 macOS 红绿灯按钮
     bool m_dualPane = false;
     bool m_hideAppNames = false;
     bool m_useMacIcons = true;

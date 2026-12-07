@@ -811,6 +811,7 @@ DockConfig DockConfig::LoadOrCreateDefault() {
 
     // ---- 启动台（iOS 26 透明液态玻璃框 / 双栏 / 分类 / 自定义移除图标）、苹果字体引擎、快捷键与官网版本推送 ----
     cfg.launchpadWindowed = ReadBoolOr(root, L"launchpadWindowed", true);
+    cfg.launchpadTrafficLights = ReadBoolOr(root, L"launchpadTrafficLights", true);
     cfg.launchpadDualPane = ReadBoolOr(root, L"launchpadDualPane", false);
     cfg.launchpadHideAppNames = ReadBoolOr(root, L"launchpadHideAppNames", false);
     cfg.launchpadGlassStyle = ReadStringOr(root, L"launchpadGlassStyle", L"ios26_clear");
@@ -1236,6 +1237,7 @@ bool DockConfig::Save() const {
     root.Insert(L"widgets", wArr);
 
     root.Insert(L"launchpadWindowed", JsonValue::CreateBooleanValue(launchpadWindowed));
+    root.Insert(L"launchpadTrafficLights", JsonValue::CreateBooleanValue(launchpadTrafficLights));
     root.Insert(L"launchpadDualPane", JsonValue::CreateBooleanValue(launchpadDualPane));
     root.Insert(L"launchpadHideAppNames", JsonValue::CreateBooleanValue(launchpadHideAppNames));
     root.Insert(L"launchpadGlassStyle", JsonValue::CreateStringValue(launchpadGlassStyle));

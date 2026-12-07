@@ -143,6 +143,7 @@ constexpr int kCtrlMusicEq = 358;
 constexpr int kCtrlWidgetAi = 359;
 constexpr int kCtrlIPhoneAutoFold = 360;
 constexpr int kCtrlLaunchpadDualPane = 361;
+constexpr int kCtrlLaunchpadTrafficLights = 399;  // #1
 constexpr int kCtrlUseAppleFont = 362;
 constexpr int kCtrlSyncSysFont = 363;
 constexpr int kCtrlAndroidScreenOff = 364;
@@ -1803,6 +1804,8 @@ void SettingsWindow::BuildLayout() {
         addSlider(kCtrlLaunchpadOpacity, L"启动台玻璃底色浓度", 0.00f, 0.92f, 0.01f);
         addSlider(kCtrlLaunchpadBlur, L"启动台折射模糊半径", 0.0f, 44.0f, 1.0f);
         addToggle(kCtrlLaunchpadDualPane, L"启用双栏布局（左侧常用应用 + 右侧全部应用）");
+        addToggle(kCtrlLaunchpadTrafficLights, L"显示 macOS 窗口控制按钮（红绿灯）",
+                  L"启动台窗口模式左上角的红/黄/绿按钮。关闭后不再绘制，避免与 Windows 软件的窗口按钮割裂");
         addToggle(kCtrlLaunchpadHideNames, L"隐藏应用名称（启动台仅显示纯净图标）",
                   L"隐藏图标下方文字标签，图标在网格内居中对齐呈现极简纯净观感");
         endCard(cKey);
@@ -2791,6 +2794,7 @@ bool SettingsWindow::GetToggleValue(int id) const {
         case kCtrlIPhoneAutoCrop: return m_config.iphoneMirrorAutoCrop;
         case kCtrlIPhoneAutoFold: return m_config.iphoneMirrorAutoFold;
         case kCtrlLaunchpadDualPane: return m_config.launchpadDualPane;
+        case kCtrlLaunchpadTrafficLights: return m_config.launchpadTrafficLights;
         case kCtrlLaunchpadHideNames: return m_config.launchpadHideAppNames;
         case kCtrlDesktopBoxes: return m_config.desktopBoxesEnabled;
         case kCtrlUseAppleFont: return m_config.useAppleFont;
@@ -2913,6 +2917,7 @@ void SettingsWindow::ToggleItem(int id) {
         case kCtrlIPhoneAutoCrop: m_config.iphoneMirrorAutoCrop = !m_config.iphoneMirrorAutoCrop; break;
         case kCtrlIPhoneAutoFold: m_config.iphoneMirrorAutoFold = !m_config.iphoneMirrorAutoFold; break;
         case kCtrlLaunchpadDualPane: m_config.launchpadDualPane = !m_config.launchpadDualPane; break;
+        case kCtrlLaunchpadTrafficLights: m_config.launchpadTrafficLights = !m_config.launchpadTrafficLights; break;
         case kCtrlLaunchpadHideNames: m_config.launchpadHideAppNames = !m_config.launchpadHideAppNames; break;
         case kCtrlDesktopBoxes: m_config.desktopBoxesEnabled = !m_config.desktopBoxesEnabled; break;
         case kCtrlUseAppleFont: m_config.useAppleFont = !m_config.useAppleFont; break;

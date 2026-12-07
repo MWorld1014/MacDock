@@ -218,6 +218,9 @@ struct DockConfig {
 
     // ---- 启动台（iOS 26 透明液态玻璃框 · 可选双栏 · 分类 · 自定义移除图标）、苹果字体引擎、快捷键与热角 ----
     bool launchpadWindowed = true;          // 默认开启：iOS 26 / macOS Tahoe 悬浮透明液态玻璃启动台框
+    // #1：启动台窗口模式左上角的 macOS 红绿灯按钮（红/黄关闭、绿切换全屏）。
+    // 关闭后不再绘制，点击热区也一并失效，避免与 Windows 软件界面的窗口按钮割裂。
+    bool launchpadTrafficLights = true;
     bool launchpadDualPane = false;         // 默认关闭：开启后左侧展示常用应用，右侧展示全部应用
     bool launchpadHideAppNames = false;     // 默认关闭：开启后启动台仅显示应用图标、隐藏下方文字名称
     std::wstring launchpadGlassStyle = L"ios26_clear"; // "ios26_clear" | "zero_pure" | "aurora_prism" | "frosted_silk" | "sync_dock"

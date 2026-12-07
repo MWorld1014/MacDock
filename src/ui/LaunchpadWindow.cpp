@@ -1229,6 +1229,7 @@ void LaunchpadWindow::SyncConfig(const DockConfig& config, const Theme& sysTheme
     m_dockTintStyle = config.dockTintStyle;
     m_dockGlassOpacity = config.glassOpacity;
     m_windowed = config.launchpadWindowed;
+    m_trafficLights = config.launchpadTrafficLights;
     m_dualPane = config.launchpadDualPane;
     m_hideAppNames = config.launchpadHideAppNames;
     m_glassStyle = config.launchpadGlassStyle;
@@ -1354,6 +1355,7 @@ void LaunchpadWindow::Toggle(const DockConfig& config, HMONITOR monitor, float d
 
     m_monitor = monitor ? monitor : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
     m_windowed = config.launchpadWindowed;
+    m_trafficLights = config.launchpadTrafficLights;
     m_dualPane = config.launchpadDualPane;
     m_hideAppNames = config.launchpadHideAppNames;
     m_glassStyle = config.launchpadGlassStyle;
@@ -1778,8 +1780,11 @@ void LaunchpadWindow::RedrawChromeOnly() {
             LiquidGlass::DrawIos26LiquidGlassFrame(
                 ctx, D2D1::RectF(0.0f, 0.0f, m_widthDip * s, m_heightDip * s), 32.0f * s, darkTheme, s,
                 m_cursorDipX * s, m_cursorDipY * s, m_glassStyle == L"aurora_prism");
-            LiquidGlass::DrawMacTrafficLights(ctx, 22.0f * s, 33.5f * s, 18.0f * s, 6.2f * s,
-                                              m_hoverTrafficIdx >= 0, m_hoverTrafficIdx, s);
+            // #1：仅在开启时绘制 macOS 红绿灯按钮，关闭后让出左上角、避免与 Windows 窗口按钮割裂。
+            if (m_trafficLights) {
+                LiquidGlass::DrawMacTrafficLights(ctx, 22.0f * s, 33.5f * s, 18.0f * s, 6.2f * s,
+                                                  m_hoverTrafficIdx >= 0, m_hoverTrafficIdx, s);
+            }
             winrt::com_ptr<ID2D1SolidColorBrush> gripArcB;
             ctx->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.42f), gripArcB.put());
             ctx->DrawLine(D2D1::Point2F((m_widthDip - 18.0f) * s, (m_heightDip - 8.5f) * s),
@@ -2596,7 +2601,7 @@ bool LaunchpadWindow::IsPointInGlassStyleButton(float dipX, float dipY) const {
 }
 
 int LaunchpadWindow::HitTestTrafficLight(float dipX, float dipY) const {
-    if (!m_windowed) return -1;
+    if (!m_windowed || !m_trafficLights) return -1;
     if (dipY < 21.0f || dipY > 46.0f) return -1;
     for (int i = 0; i < 3; ++i) {
         const float cx = 22.0f + i * 18.0f;
