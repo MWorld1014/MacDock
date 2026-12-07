@@ -331,13 +331,27 @@ bool g_wifiOptimisticOn = false;
 constexpr ULONGLONG kWifiOptimisticWindowMs = 1500;
 std::atomic<bool> g_radioRefreshing{false};
 
-std::atomic<bool> g_brightCacheValid{false};
-std::atomic<bool> g_brightSupported{false};
-std::atomic<float> g_brightCachedLevel{0.75f};
-std::atomic<ULONGLONG> g_brightUpdatedMs{0};
-std::atomic<bool> g_brightRefreshing{false};
-std::atomic<float> g_brightPendingSet{-1.0f};
-std::atomic<bool> g_brightSetWorkerActive{false};
+// #6：亮度缓存按显示器分开存。原先是全局单值，双屏时一个控制中心的探测/调节会覆盖另一个，
+// 导致外接屏亮度读不到或调错屏。HMONITOR 在会话内稳定，可直接作 key。
+struct BrightnessCacheEntry {
+    std::atomic<bool> cacheValid{false};
+    std::atomic<bool> supported{false};
+    std::atomic<float> cachedLevel{0.75f};
+    std::atomic<ULONGLONG> updatedMs{0};
+    std::atomic<bool> refreshing{false};
+    std::atomic<float> pendingSet{-1.0f};
+    std::atomic<bool> setWorkerActive{false};
+};
+
+std::mutex g_brightCacheMutex;
+std::unordered_map<HMONITOR, std::unique_ptr<BrightnessCacheEntry>> g_brightCaches;
+
+BrightnessCacheEntry& BrightnessCacheFor(HMONITOR monitor) {
+    std::lock_guard<std::mutex> lock(g_brightCacheMutex);
+    auto& slot = g_brightCaches[monitor];
+    if (!slot) slot = std::make_unique<BrightnessCacheEntry>();
+    return *slot;
+}
 
 void RefreshRadioCacheAsync() {
     bool expected = false;
@@ -778,64 +792,69 @@ bool SystemControl::QueryHardwareBrightness(HMONITOR monitor, float& outLevel) {
         return SystemAudio::GetBrightness(monitor, lv);
     };
 
-    if (g_brightCacheValid.load()) {
-        outLevel = g_brightCachedLevel.load();
-        if (now - g_brightUpdatedMs.load() > 4500 && !g_brightRefreshing.exchange(true)) {
-            std::thread([probeBright]() {
+    // #6：取该显示器自己的缓存，双屏互不覆盖。
+    BrightnessCacheEntry& cache = BrightnessCacheFor(monitor);
+
+    if (cache.cacheValid.load()) {
+        outLevel = cache.cachedLevel.load();
+        if (now - cache.updatedMs.load() > 4500 && !cache.refreshing.exchange(true)) {
+            std::thread([probeBright, &cache]() {
                 {
                     ComInitGuard comGuard(COINIT_MULTITHREADED);
                     try {
-                        float lv = g_brightCachedLevel.load();
+                        float lv = cache.cachedLevel.load();
                         const bool sup = probeBright(lv);
-                        g_brightSupported.store(sup);
-                        if (sup) g_brightCachedLevel.store(lv);
-                        g_brightUpdatedMs.store(GetTickCount64());
+                        cache.supported.store(sup);
+                        if (sup) cache.cachedLevel.store(lv);
+                        cache.updatedMs.store(GetTickCount64());
                     } catch (...) {
                     }
                 }
-                g_brightRefreshing.store(false);
+                cache.refreshing.store(false);
             }).detach();
         }
-        return g_brightSupported.load();
+        return cache.supported.load();
     }
 
     // 首次异步探测硬件亮度，绝不在 UI 主线程同步等待 DDC/CI I2C 总线（避免 400ms 卡顿）
-    if (!g_brightRefreshing.exchange(true)) {
-        std::thread([probeBright]() {
+    if (!cache.refreshing.exchange(true)) {
+        std::thread([probeBright, &cache]() {
             {
                 ComInitGuard comGuard(COINIT_MULTITHREADED);
                 try {
                     float lv = 0.75f;
                     const bool sup = probeBright(lv);
-                    g_brightSupported.store(sup);
-                    if (sup) g_brightCachedLevel.store(lv);
-                    g_brightUpdatedMs.store(GetTickCount64());
-                    g_brightCacheValid.store(true);
+                    cache.supported.store(sup);
+                    if (sup) cache.cachedLevel.store(lv);
+                    cache.updatedMs.store(GetTickCount64());
+                    cache.cacheValid.store(true);
                 } catch (...) {
                 }
             }
-            g_brightRefreshing.store(false);
+            cache.refreshing.store(false);
         }).detach();
     }
-    outLevel = g_brightCachedLevel.load();
-    return g_brightSupported.load();
+    outLevel = cache.cachedLevel.load();
+    return cache.supported.load();
 }
 
 bool SystemControl::SetHardwareBrightness(HMONITOR monitor, float level) {
     const float clamped = mathx::Clamp(level, 0.0f, 1.0f);
     const bool isInternal = IsInternalLaptopMonitor(monitor);
-    g_brightCachedLevel.store(clamped);
-    g_brightUpdatedMs.store(GetTickCount64());
-    g_brightPendingSet.store(clamped);
+    // #6：写入该显示器自己的缓存与待设队列，调节一块屏不会串到另一块。
+    BrightnessCacheEntry& cache = BrightnessCacheFor(monitor);
+    cache.cachedLevel.store(clamped);
+    cache.updatedMs.store(GetTickCount64());
+    cache.pendingSet.store(clamped);
 
     bool expected = false;
-    if (g_brightSetWorkerActive.compare_exchange_strong(expected, true)) {
-        std::thread([monitor, isInternal]() {
+    if (cache.setWorkerActive.compare_exchange_strong(expected, true)) {
+        std::thread([monitor, isInternal, &cache]() {
             ComInitGuard comGuard(COINIT_MULTITHREADED);
             for (;;) {
                 try {
                     while (true) {
-                        const float target = g_brightPendingSet.exchange(-1.0f);
+                        const float target = cache.pendingSet.exchange(-1.0f);
                         if (target < 0.0f) break;
                         if (isInternal) {
                             if (!WmiSetBrightness(target)) {
@@ -844,15 +863,15 @@ bool SystemControl::SetHardwareBrightness(HMONITOR monitor, float level) {
                         } else {
                             SystemAudio::SetBrightness(monitor, target);
                         }
-                        g_brightUpdatedMs.store(GetTickCount64());
+                        cache.updatedMs.store(GetTickCount64());
                     }
                 } catch (...) {
                 }
-                g_brightSetWorkerActive.store(false);
+                cache.setWorkerActive.store(false);
                 // 退出前复查是否期间有新目标值写入，彻底消除 Lost Wakeup
-                if (g_brightPendingSet.load() >= 0.0f) {
+                if (cache.pendingSet.load() >= 0.0f) {
                     bool retryExpected = false;
-                    if (g_brightSetWorkerActive.compare_exchange_strong(retryExpected, true)) {
+                    if (cache.setWorkerActive.compare_exchange_strong(retryExpected, true)) {
                         continue;
                     }
                 }
@@ -866,6 +885,11 @@ bool SystemControl::SetHardwareBrightness(HMONITOR monitor, float level) {
 DisplayStateSnapshot SystemControl::QueryDisplayState(HMONITOR monitor) {
     DisplayStateSnapshot snap;
     snap.hardwareBrightnessSupported = QueryHardwareBrightness(monitor, snap.brightness);
+    // #6：已探测完成且确认不支持时，标记给 UI 显示明确提示，避免静默失败。
+    {
+        BrightnessCacheEntry& cache = BrightnessCacheFor(monitor);
+        snap.brightnessUnsupported = cache.cacheValid.load() && !cache.supported.load();
+    }
     {
         std::lock_guard<std::mutex> lock(g_displayMutex);
         snap.nightShiftEnabled = g_nightShiftOn;

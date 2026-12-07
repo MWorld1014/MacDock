@@ -59,6 +59,9 @@ struct DisplayModeOption {
 struct DisplayStateSnapshot {
     bool hardwareBrightnessSupported = false;
     float brightness = 1.0f;  // 0.0 .. 1.0（仅 hardwareBrightnessSupported=true 时为真实硬件亮度）
+    // #6：该显示器已探测但不支持硬件亮度（DDC/CI 与 WMI 均不可用）。为 true 时 UI 应明确提示
+    // 「不支持硬件亮度调节」，而不是静默隐藏滑块让用户以为点击没反应。
+    bool brightnessUnsupported = false;
     bool nightShiftEnabled = false;
     bool trueToneEnabled = false;
     std::wstring monitorName = L"内建显示器";

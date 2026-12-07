@@ -934,8 +934,13 @@ void ControlCenterWindow::DrawMainView(ID2D1DeviceContext* ctx, float s) {
         MacIcons::DrawDisplay(ctx, 38.0f * s, (dispY + dispH * 0.5f) * s, 16.0f * s, textB.get());
         if (m_titleFmt) {
             wchar_t dsub[80]{};
-            swprintf_s(dsub, L"显示器 · %d×%d %dHz", m_display.currentWidth, m_display.currentHeight,
-                       m_display.currentHz);
+            // #6：已确认该显示器不支持硬件亮度时，明确提示，而不是只显示分辨率让人以为亮度调节失效。
+            if (m_display.brightnessUnsupported) {
+                swprintf_s(dsub, L"此显示器不支持硬件亮度调节");
+            } else {
+                swprintf_s(dsub, L"显示器 · %d×%d %dHz", m_display.currentWidth, m_display.currentHeight,
+                           m_display.currentHz);
+            }
             ctx->DrawTextW(dsub, static_cast<UINT32>(wcslen(dsub)), m_titleFmt.get(),
                            D2D1::RectF(58.0f * s, dispY * s, 302.0f * s, (dispY + dispH) * s), textB.get());
         }
@@ -1487,6 +1492,11 @@ void ControlCenterWindow::DrawDisplayView(ID2D1DeviceContext* ctx, float s) {
                               m_activeBriTrack.h * s, m_display.brightness, trackB.get(), whiteB.get(),
                               sepB.get(), darkGlyphB.get(), true, false, s);
         y += 74.0f;
+    } else if (m_display.brightnessUnsupported && m_titleFmt) {
+        // #6：该显示器不支持硬件亮度，给出明确说明，避免滑块缺失被当成没反应。
+        ctx->DrawTextW(L"此显示器不支持硬件亮度调节", 14, m_titleFmt.get(),
+                       D2D1::RectF(18.0f * s, y * s, (m_panelW - 18.0f) * s, (y + 24.0f) * s), subB.get());
+        y += 30.0f;
     }
 
     const float modeW = (m_panelW - 44.0f) / 3.0f;
