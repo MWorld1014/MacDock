@@ -189,6 +189,7 @@ constexpr int kCtrlOpenLaunchpad = 404;
 constexpr int kCtrlOpenMissionControl = 405;
 constexpr int kCtrlOpenConfig = 406;
 constexpr int kCtrlRestoreDefaults = 407;
+constexpr int kCtrlRestoreLastBackup = 475;
 constexpr int kCtrlRestoreTaskbar = 408;
 constexpr int kCtrlRestoreNativeAltTab = 409;
 constexpr int kCtrlResetWidgets = 410;
@@ -241,6 +242,11 @@ constexpr int kCtrlNotifQuietStartDec = 457;
 constexpr int kCtrlNotifQuietStartInc = 458;
 constexpr int kCtrlNotifQuietEndDec = 459;
 constexpr int kCtrlNotifQuietEndInc = 460;
+constexpr int kCtrlHotCornerTopLeft = 470;
+constexpr int kCtrlHotCornerTopRight = 471;
+constexpr int kCtrlHotCornerBottomRight = 472;
+constexpr int kCtrlHotCornerBottomLeft = 473;
+constexpr int kCtrlClickWallpaperShowDesktop = 474;
 constexpr int kCtrlNotifAddMuteDraft = 461;
 constexpr int kCtrlNotifAddRunningMute = 462;
 constexpr int kCtrlNotifClearMuted = 463;
@@ -1863,7 +1869,17 @@ void SettingsWindow::BuildLayout() {
                   L"关闭时不安装底层鼠标钩子，完全不占用鼠标前进 / 后退侧键");
         addToggle(kCtrlSnapHotkeys, L"启用 Ctrl+Alt+方向键 / Enter 快捷分屏（默认关闭）",
                   L"需同时开启上方总开关生效；关闭时不占用 Ctrl+Alt+←/→/↓/Enter");
-        addToggle(kCtrlHotCorners, L"启用屏幕热角（默认关闭）", L"鼠标滑向左上角打开调度中心，右上角打开启动台");
+        addToggle(kCtrlHotCorners, L"启用屏幕热角（默认关闭）", L"可分别为左上/右上/左下/右下角指定动作（启动台/调度中心/显示桌面）");
+        addSubLabel(L"左上角动作");
+        addSegments(kCtrlHotCornerTopLeft, {L"无", L"启动台", L"调度中心", L"显示桌面"});
+        addSubLabel(L"右上角动作");
+        addSegments(kCtrlHotCornerTopRight, {L"无", L"启动台", L"调度中心", L"显示桌面"});
+        addSubLabel(L"左下角动作");
+        addSegments(kCtrlHotCornerBottomLeft, {L"无", L"启动台", L"调度中心", L"显示桌面"});
+        addSubLabel(L"右下角动作");
+        addSegments(kCtrlHotCornerBottomRight, {L"无", L"启动台", L"调度中心", L"显示桌面"});
+        addToggle(kCtrlClickWallpaperShowDesktop, L"点按墙纸以显示桌面（默认关闭）",
+                  L"仿 macOS Sonoma：单击桌面空白墙纸收起全部窗口，再点一次还原；点桌面图标不受影响，独立于热角开关");
         addToggle(kCtrlAutoStart, L"随 Windows 登录自动启动 MacDock（管理员计划任务）");
         endCard(cHk);
 
@@ -1930,6 +1946,8 @@ void SettingsWindow::BuildLayout() {
 
         addActionPair(kCtrlRestoreDefaults, L"恢复全部默认设置", false,
                       kCtrlRestoreTaskbar, L"立即恢复显示原生任务栏", false);
+
+        addSingleAction(kCtrlRestoreLastBackup, L"恢复上一次备份的设置", false);
     } else if (m_activeTab == 7) {
         // ---- Tab 7: 官方宣传网站更新源与开发者日志 ----
         addSection(L"版本与在线更新");
@@ -2828,6 +2846,7 @@ bool SettingsWindow::GetToggleValue(int id) const {
         case kCtrlMouseSideSnap: return m_config.enableMouseSideSnap;
         case kCtrlSnapHotkeys: return m_config.enableSnapHotkeys;
         case kCtrlHotCorners: return m_config.enableHotCorners;
+        case kCtrlClickWallpaperShowDesktop: return m_config.clickWallpaperShowDesktop;
         case kCtrlAutoStart: return m_autoStart;
         default:
             if (const wchar_t* mbKey = MenuBarItemKeyForCtrl(id)) {
@@ -2971,6 +2990,9 @@ void SettingsWindow::ToggleItem(int id) {
         case kCtrlMouseSideSnap: m_config.enableMouseSideSnap = !m_config.enableMouseSideSnap; break;
         case kCtrlSnapHotkeys: m_config.enableSnapHotkeys = !m_config.enableSnapHotkeys; break;
         case kCtrlHotCorners: m_config.enableHotCorners = !m_config.enableHotCorners; break;
+        case kCtrlClickWallpaperShowDesktop:
+            m_config.clickWallpaperShowDesktop = !m_config.clickWallpaperShowDesktop;
+            break;
         default:
             if (const wchar_t* mbKey = MenuBarItemKeyForCtrl(id)) {
                 ToggleMenuBarItemVisible(m_config, mbKey);
@@ -3004,6 +3026,10 @@ int SettingsWindow::GetSegmentSelected(int id) const {
     }
     if (id == kCtrlIslandStyle) return (m_config.islandStyle == L"notch") ? 1 : 0;
     if (id == kCtrlLaunchpadMode) return m_config.launchpadWindowed ? 1 : 0;
+    if (id == kCtrlHotCornerTopLeft) return m_config.hotCornerTopLeft;
+    if (id == kCtrlHotCornerTopRight) return m_config.hotCornerTopRight;
+    if (id == kCtrlHotCornerBottomLeft) return m_config.hotCornerBottomLeft;
+    if (id == kCtrlHotCornerBottomRight) return m_config.hotCornerBottomRight;
     if (id == kCtrlLaunchpadGlassStyle) {
         if (m_config.launchpadGlassStyle == L"zero_pure") return 1;
         if (m_config.launchpadGlassStyle == L"aurora_prism") return 2;
@@ -3193,6 +3219,14 @@ void SettingsWindow::SelectSegment(int id, int segIndex) {
         m_config.islandStyle = (segIndex == 1) ? L"notch" : L"capsule";
     } else if (id == kCtrlLaunchpadMode) {
         m_config.launchpadWindowed = (segIndex == 1);
+    } else if (id == kCtrlHotCornerTopLeft) {
+        m_config.hotCornerTopLeft = std::clamp(segIndex, 0, 3);
+    } else if (id == kCtrlHotCornerTopRight) {
+        m_config.hotCornerTopRight = std::clamp(segIndex, 0, 3);
+    } else if (id == kCtrlHotCornerBottomLeft) {
+        m_config.hotCornerBottomLeft = std::clamp(segIndex, 0, 3);
+    } else if (id == kCtrlHotCornerBottomRight) {
+        m_config.hotCornerBottomRight = std::clamp(segIndex, 0, 3);
     } else if (id == kCtrlLaunchpadGlassStyle) {
         static const wchar_t* kStyles[] = {L"ios26_clear", L"zero_pure", L"aurora_prism", L"frosted_silk",
                                            L"sync_dock"};
@@ -5169,6 +5203,9 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                         break;
                     case kCtrlRestoreDefaults:
                         if (m_callbacks.onRestoreDefaults) m_callbacks.onRestoreDefaults();
+                        break;
+                    case kCtrlRestoreLastBackup:
+                        if (m_callbacks.onRestoreLastBackup) m_callbacks.onRestoreLastBackup();
                         break;
                     case kCtrlRestoreTaskbar:
                         if (m_callbacks.onRestoreSystemTaskbar) m_callbacks.onRestoreSystemTaskbar();

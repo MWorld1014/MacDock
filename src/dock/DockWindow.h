@@ -32,6 +32,7 @@
 #include "shell/BugReportService.h"
 #include "shell/ClipboardService.h"
 #include "shell/DoubleCtrlMonitor.h"
+#include "shell/DesktopClickMonitor.h"
 #include "shell/DropTarget.h"
 #include "shell/FileIndexEngine.h"
 #include "shell/FullscreenDetector.h"
@@ -254,6 +255,11 @@ private:
     void ToggleQuickSearch(std::optional<file_search_logic::QuickSearchMode> forceMode = std::nullopt);
     void ToggleMissionControl();
     void ToggleStageManager();
+    void ToggleShowDesktop();
+    void ShowDesktop();
+    void ExitShowDesktop();
+    void RestoreLastBackup();
+    void HandleWallpaperClick(bool blankWallpaper);
     void ToggleDesktopBoxes();
     void RefreshAllTypography();
     void ToggleIPhoneMirror();
@@ -315,10 +321,13 @@ private:
     ClipboardService m_clipboardService;
     FileIndexEngine m_fileIndex;
     DoubleCtrlMonitor m_doubleCtrl;
+    DesktopClickMonitor m_desktopClickMonitor;
     std::unordered_map<const void*, uint64_t> m_itemLastWakeMs;
     IslandHubService m_islandHub;
     IslandProcessController m_islandProcess;
     bool m_lastIslandAlive = false;
+    bool m_showDesktopActive = false;
+    std::vector<HWND> m_showDesktopHwnds;
     ContextMenuWindow m_contextMenu;
     SettingsWindow m_settings;
     StageManager m_stageManager;

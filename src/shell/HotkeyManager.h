@@ -26,6 +26,7 @@ enum class HotkeyAction {
     SnapCenter = 14,
     SnapMaximize = 15,
     QuickSearch = 16,
+    ShowDesktop = 17,
 };
 
 namespace hotkey_logic {
@@ -337,6 +338,7 @@ public:
     void ConfigureLaunchpadHotkey(const std::wstring& shortcut);
     void ConfigureSpotlightHotkey(const std::wstring& shortcut);
     void ConfigureActionHotkey(HotkeyAction action, const std::wstring& shortcut);
+    void ConfigureHotCornerActions(int topLeft, int topRight, int bottomLeft, int bottomRight);
     void ConfigureStageSwitcher(bool enabled, const std::wstring& shortcut);
     void ConfigureQuickSearchHotkey(bool enabled, const std::wstring& shortcut);
 
@@ -403,7 +405,11 @@ private:
     std::atomic<bool> m_consumedXBtn1{false};
     std::atomic<bool> m_consumedXBtn2{false};
 
-    int m_cornerCandidate = 0;       // 0=无, 1=左上, 2=右上
+    int m_cornerCandidate = 0;       // 0=无, 1=左上, 2=右上, 3=左下, 4=右下
+    int m_cornerTL = 2;              // 触发角动作：0=无 1=启动台 2=调度中心 3=显示桌面
+    int m_cornerTR = 1;
+    int m_cornerBL = 0;
+    int m_cornerBR = 3;
     uint64_t m_cornerEnterMs = 0;    // 真实进入极角的时间戳（毫秒），杜绝单次 tick 过线
     bool m_cornerLatched = false;    // 触发后必须离开角落 >48px 才能复位，杜绝原地循环自启
     bool m_seenOutsideCorner = false; // 启动/解锁时若鼠标本来就在角落，须先移出再滑入才有效

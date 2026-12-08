@@ -309,6 +309,7 @@ void UnregisterSessionChangeNotification(HWND hwnd) {
 
 DockWindow::~DockWindow() {
     m_doubleCtrl.Shutdown();
+    m_desktopClickMonitor.Shutdown();
     m_fileIndex.Shutdown();
     m_bugService.Shutdown();
     m_clipboardService.Shutdown();
@@ -622,6 +623,7 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
             ReloadConfig(DockConfig::ResetToDefault());
             m_settings.SyncConfig(m_config);
         },
+        [this]() { RestoreLastBackup(); },
         [this]() { ToggleControlCenter(); },
         [this]() { ToggleNotificationCenter(); },
         [this]() { ToggleLaunchpad(); },
@@ -1015,6 +1017,9 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
     });
     m_fileIndex.Start(1800, [this]() { m_quickSearch.NotifyIndexStatusChanged(); });
     m_doubleCtrl.Initialize(hInst, [this]() { ToggleQuickSearch(); });
+    m_desktopClickMonitor.Initialize(hInst, [this](bool blankWallpaper) {
+        HandleWallpaperClick(blankWallpaper);
+    });
 
     m_desktopWidgets.Initialize(hInst, m_comp, m_gfx, m_weatherService, m_mediaSession, m_contextMenu, {
         [this](const std::wstring& id, float xDip, float yDip) {
@@ -1306,6 +1311,25 @@ void DockWindow::ReloadConfig(const DockConfig& config) {
     Wake();
 }
 
+void DockWindow::RestoreLastBackup() {
+    const std::wstring latest = DockConfig::LatestConfigSnapshotPath();
+    if (latest.empty()) {
+        MessageBoxW(m_renderHwnd,
+                    L"还没有可恢复的配置备份。\n"
+                    L"每次点「恢复全部默认设置」前，MacDock 都会先把当前配置备份到 config-history 目录。",
+                    L"恢复上一次备份的设置", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    if (!CopyFileW(latest.c_str(), DockConfig::ConfigPath().c_str(), FALSE)) {
+        MessageBoxW(m_renderHwnd, L"恢复失败：无法写入 config.json，请检查文件是否被占用。",
+                    L"恢复上一次备份的设置", MB_OK | MB_ICONERROR);
+        return;
+    }
+    ReloadConfig(DockConfig::LoadOrCreateDefault());
+    MessageBoxW(m_renderHwnd, (L"已恢复最近一次备份：\n" + latest).c_str(),
+                L"恢复上一次备份的设置", MB_OK | MB_ICONINFORMATION);
+}
+
 void DockWindow::HandleDeviceLost() {
     LOG(L"Handling D3D11/D2D device lost...");
     const bool settingsWasVisible = m_settings.IsVisible();
@@ -1558,6 +1582,9 @@ void DockWindow::ApplySuiteModules(uint32_t mask) {
         m_hotkeys.SetMouseSideButtonSnapEnabled(m_gameModeActive ? false : m_config.enableMouseSideSnap);
         m_hotkeys.SetHotkeysEnabled(m_gameModeActive ? false : m_config.enableGlobalHotkeys);
         m_hotkeys.SetHotCornersEnabled(m_gameModeActive ? false : m_config.enableHotCorners);
+        m_hotkeys.ConfigureHotCornerActions(m_config.hotCornerTopLeft, m_config.hotCornerTopRight,
+                                            m_config.hotCornerBottomLeft, m_config.hotCornerBottomRight);
+        m_desktopClickMonitor.SetEnabled(m_gameModeActive ? false : m_config.clickWallpaperShowDesktop);
         m_hotkeys.ConfigureStageSwitcher(m_gameModeActive ? false : m_config.replaceAltTabWithStage,
                                          m_config.stageSwitcherHotkey);
         m_doubleCtrl.SetGameModeSuspended(m_gameModeActive);
@@ -1744,7 +1771,12 @@ void DockWindow::ApplyLiveConfig(const DockConfig& updated, bool persist) {
         (updated.enableSnapHotkeys != m_config.enableSnapHotkeys) ||
         (updated.enableDoubleCtrlSearch != m_config.enableDoubleCtrlSearch) ||
         (updated.quickSearchHotkey != m_config.quickSearchHotkey) ||
-        (updated.enableHotCorners != m_config.enableHotCorners)) {
+        (updated.enableHotCorners != m_config.enableHotCorners) ||
+        (updated.hotCornerTopLeft != m_config.hotCornerTopLeft) ||
+        (updated.hotCornerTopRight != m_config.hotCornerTopRight) ||
+        (updated.hotCornerBottomLeft != m_config.hotCornerBottomLeft) ||
+        (updated.hotCornerBottomRight != m_config.hotCornerBottomRight) ||
+        (updated.clickWallpaperShowDesktop != m_config.clickWallpaperShowDesktop)) {
         suiteMask |= kSuiteHotkeys;
     }
     if ((updated.wallpaperMode != m_config.wallpaperMode) ||
@@ -7387,6 +7419,56 @@ void DockWindow::ToggleMissionControl() {
     m_missionControl.Toggle(m_windowTracker.Apps(), actMon, actDpi, m_theme);
 }
 
+// macOS「显示桌面」核心：暂时最小化当前所有普通窗口露出桌面；再次触发或点 Dock 应用即恢复。
+// 与台前调度 ApplyStageVisibility 同款最小化/恢复机制（SW_MINIMIZE / SW_RESTORE），不改窗口坐标、最稳。
+void DockWindow::ToggleShowDesktop() {
+    if (m_showDesktopActive) ExitShowDesktop();
+    else ShowDesktop();
+}
+
+// 仿 macOS「点按墙纸以显示桌面」：未激活时仅桌面空白墙纸触发收起；激活后桌面任意点击（含图标）即还原。
+void DockWindow::HandleWallpaperClick(bool blankWallpaper) {
+    if (m_showDesktopActive) {
+        ExitShowDesktop();
+        return;
+    }
+    if (blankWallpaper) ShowDesktop();
+}
+
+void DockWindow::ShowDesktop() {
+    if (m_showDesktopActive) return;
+    m_windowTracker.Refresh();
+    m_showDesktopHwnds.clear();
+    const DWORD selfPid = GetCurrentProcessId();
+    for (const auto& app : m_windowTracker.Apps()) {
+        for (const auto& w : app.windows) {
+            HWND h = w.hwnd;
+            if (!h || !IsWindow(h) || !IsWindowVisible(h) || IsIconic(h) || IsHungAppWindow(h)) continue;
+            DWORD pid = 0;
+            GetWindowThreadProcessId(h, &pid);
+            if (pid == 0 || pid == selfPid) continue;  // 跳过 MacDock 自身窗口
+            const LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            if ((ex & WS_EX_TOOLWINDOW) != 0 || (ex & WS_EX_NOACTIVATE) != 0) continue;
+            if (std::find(m_showDesktopHwnds.begin(), m_showDesktopHwnds.end(), h) != m_showDesktopHwnds.end())
+                continue;
+            m_showDesktopHwnds.push_back(h);
+        }
+    }
+    for (HWND h : m_showDesktopHwnds) {
+        if (h && IsWindow(h) && !IsIconic(h)) ShowWindowAsync(h, SW_MINIMIZE);
+    }
+    m_showDesktopActive = true;
+}
+
+void DockWindow::ExitShowDesktop() {
+    if (!m_showDesktopActive) return;
+    for (HWND h : m_showDesktopHwnds) {
+        if (h && IsWindow(h) && IsIconic(h)) ShowWindowAsync(h, SW_RESTORE);
+    }
+    m_showDesktopHwnds.clear();
+    m_showDesktopActive = false;
+}
+
 void DockWindow::ToggleStageManager() {
     m_config.stageManagerEnabled = !m_config.stageManagerEnabled;
     SaveConfigSync(m_config);
@@ -7695,6 +7777,7 @@ void DockWindow::HandleHotkeyAction(HotkeyAction action) {
         case HotkeyAction::Launchpad: ToggleLaunchpad(); break;
         case HotkeyAction::Spotlight: ToggleSpotlight(); break;
         case HotkeyAction::MissionControl: ToggleMissionControl(); break;
+        case HotkeyAction::ShowDesktop: ToggleShowDesktop(); break;
         case HotkeyAction::ToggleStageManager: ToggleStageManager(); break;
         case HotkeyAction::ControlCenter: ToggleControlCenter(); break;
         case HotkeyAction::NotificationCenter: ToggleNotificationCenter(); break;

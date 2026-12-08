@@ -584,6 +584,7 @@ std::wstring ComputeTrayPinKey(const std::wstring& exePath) {
     if (low.find(L"gameviewer") == 0) return L"gameviewer";
     if (low == L"league of legends") return L"leagueoflegends_game";
     if (low == L"leagueclientux" || low == L"leagueclient") return L"leagueoflegends_client";
+    if (low == L"steamwebhelper") return L"steam";
     return low;
 }
 
@@ -605,6 +606,7 @@ std::wstring CleanTrayFriendlyName(const std::wstring& exePath, const std::wstri
     if (lower == L"clash-verge" || lower == L"clash") return L"Clash Verge";
     if (lower == L"gameviewer") return L"UU远程";
     if (lower == L"douyin_tray" || lower == L"douyin") return L"抖音";
+    if (lower == L"steam" || lower == L"steamwebhelper") return L"Steam";
     if (lower == L"chrome") return L"Chrome";
     if (lower == L"antigravity") return L"Antigravity";
     if (lower == L"workbuddy") return L"WorkBuddy";
@@ -1600,6 +1602,7 @@ std::vector<BackgroundTrayApp> TrayBridge::EnumerateBackgroundApps(size_t maxCou
     mergeFamily(L"aliworkbench.exe", L"aliim.exe");
     mergeFamily(L"geminiapplauncher.exe", L"gemini.exe");
     mergeFamily(L"listary.exe", L"listaryservice.exe");
+    mergeFamily(L"steam.exe", L"steamwebhelper.exe");
 
     // 实时采集系统内真正存活的托盘回调窗口与会话存活窗口属主集合（零跨进程侵入、亚毫秒完成）
     const auto liveTrayCallbackByPid = CollectLiveTrayCallbackWindows();

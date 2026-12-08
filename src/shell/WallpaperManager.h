@@ -119,6 +119,9 @@ private:
 
     static bool IsValidCached4KFile(const std::wstring& filePath);
     static bool IsValidImageFile(const std::wstring& filePath, uint64_t minBytes = 64);
+    // 默认壁纸缺失时从安装目录 wallpapers\ 自动补回（卸载/换机后仍能恢复默认 Catalina 静态壁纸）
+    // 返回 true 表示本次确有补回，调用方须重扫目录让新文件立即进入壁纸条目
+    static bool EnsureDefaultWallpaper(const std::wstring& fixedPath);
     static bool DownloadUrlToFileWinHttp(const std::wstring& url, const std::wstring& dstPath,
                                          uint64_t minExpectedBytes,
                                          const std::function<void(int)>& onProgress);

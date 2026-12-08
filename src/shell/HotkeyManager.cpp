@@ -210,6 +210,13 @@ void HotkeyManager::SetHotCornersEnabled(bool enabled) {
     m_seenOutsideCorner = false;
 }
 
+void HotkeyManager::ConfigureHotCornerActions(int topLeft, int topRight, int bottomLeft, int bottomRight) {
+    m_cornerTL = topLeft;
+    m_cornerTR = topRight;
+    m_cornerBL = bottomLeft;
+    m_cornerBR = bottomRight;
+}
+
 void HotkeyManager::ConfigureStageSwitcher(bool enabled, const std::wstring& shortcut) {
     if (m_hwnd) UnregisterHotKey(m_hwnd, kIdStageCustom);
 
@@ -601,11 +608,15 @@ void HotkeyManager::PollHotCorners(HMONITOR /*monitor*/, float dtSec) {
                                                 MONITOR_DEFAULTTONULL) == nullptr);
     const bool topIsOuter = (MonitorFromPoint(POINT{pt.x, mi.rcMonitor.top - 2},
                                               MONITOR_DEFAULTTONULL) == nullptr);
+    const bool bottomIsOuter = (MonitorFromPoint(POINT{pt.x, mi.rcMonitor.bottom + 2},
+                                                 MONITOR_DEFAULTTONULL) == nullptr);
 
     // 若已锁存（上次已触发），必须先明确离开极角区域 >48px 后才解除锁存，杜绝鼠标停在角落循环自启
     const bool nearTopLeftZone = (pt.x <= mi.rcMonitor.left + 48 && pt.y <= mi.rcMonitor.top + 48);
     const bool nearTopRightZone = (pt.x >= mi.rcMonitor.right - 49 && pt.y <= mi.rcMonitor.top + 48);
-    if (!nearTopLeftZone && !nearTopRightZone) {
+    const bool nearBottomLeftZone = (pt.x <= mi.rcMonitor.left + 48 && pt.y >= mi.rcMonitor.bottom - 49);
+    const bool nearBottomRightZone = (pt.x >= mi.rcMonitor.right - 49 && pt.y >= mi.rcMonitor.bottom - 49);
+    if (!nearTopLeftZone && !nearTopRightZone && !nearBottomLeftZone && !nearBottomRightZone) {
         m_cornerLatched = false;
         m_seenOutsideCorner = true;
     }
@@ -615,6 +626,12 @@ void HotkeyManager::PollHotCorners(HMONITOR /*monitor*/, float dtSec) {
         corner = 1;
     } else if (topIsOuter && rightIsOuter && pt.x >= mi.rcMonitor.right - 3 && pt.y <= mi.rcMonitor.top + 2) {
         corner = 2;
+    } else if (bottomIsOuter && leftIsOuter && pt.x <= mi.rcMonitor.left + 2 &&
+               pt.y >= mi.rcMonitor.bottom - 3) {
+        corner = 3;
+    } else if (bottomIsOuter && rightIsOuter && pt.x >= mi.rcMonitor.right - 3 &&
+               pt.y >= mi.rcMonitor.bottom - 3) {
+        corner = 4;
     }
 
     if (corner == 0) {
@@ -656,6 +673,11 @@ void HotkeyManager::PollHotCorners(HMONITOR /*monitor*/, float dtSec) {
         m_cornerLatched = true;
         m_cornerCandidate = 0;
         m_cornerEnterMs = 0;
-        m_onAction(corner == 1 ? HotkeyAction::MissionControl : HotkeyAction::Launchpad);
+        const int cornerCode =
+            (corner == 1) ? m_cornerTL
+                          : (corner == 2) ? m_cornerTR : (corner == 3) ? m_cornerBL : m_cornerBR;
+        if (cornerCode == 1) m_onAction(HotkeyAction::Launchpad);
+        else if (cornerCode == 2) m_onAction(HotkeyAction::MissionControl);
+        else if (cornerCode == 3) m_onAction(HotkeyAction::ShowDesktop);
     }
 }

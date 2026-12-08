@@ -116,6 +116,15 @@ Copy-Item $exe $dist -Force
 $size = [math]::Round((Get-Item (Join-Path $dist 'MacDock.exe')).Length / 1KB)
 Write-Host "Done: $dist\MacDock.exe ($size KB)" -ForegroundColor Green
 
+# 打包默认壁纸（缺失时由 WallpaperManager::EnsureDefaultWallpaper 从 exe 同级 wallpapers\ 自动补回）
+$wallpapers = Join-Path $root 'wallpapers'
+if (Test-Path $wallpapers) {
+    $distWallpapers = Join-Path $dist 'wallpapers'
+    New-Item -ItemType Directory -Force -Path $distWallpapers | Out-Null
+    Copy-Item (Join-Path $wallpapers '*') $distWallpapers -Recurse -Force
+    Write-Host "Done: $distWallpapers (bundled default wallpapers)" -ForegroundColor Green
+}
+
 $islandExe = Join-Path $buildDir 'MacDockIsland.exe'
 if (Test-Path $islandExe) {
     $islandDistDir = Join-Path $dist 'tools\DynamicIsland'

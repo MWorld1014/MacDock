@@ -231,6 +231,8 @@ void MissionControlWindow::Redraw() {
                            whiteB.get());
         }
 
+        // 「显示桌面」不在调度中心内提供入口：按 macOS 语义，点桌面墙纸空白处切换显示桌面
+
         if (m_tiles.empty() && m_headerFmt) {
             const wchar_t* emptyMsg = L"当前没有打开的应用窗口（点击任意位置退出）";
             ctx->DrawTextW(emptyMsg, static_cast<UINT32>(wcslen(emptyMsg)), m_headerFmt.get(),

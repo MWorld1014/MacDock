@@ -2724,6 +2724,31 @@ void TestWave1AConfigSecurityAndStringUtil() {
         CHECK(!resetCfg.hideOnMaximized);
         CHECK(Near(resetCfg.menuBarScale, 1.0f));
         CHECK(!resetCfg.pinned.empty());
+        // 默认壁纸必须是用户壁纸目录里的 Catalina 静态岛景，恢复默认后自动回到这张
+        CHECK(resetCfg.wallpaperMode == L"fixed");
+        CHECK(resetCfg.fixedWallpaperPath.find(L"\\wallpapers\\catalina_static.jpg") != std::wstring::npos);
+
+        // 新增：恢复默认前必须把误触前的用户配置快照到 config-history，原设置绝不无迹可寻
+        {
+            const std::filesystem::path histDir =
+                std::filesystem::path(g_sandboxDir) / L"config-history";
+            int snapCount = 0;
+            bool hasUserSettings = false;
+            if (std::filesystem::exists(histDir)) {
+                for (const auto& entry : std::filesystem::directory_iterator(histDir)) {
+                    if (!entry.is_regular_file() || entry.path().extension() != L".json") continue;
+                    ++snapCount;
+                    std::ifstream ifs(entry.path(), std::ios::binary);
+                    const std::string raw((std::istreambuf_iterator<char>(ifs)),
+                                          std::istreambuf_iterator<char>());
+                    if (raw.find("\"dockPosition\":\"left\"") != std::string::npos) hasUserSettings = true;
+                }
+            }
+            CHECK(snapCount >= 1);
+            CHECK(hasUserSettings);
+            // 「恢复上一次备份的设置」按钮据此定位最新快照
+            CHECK(DockConfig::LatestConfigSnapshotPath().rfind(g_sandboxDir, 0) == 0);
+        }
 
         // 立刻重新读取，必须仍是默认配置，绝不会被旧备份覆写回来
         const DockConfig reloaded = DockConfig::LoadOrCreateDefault();

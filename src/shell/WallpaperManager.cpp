@@ -1359,6 +1359,21 @@ bool WallpaperManager::IsValidCached4KFile(const std::wstring& filePath) {
     return IsValidImageFile(filePath, 250ull * 1024ull);
 }
 
+bool WallpaperManager::EnsureDefaultWallpaper(const std::wstring& fixedPath) {
+    if (fixedPath.empty() || IsValidImageFile(fixedPath, 256)) return false;
+    const std::wstring fileName = std::filesystem::path(fixedPath).filename().wstring();
+    if (fileName.empty()) return false;
+    const std::wstring bundled = BuiltInWallpaperDir() + L"\\" + fileName;
+    if (!IsValidImageFile(bundled, 256)) return false;
+    SHCreateDirectoryExW(nullptr, Str::ParentDirectory(fixedPath).c_str(), nullptr);
+    if (CopyFileW(bundled.c_str(), fixedPath.c_str(), FALSE)) {
+        LOG(L"WallpaperManager: provisioned default wallpaper %s -> %s", bundled.c_str(), fixedPath.c_str());
+        return true;
+    }
+    LOG(L"WallpaperManager: provision default wallpaper failed (err=%lu)", GetLastError());
+    return false;
+}
+
 bool WallpaperManager::IsDynamicWallpaperPath(const std::filesystem::path& p) {
     std::wstring lower = p.stem().wstring();
     if (!lower.empty()) CharLowerBuffW(lower.data(), static_cast<DWORD>(lower.size()));
@@ -2131,10 +2146,11 @@ void WallpaperManager::ApplyDesktopWallpaperAsync(const std::wstring& imagePath,
 
 void WallpaperManager::Configure(const std::wstring& mode, int selectedIndex, const std::wstring& fixedPath,
                                  int rotateMinutes, const std::wstring& customDir) {
+    const bool provisioned = EnsureDefaultWallpaper(fixedPath);
     bool needRescan = false;
     {
         std::lock_guard<std::mutex> lk(m_state->mutex);
-        needRescan = m_state->entries.empty() || (customDir != m_state->customDir);
+        needRescan = provisioned || m_state->entries.empty() || (customDir != m_state->customDir);
     }
     if (needRescan) {
         RefreshCatalog(customDir);

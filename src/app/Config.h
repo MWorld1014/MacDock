@@ -249,6 +249,12 @@ struct DockConfig {
     std::wstring notificationCenterHotkey = L"ctrl+alt+n";
     std::wstring toggleTaskbarHotkey = L"ctrl+alt+t";
     bool enableHotCorners = false;
+    int hotCornerTopLeft = 2;      // 触发角动作：0=无 1=启动台 2=调度中心 3=显示桌面
+    int hotCornerTopRight = 1;
+    int hotCornerBottomLeft = 0;
+    int hotCornerBottomRight = 3;
+    // 仿 macOS Sonoma「点按墙纸以显示桌面」：单击桌面空白墙纸收起全部窗口，再点一次还原（默认关闭）
+    bool clickWallpaperShowDesktop = false;
 
     // ---- 官方网站唯一更新源自动推送与版本更新默认策略记录 ----
     bool autoCheckUpdates = true;
@@ -259,6 +265,8 @@ struct DockConfig {
 
     static std::wstring ConfigPath();
     static std::wstring ShadowBackupPath();
+    // 最近一份恢复默认前的配置快照（%APPDATA%\MacDock\config-history\config_*.json），无则返回空
+    static std::wstring LatestConfigSnapshotPath();
     static void ApplyMandatoryUpdateDefaults(DockConfig& cfg, bool migrateLegacyPrimaryMonitor = false);
     static DockConfig LoadOrCreateDefault();
     static DockConfig ResetToDefault();

@@ -114,7 +114,39 @@ DockConfig CreateDefaultConfig() {
     }
     DockConfig::ApplyMandatoryUpdateDefaults(cfg, false);
     cfg.lastAppliedAppVersion = kMacDockVersionStr;
+
+    // 默认壁纸固定为 Catalina 静态岛景：文件放在用户壁纸目录（%APPDATA%\MacDock\wallpapers），
+    // 「恢复全部默认」与重装配置都不会清空该目录，所以恢复默认后仍能回到这张壁纸。
+    cfg.wallpaperMode = L"fixed";
+    cfg.fixedWallpaperPath = Str::RoamingDataDir() + L"\\wallpapers\\catalina_static.jpg";
     return cfg;
+}
+
+// 恢复默认前先把当前 config.json 快照到 config-history\，误触「恢复全部默认」也能找回原设置。
+void SnapshotConfigBeforeReset() {
+    const std::wstring path = DockConfig::ConfigPath();
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    wchar_t stamp[24]{};
+    swprintf_s(stamp, L"%04u%02u%02u-%02u%02u%02u", static_cast<unsigned>(st.wYear),
+               static_cast<unsigned>(st.wMonth), static_cast<unsigned>(st.wDay),
+               static_cast<unsigned>(st.wHour), static_cast<unsigned>(st.wMinute),
+               static_cast<unsigned>(st.wSecond));
+
+    const std::wstring dir = Str::RoamingDataDir() + L"\\config-history";
+    SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
+    std::wstring dst = dir + L"\\config_" + stamp + L".json";
+    // 同一秒内重复触发时改名，绝不覆盖上一份快照
+    for (int i = 2; i < 100 && GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES; ++i) {
+        dst = dir + L"\\config_" + stamp + L"_" + std::to_wstring(i) + L".json";
+    }
+    if (CopyFileW(path.c_str(), dst.c_str(), FALSE)) {
+        LOG(L"DockConfig: pre-reset config snapshot -> %s", dst.c_str());
+    } else {
+        LOG(L"DockConfig: pre-reset config snapshot failed (err=%lu)", GetLastError());
+    }
 }
 
 }  // namespace
@@ -273,6 +305,22 @@ std::wstring DockConfig::ShadowBackupPath() {
     return LocalConfigShadowBackupPath();
 }
 
+std::wstring DockConfig::LatestConfigSnapshotPath() {
+    const std::wstring dir = Str::RoamingDataDir() + L"\\config-history";
+    std::wstring newest;
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW((dir + L"\\config_*.json").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return {};
+    do {
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
+        const std::wstring name = fd.cFileName;
+        if (newest.empty() || name > newest) newest = name;  // 时间戳命名，字典序即时间序
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    if (newest.empty()) return {};
+    return dir + L"\\" + newest;
+}
+
 void DockConfig::ApplyMandatoryUpdateDefaults(DockConfig& cfg, bool migrateLegacyPrimaryMonitor) {
     // 每次用户全新下载安装或版本更新后自动默认开启：
     // 1) Finder 顶部栏（menuBarEnabled = true, menuBarAutoHide = false）
@@ -293,6 +341,7 @@ void DockConfig::ApplyMandatoryUpdateDefaults(DockConfig& cfg, bool migrateLegac
 }
 
 DockConfig DockConfig::ResetToDefault() {
+    SnapshotConfigBeforeReset();
     DockConfig cfg = CreateDefaultConfig();
     if (!cfg.Save()) {
         LOG(L"DockConfig::ResetToDefault: Save() failed while overwriting config and backups.");
@@ -932,6 +981,12 @@ DockConfig DockConfig::LoadOrCreateDefault() {
     cfg.toggleTaskbarHotkey = hotkey_logic::NormalizeShortcutString(
         ReadStringOr(root, L"toggleTaskbarHotkey", cfg.toggleTaskbarHotkey), L"off");
     cfg.enableHotCorners = ReadBoolOr(root, L"enableHotCorners", cfg.enableHotCorners);
+    cfg.hotCornerTopLeft = ReadIntOr(root, L"hotCornerTopLeft", cfg.hotCornerTopLeft);
+    cfg.hotCornerTopRight = ReadIntOr(root, L"hotCornerTopRight", cfg.hotCornerTopRight);
+    cfg.hotCornerBottomLeft = ReadIntOr(root, L"hotCornerBottomLeft", cfg.hotCornerBottomLeft);
+    cfg.hotCornerBottomRight = ReadIntOr(root, L"hotCornerBottomRight", cfg.hotCornerBottomRight);
+    cfg.clickWallpaperShowDesktop =
+        ReadBoolOr(root, L"clickWallpaperShowDesktop", cfg.clickWallpaperShowDesktop);
 
     cfg.autoCheckUpdates = ReadBoolOr(root, L"autoCheckUpdates", true);
     cfg.ignoredUpdateVersion = ReadStringOr(root, L"ignoredUpdateVersion", L"");
@@ -1320,6 +1375,11 @@ bool DockConfig::Save() const {
     root.Insert(L"notificationCenterHotkey", JsonValue::CreateStringValue(notificationCenterHotkey));
     root.Insert(L"toggleTaskbarHotkey", JsonValue::CreateStringValue(toggleTaskbarHotkey));
     root.Insert(L"enableHotCorners", JsonValue::CreateBooleanValue(enableHotCorners));
+    root.Insert(L"hotCornerTopLeft", JsonValue::CreateNumberValue(hotCornerTopLeft));
+    root.Insert(L"hotCornerTopRight", JsonValue::CreateNumberValue(hotCornerTopRight));
+    root.Insert(L"hotCornerBottomLeft", JsonValue::CreateNumberValue(hotCornerBottomLeft));
+    root.Insert(L"hotCornerBottomRight", JsonValue::CreateNumberValue(hotCornerBottomRight));
+    root.Insert(L"clickWallpaperShowDesktop", JsonValue::CreateBooleanValue(clickWallpaperShowDesktop));
 
     root.Insert(L"autoCheckUpdates", JsonValue::CreateBooleanValue(autoCheckUpdates));
     root.Insert(L"ignoredUpdateVersion", JsonValue::CreateStringValue(ignoredUpdateVersion));

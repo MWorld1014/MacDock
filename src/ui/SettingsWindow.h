@@ -25,6 +25,7 @@ struct SettingsCallbacks {
     std::function<void(const DockConfig& updated, bool persist)> onConfigChanged;
     std::function<void()> onOpenConfigFile;
     std::function<void()> onRestoreDefaults;
+    std::function<void()> onRestoreLastBackup;
     std::function<void()> onOpenControlCenter;
     std::function<void()> onOpenNotificationCenter;
     std::function<void()> onOpenLaunchpad;
