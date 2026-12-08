@@ -96,6 +96,7 @@ IconBitmap CaptureWindowThumb(HWND hwnd, bool allowPrintWindow, int maxWidth = 6
         (wcscmp(stageCls, L"ApplicationFrameWindow") == 0) ||
         (wcscmp(stageCls, L"mmui::MainWindow") == 0) ||
         (wcsncmp(stageCls, L"Qt", 2) == 0) ||
+        (wcsncmp(stageCls, L"Avalonia", 8) == 0) ||
         (wcsncmp(stageCls, L"KSO", 3) == 0) ||
         (wcsstr(stageCls, L"WPS") != nullptr);
 
@@ -1170,6 +1171,33 @@ void StageManager::RebuildCards() {
         return;
     }
 
+    // 沉降防抖（针对「后台数量减少 → 整组卡片上下抖」的固定复现）：
+    // 当本次集合是「纯删除」（⊆ 当前卡片集合、数量变少、且无新增键）时，先暂缓 220ms 再应用重排，
+    // 等集合稳定后再一次性重排，避免 5→4→5 这种来回跳动的瞬时拓扑变化把整组卡片推上去又弹回来。
+    // 新增卡片（hasNewKey）立即应用，不延迟，保证新窗口快速出现，也不会卡死。
+    {
+        std::unordered_set<std::wstring> newSet;
+        newSet.reserve(inactiveKeys.size() * 2 + 1);
+        for (const auto& k : inactiveKeys) newSet.insert(k);
+        bool pureRemoval = false;
+        if (!m_cards.empty()) {
+            std::unordered_set<std::wstring> curSet;
+            curSet.reserve(m_cards.size() * 2 + 1);
+            for (const auto& c : m_cards) curSet.insert(c.appKey);
+            bool hasNewKey = false;
+            for (const auto& k : newSet) {
+                if (curSet.find(k) == curSet.end()) { hasNewKey = true; break; }
+            }
+            pureRemoval = !hasNewKey && newSet.size() < curSet.size();
+            if (pureRemoval) {
+                const uint64_t nowMs = GetTickCount64();
+                if (m_removalSettleStartMs == 0) m_removalSettleStartMs = nowMs;
+                if (nowMs - m_removalSettleStartMs < 220) return; // 暂缓纯删除重排
+            }
+        }
+        m_removalSettleStartMs = 0;
+    }
+
     // 增量脏检查（BUG 1 核心修复）：移除每 1.8s 跳变的 m_snapshotRev！
     // 仅当卡片拓扑、窗口句柄、DPI 或图标模式真正变更时才重排卡片；快照更新走原位纹理刷新，0 重建、0 闪烁！
     std::wstring nextSig;
@@ -1200,6 +1228,10 @@ void StageManager::RebuildCards() {
     if (m_hoverIndex >= 0 && static_cast<size_t>(m_hoverIndex) < m_cards.size()) {
         prevHoverKey = m_cards[m_hoverIndex].appKey;
     }
+    // 变动前的卡键序列，用于判断新卡是“把已有卡挤下去”还是“顶替空出的槽位”
+    std::vector<std::wstring> oldKeysForEntry;
+    oldKeysForEntry.reserve(m_cards.size());
+    for (const auto& oc : m_cards) oldKeysForEntry.push_back(oc.appKey);
     m_cards.clear();
     m_hoverIndex = -1;
 
@@ -1215,8 +1247,8 @@ void StageManager::RebuildCards() {
     MONITORINFO mi{sizeof(mi)};
     GetMonitorInfoW(mon, &mi);
     const float topOffsetDip = m_menuBarVisible ? 36.0f : 14.0f;
-    const float availHDip =
-        std::max(260.0f, static_cast<float>(mi.rcMonitor.bottom - mi.rcMonitor.top) / m_dpiScale - topOffsetDip - 82.0f);
+    const float monHDip = static_cast<float>(mi.rcMonitor.bottom - mi.rcMonitor.top) / m_dpiScale;
+    const float availHDip = std::max(260.0f, monHDip - topOffsetDip - 82.0f);
     m_canvasHDip = availHDip;
 
     size_t validCardCount = 0;
@@ -1237,13 +1269,20 @@ void StageManager::RebuildCards() {
         (validCardCount > 0) ? (static_cast<float>(validCardCount) * kCardH +
                                 static_cast<float>(validCardCount - 1) * kCardGap)
                              : 0.0f;
-    const float startTopDip = std::max(kTopPad, (m_canvasHDip - cardsSpanDip) * 0.5f);
+    // 整组垂直居中到「整屏」：以屏幕物理中心为基准（而非仅居中在“菜单栏下方~程序坞上方”这块画布内）。
+    // 推导：卡片组中心(屏幕) = topOffsetDip + startTopDip + cardsSpanDip/2，令其等于 monHDip/2 即真正居中。
+    float startTopDip = std::max(kTopPad, monHDip * 0.5f - topOffsetDip - cardsSpanDip * 0.5f);
+    // 防御：卡片过多时不得超出画布底部（保持完整显示，极端情况下退化为贴顶）
+    startTopDip = std::min(startTopDip, std::max(kTopPad, m_canvasHDip - cardsSpanDip));
 
     const int iconPx = std::clamp(static_cast<int>(std::lround(48.0f * m_dpiScale)), 48, 128);
     float curY = startTopDip;
     std::unordered_set<std::wstring> aliveKeys;
 
     for (const auto& key : inactiveKeys) {
+        // 防御：同一 appKey 若重复出现在 inactiveKeys，只建一张卡，避免两张卡共用同一个 anim 弹簧对象、
+        // 目标被反复覆盖而导致整组上下抖动（日志曾出现 antumi 重复）。
+        if (aliveKeys.find(key) != aliveKeys.end()) continue;
         auto it = std::find_if(m_apps.begin(), m_apps.end(),
                                [&](const TrackedApp& a) { return a.key == key; });
         if (it == m_apps.end() || it->windows.empty()) continue;
@@ -1284,11 +1323,23 @@ void StageManager::RebuildCards() {
 
         auto& anim = m_cardAnims[card.appKey];
         if (!anim.initialized) {
-            anim.yDip.Snap(curY + 14.0f);
+            // 修复“第1/2张之间空隙忽大忽小的抖动”：新卡若插入到已有卡之前（entryIdx < 变动前卡数），
+            // 不要瞬间站到该槽（会让被挤下去的原卡与它叠着穿过），而是从上方“一格”滑入；
+            // 被挤下去的原卡同向同步下滑，两者始终相差一个槽距、绝不横向穿越重叠。
+            const size_t entryIdx = m_cards.size();
+            const float pitch = kCardH + kCardGap;
+            // 仅当“该槽位原来那张卡仍在本卡集中（即被挤到后面）”时才从上方一格滑入，
+            // 这样它与下移的原卡始终相差一格、不穿越；若只是顶替空槽（原卡已不在），直接就位，避免多滑一格造成的大空隙。
+            bool pushDown = false;
+            if (entryIdx < oldKeysForEntry.size() && oldKeysForEntry[entryIdx] != card.appKey) {
+                pushDown = std::find(inactiveKeys.begin(), inactiveKeys.end(), oldKeysForEntry[entryIdx]) != inactiveKeys.end();
+            }
+            const float startY = pushDown ? (curY - pitch) : curY;
+            anim.yDip.Snap(startY);
             anim.yDip.target = curY;
             anim.hover.Snap(0.0f);
             anim.hover.target = 0.0f;
-            anim.appear.Snap(0.84f);
+            anim.appear.Snap(1.0f);
             anim.appear.target = 1.0f;
             anim.initialized = true;
         } else {
@@ -1374,7 +1425,9 @@ bool StageManager::Step(float dt) {
     const float safeDt = mathx::Clamp(dt, 0.0005f, 0.045f);
     bool animating = false;
     const SpringParams hoverSp = SpringParams::FromResponse(0.18f, 0.84f);
-    const SpringParams moveSp = SpringParams::FromResponse(0.26f, 0.88f);
+    // 纵向重排/入场改为更柔的弹簧（响应 0.34、阻尼 0.92）：数量增减时整组 62 DIP 的重心迁移平滑滑过去，
+// 不再“一下到位”的硬跳，效果保留垂直居中。
+    const SpringParams moveSp = SpringParams::FromResponse(0.34f, 0.92f);
     const SpringParams slideSp = SpringParams::FromResponse(0.24f, 0.90f);
     const SpringParams dimSp = SpringParams::FromResponse(0.16f, 0.92f);
 

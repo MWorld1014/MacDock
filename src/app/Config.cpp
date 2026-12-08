@@ -619,6 +619,20 @@ DockConfig DockConfig::LoadOrCreateDefault() {
         }
     }
     cfg.pinnedTrayApps.reserve(16);
+    if (root.HasKey(L"trayAppOrder")) {
+        const auto val = root.Lookup(L"trayAppOrder");
+        if (val.ValueType() == winrt::Windows::Data::Json::JsonValueType::Array) {
+            for (const auto& elem : val.GetArray()) {
+                if (elem.ValueType() != winrt::Windows::Data::Json::JsonValueType::String) continue;
+                const std::wstring s(elem.GetString());
+                if (!s.empty() && std::find(cfg.trayAppOrder.begin(), cfg.trayAppOrder.end(), s) ==
+                                      cfg.trayAppOrder.end()) {
+                    cfg.trayAppOrder.push_back(s);
+                }
+            }
+        }
+    }
+    cfg.trayAppOrder.reserve(64);
     if (root.HasKey(L"menuBarHiddenItems")) {
         const auto val = root.Lookup(L"menuBarHiddenItems");
         if (val.ValueType() == winrt::Windows::Data::Json::JsonValueType::Array) {
@@ -1129,6 +1143,13 @@ bool DockConfig::Save() const {
             if (!p.empty()) ptArr.Append(JsonValue::CreateStringValue(p));
         }
         root.Insert(L"pinnedTrayApps", ptArr);
+    }
+    {
+        JsonArray toArr;
+        for (const auto& p : trayAppOrder) {
+            if (!p.empty()) toArr.Append(JsonValue::CreateStringValue(p));
+        }
+        root.Insert(L"trayAppOrder", toArr);
     }
     {
         JsonArray mhArr;

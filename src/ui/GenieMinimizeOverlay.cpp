@@ -513,6 +513,7 @@ IconBitmap GenieMinimizeOverlay::CaptureHwndFast(HWND hwnd, RECT& outRect, bool 
         (wcscmp(capCls, L"ApplicationFrameWindow") == 0) ||
         (wcscmp(capCls, L"mmui::MainWindow") == 0) ||
         (wcsncmp(capCls, L"Qt", 2) == 0) ||
+        (wcsncmp(capCls, L"Avalonia", 8) == 0) ||
         (wcsncmp(capCls, L"KSO", 3) == 0) ||
         (wcsstr(capCls, L"WPS") != nullptr) ||
         (wcsstr(capCls, L"CefBrowser") != nullptr);

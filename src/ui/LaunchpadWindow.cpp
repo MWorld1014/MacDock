@@ -51,9 +51,11 @@ constexpr CatDef kCategories[] = {
     {launchpad_logic::kCatSocial, L"💬 社交"},
     {launchpad_logic::kCatOffice, L"📄 办公"},
     {launchpad_logic::kCatDev, L"💻 开发"},
+    {launchpad_logic::kCatDesign, L"🎨 设计/3D"},
     {launchpad_logic::kCatMedia, L"🎵 影音"},
     {launchpad_logic::kCatGame, L"🎮 游戏"},
-    {launchpad_logic::kCatSystem, L"⚙️ 工具"},
+    {launchpad_logic::kCatWeb, L"🌐 网页网络"},
+    {launchpad_logic::kCatSystem, L"🛠 工具"},
 };
 
 std::wstring MakeAppIconKey(const std::wstring& targetLower, const std::wstring& nameLower) {
@@ -70,7 +72,23 @@ bool IsNoiseAppName(const std::wstring& lowerName) {
            lowerName.find(L"卸载") != std::wstring::npos ||
            lowerName.find(L"readme") != std::wstring::npos ||
            lowerName.find(L"release notes") != std::wstring::npos ||
-           lowerName.find(L"帮助文档") != std::wstring::npos;
+           lowerName.find(L"帮助文档") != std::wstring::npos ||
+           // 文档 / 示例 / 官网 / 许可 等非可运行入口，避免把启动台塞满无意义项
+           lowerName.find(L"documentation") != std::wstring::npos ||
+           lowerName.find(L"sample desktop apps") != std::wstring::npos ||
+           lowerName.find(L"sample uwp apps") != std::wstring::npos ||
+           lowerName.find(L"tools for desktop apps") != std::wstring::npos ||
+           lowerName.find(L"tools for uwp apps") != std::wstring::npos ||
+           lowerName.find(L"support resources") != std::wstring::npos ||
+           lowerName.find(L"website") != std::wstring::npos ||
+           lowerName.find(L"官网") != std::wstring::npos ||
+           lowerName.find(L"用户手册") != std::wstring::npos ||
+           lowerName.find(L"使用说明") != std::wstring::npos ||
+           lowerName.find(L"许可证") != std::wstring::npos ||
+           lowerName.find(L"license") != std::wstring::npos ||
+           lowerName.find(L"changelog") != std::wstring::npos ||
+           lowerName.find(L"更新日志") != std::wstring::npos ||
+           lowerName.find(L"what's new") != std::wstring::npos;
 }
 
 void PopLastCodePoint(std::wstring& s) {
@@ -864,6 +882,24 @@ void LaunchpadWindow::EnsureAppsScanned(const std::vector<DockItemConfig>& pinne
     }
 }
 
+void LaunchpadWindow::RefreshAppList() {
+    // 手动刷新启动台：重置一次性扫描标记，后台重新枚举开始菜单 / AppsFolder。
+    // 扫描完成后经 kMsgAppsScanned → ApplyPendingScannedApps 整表替换（新装应用出现、卸载应用消失），
+    // 并按 target 沿用已解码图标，避免闪烁。若此刻已有扫描在途，则本次重扫会被 PrewarmAsync 自然合并，不重复开线程。
+    m_scanned.store(false);
+    if (m_bgState) {
+        std::lock_guard<std::mutex> lock(m_bgState->mutex);
+        m_bgState->hasPendingScannedApps = false;  // 丢弃可能残留的旧结果，确保拿到最新一次
+        m_bgState->pendingScannedApps.clear();
+    }
+    DockConfig seed = m_lastConfig;
+    seed.launchpadCustomApps = m_customApps;
+    seed.useMacSystemIcons = m_useMacIcons;
+    PrewarmAsync(seed, m_dpiScale);
+    m_toastText = L"🔄 正在重新扫描已安装应用…";
+    if (m_visible) Redraw();
+}
+
 void LaunchpadWindow::StartBackgroundIconLoader() {
     if (!m_bgState || m_bgState->shuttingDown.load()) return;
     uint64_t gen = 0;
@@ -1224,6 +1260,7 @@ bool LaunchpadWindow::VisiblePageHasPendingIcons() const {
 }
 
 void LaunchpadWindow::SyncConfig(const DockConfig& config, const Theme& sysTheme) {
+    m_lastConfig = config;
     m_sysTheme = sysTheme;
     m_dockTheme = config.dockTheme;
     m_dockTintStyle = config.dockTintStyle;
@@ -1330,6 +1367,7 @@ void LaunchpadWindow::Toggle(const DockConfig& config, HMONITOR monitor, float d
         return;
     }
     if (!m_hwnd) return;
+    m_lastConfig = config;
 
     ApplyPendingScannedApps();
     DrainCompletedIcons();
@@ -2653,7 +2691,10 @@ void LaunchpadWindow::ShowGlassStyleMenu(int screenX, int screenY) {
         {111, L"透明度：0% 全透明无底色", true, m_glassOpacity < 0.02f, false, false},
         {112, L"透明度：6% 清透液态（推荐）", true, m_glassOpacity >= 0.02f && m_glassOpacity <= 0.10f, false, false},
         {113, L"透明度：16% 润泽微透", true, m_glassOpacity > 0.10f && m_glassOpacity <= 0.22f, false, false},
-        {114, L"透明度：32% 柔雾磨砂", true, m_glassOpacity > 0.22f, false, false},
+        {114, L"透明度：32% 柔雾磨砂", true, m_glassOpacity > 0.22f && m_glassOpacity <= 0.40f, false, false},
+        {115, L"透明度：48% 轻盈底衬", true, m_glassOpacity > 0.40f && m_glassOpacity <= 0.56f, false, false},
+        {116, L"透明度：64% 明显遮罩", true, m_glassOpacity > 0.56f && m_glassOpacity <= 0.72f, false, false},
+        {117, L"透明度：80% 厚实背景", true, m_glassOpacity > 0.72f, false, false},
         ContextMenuItem::Separator(),
         {121, L"光学折射：0px 纯透无模糊（直视壁纸）", true, m_blurRadius < 2.0f, false, false},
         {122, L"光学折射：10px 轻柔边缘透镜", true, m_blurRadius >= 2.0f && m_blurRadius <= 12.0f, false, false},
@@ -2695,6 +2736,15 @@ void LaunchpadWindow::ShowGlassStyleMenu(int screenX, int screenY) {
         } else if (id == 114) {
             m_glassOpacity = 0.32f;
             m_toastText = L"✦ 已应用启动台透明度：32% 柔雾磨砂";
+        } else if (id == 115) {
+            m_glassOpacity = 0.48f;
+            m_toastText = L"✦ 已应用启动台透明度：48% 轻盈底衬";
+        } else if (id == 116) {
+            m_glassOpacity = 0.64f;
+            m_toastText = L"✦ 已应用启动台透明度：64% 明显遮罩";
+        } else if (id == 117) {
+            m_glassOpacity = 0.80f;
+            m_toastText = L"✦ 已应用启动台透明度：80% 厚实背景";
         } else if (id == 121) {
             m_blurRadius = 0.0f;
             m_toastText = L"✦ 已应用光学折射：0px 纯透无模糊";
@@ -2739,6 +2789,7 @@ void LaunchpadWindow::ShowBlankContextMenu(int screenX, int screenY) {
     const size_t recCount = CountExistingHiddenApps();
     std::vector<ContextMenuItem> menu = {
         {9, L"＋ 添加应用 / 绿色软件到启动台…", true, false, false, false},
+        {30, L"🔄 刷新启动台（重新扫描已安装应用）", true, false, false, false},
         ContextMenuItem::Separator(),
         {10, L"✦ 自定义 iOS 26 液态玻璃外观与透明度…", true, false, false, false},
         ContextMenuItem::Separator(),
@@ -2764,6 +2815,8 @@ void LaunchpadWindow::ShowBlankContextMenu(int screenX, int screenY) {
         m_suppressDeactivateHide = false;
         if (id == 9) {
             PromptAndAddCustomApps();
+        } else if (id == 30) {
+            RefreshAppList();
         } else if (id == 10) {
             ShowGlassStyleMenu(screenX, screenY);
         } else if (id == 20) {

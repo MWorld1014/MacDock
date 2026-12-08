@@ -32,6 +32,10 @@ public:
         std::function<bool()> isTrayCollapsed;
         std::function<void()> onToggleTrayCollapsed;
         std::function<void()> onBgAppQuit;
+        // 手动排序支持：返回 pinKey 在用户自定义顺序中的排名（未列入返回 INT_MAX，按名称排在其后）
+        std::function<int(const std::wstring& pinKey)> trayAppOrderIndex;
+        // 拖拽排序结束回调：提交完整的 pinKey 顺序，供上层持久化到配置
+        std::function<void(const std::vector<std::wstring>& orderedPinKeys)> onReorderTrayApps;
     };
 
     enum class AnchorSource { MenuBar, Dock };
@@ -110,6 +114,12 @@ private:
     bool m_hoverRefresh = false;
     bool m_hoverCollapse = false;
     bool m_hoverClose = false;
+
+    // 拖拽排序状态
+    bool m_dragCandidate = false;   // 已在卡片上按下，未超过拖拽阈值
+    bool m_dragActive = false;      // 已进入拖拽排序
+    size_t m_dragIndex = 0;         // 被拖拽项在 m_bgApps 中的当前索引
+    POINT m_dragDownClient{};       // 按下点（客户区像素）
 
     std::shared_ptr<std::atomic<bool>> m_asyncBusy = std::make_shared<std::atomic<bool>>(false);
     std::vector<BackgroundTrayApp> m_bgApps;

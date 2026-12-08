@@ -32,16 +32,18 @@ inline bool ShouldBlinkCaretRedraw(bool visible, bool searchFocused, bool /*hasQ
 }
 
 // ----------------------------------------------------------------------------
-// 启动台智能应用分类（全部 / 社交 / 办公 / 开发 / 影音 / 游戏 / 工具）+ 自定义覆盖
+// 启动台智能应用分类（全部 / 社交 / 办公 / 开发 / 设计3D / 影音 / 游戏 / 网页网络 / 工具）+ 自定义覆盖
 // ----------------------------------------------------------------------------
 
 inline constexpr const wchar_t* kCatAll = L"all";
 inline constexpr const wchar_t* kCatSocial = L"social";
 inline constexpr const wchar_t* kCatOffice = L"office";
 inline constexpr const wchar_t* kCatDev = L"dev";
+inline constexpr const wchar_t* kCatDesign = L"design";
 inline constexpr const wchar_t* kCatMedia = L"media";
 inline constexpr const wchar_t* kCatGame = L"game";
-inline constexpr const wchar_t* kCatSystem = L"system";
+inline constexpr const wchar_t* kCatWeb = L"web";
+inline constexpr const wchar_t* kCatSystem = L"system";  // 系统/工具（真·工具、系统管理、驱动、压缩、卸载等）
 
 inline std::wstring ClassifyAppCategory(
     const std::wstring& nameLower, const std::wstring& targetLower,
@@ -60,32 +62,61 @@ inline std::wstring ClassifyAppCategory(
         return false;
     };
 
-    if (hasAny({L"微信", L"wechat", L"weixin", L"qq", L"tim", L"telegram", L"discord", L"slack", L"飞书",
-                L"feishu", L"lark", L"钉钉", L"dingtalk", L"zoom", L"腾讯会议", L"wemeet", L"skype",
-                L"whatsapp"})) {
+    if (hasAny({L"微信", L"wechat", L"weixin", L"企业微信", L"wecom", L"qq", L"tim", L"telegram",
+                L"discord", L"slack", L"飞书", L"feishu", L"lark", L"钉钉", L"dingtalk", L"zoom",
+                L"腾讯会议", L"wemeet", L"skype", L"whatsapp", L"kook", L"yy语音"})) {
         return kCatSocial;
     }
     if (hasAny({L"vscode", L"visual studio", L"cursor", L"windsurf", L"antigravity", L"trae", L"pycharm",
-                L"intellij", L"webstorm", L"clion", L"goland", L"android studio", L"git", L"docker",
-                L"terminal", L"powershell", L"cmd", L"wsl", L"python", L"node", L"postman", L"apifox",
-                L"navicat", L"dbeaver", L"xshell", L"mobaxterm", L"workbuddy", L"codex"})) {
+                L"intellij", L"idea", L"webstorm", L"clion", L"goland", L"rider", L"fleet", L"datagrip",
+                L"android studio", L"git", L"github", L"sourcetree", L"cmder", L"docker", L"terminal",
+                L"powershell", L"cmd", L"wsl", L"python", L"node", L"bun", L"postman", L"apifox",
+                L"insomnia", L"navicat", L"dbeaver", L"dbvisualizer", L"smartsql", L"xshell", L"xftp",
+                L"finalshell", L"mobaxterm", L"putty", L"winscp", L"filezilla", L"mqtt", L"mqttx",
+                L"ollama", L"vctl", L"neovim", L"nvim", L"sublime", L"notepad++", L"workbuddy", L"codex",
+                L"h2 console", L"hbuilder", L"phpstudy", L"nvm", L"developer command prompt",
+                L"native tools", L"sdk"})) {
         return kCatDev;
     }
-    if (hasAny({L"音乐", L"music", L"cloudmusic", L"qqmusic", L"kugou", L"kuwo", L"spotify", L"bilibili",
-                L"哔哩", L"抖音", L"douyin", L"potplayer", L"vlc", L"mpv", L"爱奇艺", L"腾讯视频", L"优酷",
-                L"剪映", L"jianying", L"capcut", L"premiere", L"photoshop", L"obs", L"audition"})) {
+    if (hasAny({L"音乐", L"music", L"cloudmusic", L"qqmusic", L"网易云", L"kugou", L"酷狗", L"kuwo",
+                L"酷我", L"spotify", L"bilibili", L"哔哩", L"抖音", L"douyin", L"tiktok", L"爱奇艺",
+                L"腾讯视频", L"优酷", L"potplayer", L"vlc", L"mpv", L"mpc-hc", L"kmplayer",
+                L"windows media player", L"喜马拉雅", L"播客", L"podcast", L"netflix", L"youtube",
+                L"apple music", L"obs studio", L"audition"})) {
         return kCatMedia;
     }
-    if (hasAny({L"steam", L"epic", L"wegame", L"riot", L"battle.net", L"ubisoft", L"ea app", L"原神",
-                L"genshin", L"星穹铁道", L"鸣潮", L"绝区零", L"黑神话", L"minecraft", L"xbox", L"uu加速",
-                L"雷神加速"})) {
+    if (hasAny({L"autocad", L"cad", L"sketchup", L"blender", L"3ds max", L"3dsmax", L"maya",
+                L"cinema 4d", L"cinema4d", L"zbrush", L"houdini", L"unity", L"unreal", L"ue4", L"ue5",
+                L"lumion", L"revit", L"solidworks", L"inventor", L"fusion 360", L"rhino", L"photoshop",
+                L"illustrator", L"indesign", L"lightroom", L"gimp", L"krita", L"inkscape", L"affinity",
+                L"figma", L"sketch", L"draw.io", L"davinci", L"达芬奇", L"剪映", L"jianying", L"capcut",
+                L"premiere", L"after effects", L"建模", L"绘图", L"修图", L"设计", L"3d viewer"})) {
+        return kCatDesign;
+    }
+    if (hasAny({L"steam", L"epic", L"wegame", L"riot", L"battle.net", L"ubisoft", L"ea app", L"origin",
+                L"原神", L"genshin", L"星穹铁道", L"鸣潮", L"绝区零", L"黑神话", L"minecraft", L"xbox",
+                L"uu加速", L"雷神加速", L"rockstar", L"roblox", L"league of legends", L"valorant",
+                L"csgo", L"cs2", L"赛博朋克", L"2077", L"wand", L"wemod", L"模拟器", L"emulator",
+                L"mumu", L"夜神"})) {
         return kCatGame;
     }
     if (hasAny({L"word", L"excel", L"powerpoint", L"outlook", L"onenote", L"wps", L"office", L"notion",
-                L"obsidian", L"typora", L"语雀", L"有道云", L"印象笔记", L"xmind", L"pdf", L"acrobat",
-                L"邮箱", L"mail", L"thunderbird", L"chatgpt", L"claude", L"deepseek", L"豆包", L"doubao",
-                L"kimi", L"gemini"})) {
+                L"obsidian", L"typora", L"语雀", L"有道云", L"印象笔记", L"mindmaster", L"xmind", L"pdf",
+                L"acrobat", L"foxit", L"福昕", L"邮箱", L"mail", L"thunderbird", L"chatgpt", L"claude",
+                L"deepseek", L"豆包", L"doubao", L"kimi", L"gemini", L"记事本", L"notepad", L"sticky notes",
+                L"便签", L"calculator", L"计算器", L"日历", L"calendar", L"腾讯文档", L"石墨", L"onedrive",
+                L"dropbox", L"坚果云", L"百度网盘", L"阿里云盘", L"夸克网盘"})) {
         return kCatOffice;
+    }
+    if (hasAny({L"chrome", L"google chrome", L"microsoft edge", L"firefox", L"brave", L"opera", L"safari",
+                L"浏览器", L"browser", L"360安全浏览器", L"360浏览器", L"qq浏览器", L"搜狗", L"夸克",
+                L"quark", L"v2ray", L"v2rayn", L"v2rayng", L"v5vpn", L"clash", L"tailscale", L"wireguard",
+                L"openvpn", L"shadowrocket", L"atrust", L"easyconnect", L"ssl vpn", L"proxy", L"univpn",
+                L"vpn", L"迅雷", L"xunlei", L"idm", L"internet download manager", L"motrix", L"aria2",
+                L"qbittorrent", L"transmission", L"比特彗星", L"bitcomet", L"free download manager",
+                L"todesk", L"sunshine", L"moonlight", L"parsec", L"anydesk", L"teamviewer", L"rustdesk",
+                L"向日葵", L"远程桌面", L"remote desktop", L"uu远程", L"rdp"})) {
+        return kCatWeb;
     }
     return kCatSystem;
 }

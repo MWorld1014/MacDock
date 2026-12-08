@@ -36,6 +36,7 @@
 #include "shell/TrayWakeLogic.h"
 #include "shell/UniversalLyricsEngine.h"
 #include "shell/UpdateChecker.h"
+#include "shell/SolarWallpaper.h"
 #include "shell/WallpaperManager.h"
 #include "shell/WatchdogGuard.h"
 #include "shell/WeatherService.h"
@@ -717,6 +718,11 @@ void TestMenuBarAdaptiveLaunchpadAndUnpinnedDefault() {
     CHECK(launchpad_logic::ClassifyAppCategory(L"visual studio code", L"code.exe") == launchpad_logic::kCatDev);
     CHECK(launchpad_logic::ClassifyAppCategory(L"网易云音乐", L"cloudmusic.exe") == launchpad_logic::kCatMedia);
     CHECK(launchpad_logic::ClassifyAppCategory(L"wps office", L"wps.exe") == launchpad_logic::kCatOffice);
+    // 新增「网页网络 / 设计3D」分类的命中
+    CHECK(launchpad_logic::ClassifyAppCategory(L"google chrome", L"chrome.exe") == launchpad_logic::kCatWeb);
+    CHECK(launchpad_logic::ClassifyAppCategory(L"v2rayn", L"v2rayn.exe") == launchpad_logic::kCatWeb);
+    CHECK(launchpad_logic::ClassifyAppCategory(L"autocad 2016", L"acad.exe") == launchpad_logic::kCatDesign);
+    CHECK(launchpad_logic::ClassifyAppCategory(L"steam", L"steam.exe") == launchpad_logic::kCatGame);
     CHECK(launchpad_logic::ClassifyAppCategory(L"myapp", L"c:\\tools\\myapp.exe", customCats) ==
           launchpad_logic::kCatGame);
 
@@ -4553,6 +4559,39 @@ void TestV402SuperGrillSlice3PowerTierAndDgpuSleep() {
 
 }  // namespace
 
+void TestSolarWallpaperFramePicking() {
+    using namespace solar_wallpaper;
+    // Catalina.heic 的太阳时间表：方位角区分上午与下午，同一高度角对应不同帧。
+    const Keyframe sched[] = {
+        {-25.0, 70.0, 0}, {-9.0, 80.0, 1}, {0.0, 90.0, 2},   {10.0, 100.0, 3},
+        {25.0, 110.0, 4}, {25.0, 250.0, 5}, {10.0, 260.0, 6}, {0.0, 280.0, 7},
+    };
+
+    // 正午太阳在正南（方位角约 180°），应落在白天帧，而不是凌晨帧。
+    const SunPosition noon{60.0, 180.0};
+    const FrameBlend noonBlend = BlendForSun(noon, sched, 8);
+    CHECK(noonBlend.valid);
+    CHECK(noonBlend.frameA == 4 || noonBlend.frameA == 5);
+
+    // 深夜太阳在地平线下、方位角小于 180°，应落在凌晨帧。
+    const SunPosition night{-30.0, 45.0};
+    const FrameBlend nightBlend = BlendForSun(night, sched, 8);
+    CHECK(nightBlend.valid);
+    CHECK(nightBlend.frameA == 0);
+
+    // 太原冬至正午（2026-12-21 12:30 本地）太阳高度应为正，且选中白天帧。
+    const double winterNoonUtc = 1766275200.0 - 8.0 * 3600.0 + 12.5 * 3600.0;
+    const SunPosition winterNoon = SunPositionAt(winterNoonUtc, kTaiyuanLatDeg, kTaiyuanLonDeg);
+    CHECK(winterNoon.altitudeDeg > 20.0);
+    CHECK(winterNoon.altitudeDeg < 40.0);
+    const FrameBlend winterBlend = BlendForSun(winterNoon, sched, 8);
+    CHECK(winterBlend.frameA == 4 || winterBlend.frameA == 5);
+
+    // .heic 应被识别为动态壁纸，否则运行时不会进入太阳切换层。
+    CHECK(WallpaperManager::IsDynamicWallpaperPath(L"C:\\x\\Catalina.heic"));
+    CHECK(!WallpaperManager::IsDynamicWallpaperPath(L"C:\\x\\photo.jpg"));
+}
+
 int main() {
     SandboxGuard sandboxGuard;
     const HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -4604,6 +4643,7 @@ int main() {
     TestV402SuperGrillSlice1DragPinAndCompatRules();
     TestV402SuperGrillSlice2WatchdogAndCrashLogTail();
     TestV402SuperGrillSlice3PowerTierAndDgpuSleep();
+    TestSolarWallpaperFramePicking();
     if (SUCCEEDED(hr)) CoUninitialize();
     std::printf("All LayoutTests passed.\n");
     return 0;

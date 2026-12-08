@@ -600,6 +600,15 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
             m_windowTracker.Refresh();
             SyncRunningApps();
         },
+        [this](const std::wstring& pinKey) -> int {
+            auto it = std::find(m_config.trayAppOrder.begin(), m_config.trayAppOrder.end(), pinKey);
+            if (it == m_config.trayAppOrder.end()) return 0x7fffffff;
+            return static_cast<int>(it - m_config.trayAppOrder.begin());
+        },
+        [this](const std::vector<std::wstring>& orderedPinKeys) {
+            m_config.trayAppOrder = orderedPinKeys;
+            SaveConfigSync(m_config);
+        },
     }, &m_contextMenu);
 
     m_stackPopup.Initialize(hInst, m_comp, m_gfx);

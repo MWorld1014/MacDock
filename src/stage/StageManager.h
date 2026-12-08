@@ -178,6 +178,7 @@ private:
     Spring m_menuDimOpacity{1.0f, 0.0f, 1.0f};     // 菜单栏下拉时柔和降至 0.42，视觉让位不抢焦
     uint64_t m_snapshotRev = 0;
     std::wstring m_lastCardsSig;
+    uint64_t m_removalSettleStartMs = 0;  // [沉降防抖] 纯删除重排的起始时刻(ms)，0=未挂起
     int m_lastStripX = 0;
     int m_lastStripY = 0;
     int m_lastStripW = 0;

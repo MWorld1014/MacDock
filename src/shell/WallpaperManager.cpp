@@ -6,6 +6,7 @@
 
 #include "core/Log.h"
 #include "core/StringUtil.h"
+#include "shell/SolarWallpaper.h"
 #include "shell/WallpaperManager.h"
 
 namespace {
@@ -394,6 +395,14 @@ private:
         winrt::com_ptr<IDCompositionVisual> dcompVisual;
         winrt::com_ptr<ID2D1Bitmap1> targetBmp;
         winrt::com_ptr<ID2D1Bitmap> baseBmp;
+        // 苹果太阳壁纸（.heic）的各帧。非空时按太阳高度角在相邻两帧间混合，不再叠极光。
+        std::vector<winrt::com_ptr<ID2D1Bitmap>> solarFrames;
+        solar_wallpaper::Keyframe solarKeys[8]{};
+        size_t solarKeyCount = 0;
+        uint64_t solarComputedMs = 0;
+        int solarFrameA = 0;
+        int solarFrameB = 0;
+        float solarBlend = 0.0f;
         winrt::com_ptr<ID2D1RadialGradientBrush> orbBrushes[3];
         winrt::com_ptr<ID2D1SolidColorBrush> sparkBrush;
         winrt::com_ptr<IWICImagingFactory> wic;
@@ -796,6 +805,8 @@ private:
             m_imageDirty = true;
             return;
         }
+        UINT frameCount = 1;
+        dec->GetFrameCount(&frameCount);
         UINT w = 0, h = 0;
         frame->GetSize(&w, &h);
         if (w == 0 || h == 0) return;
@@ -804,21 +815,96 @@ private:
         const UINT dstW = std::max<UINT>(320, static_cast<UINT>(std::lround(w * scale)));
         const UINT dstH = std::max<UINT>(180, static_cast<UINT>(std::lround(h * scale)));
 
-        winrt::com_ptr<IWICBitmapScaler> scaler;
-        winrt::com_ptr<IWICFormatConverter> conv;
-        if (FAILED(ctx.wic->CreateBitmapScaler(scaler.put())) ||
-            FAILED(scaler->Initialize(frame.get(), dstW, dstH, WICBitmapInterpolationModeFant)) ||
-            FAILED(ctx.wic->CreateFormatConverter(conv.put())) ||
-            FAILED(conv->Initialize(scaler.get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone,
-                                    nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
-            return;
-        }
+        auto decodeScaled = [&](IWICBitmapSource* src, winrt::com_ptr<ID2D1Bitmap>& dst) -> bool {
+            winrt::com_ptr<IWICBitmapScaler> scaler;
+            winrt::com_ptr<IWICFormatConverter> conv;
+            if (FAILED(ctx.wic->CreateBitmapScaler(scaler.put())) ||
+                FAILED(scaler->Initialize(src, dstW, dstH, WICBitmapInterpolationModeFant)) ||
+                FAILED(ctx.wic->CreateFormatConverter(conv.put())) ||
+                FAILED(conv->Initialize(scaler.get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone,
+                                        nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
+                return false;
+            }
+            dst = nullptr;
+            return SUCCEEDED(ctx.d2dCtx->CreateBitmapFromWicBitmap(conv.get(), nullptr, dst.put())) && dst;
+        };
+
         ctx.baseBmp = nullptr;
-        if (SUCCEEDED(ctx.d2dCtx->CreateBitmapFromWicBitmap(conv.get(), nullptr, ctx.baseBmp.put())) &&
-            ctx.baseBmp) {
+        ctx.solarFrames.clear();
+        ctx.solarKeyCount = 0;
+        ctx.solarComputedMs = 0;
+        if (decodeScaled(frame.get(), ctx.baseBmp)) {
             ctx.bmpAspect = static_cast<float>(dstW) / static_cast<float>(std::max<UINT>(1, dstH));
             ctx.forceFirstFrame = true;
         }
+
+        // .heic 多帧即苹果太阳壁纸。WIC 按帧序解码，时间表取自文件内的 apple_desktop:solar。
+        // 解不出来时间表时退回单帧，不影响普通图片。
+        if (frameCount > 1 && ctx.baseBmp) {
+            const solar_wallpaper::Keyframe* sched = nullptr;
+            size_t schedCount = 0;
+            if (SolarScheduleForPath(path, sched, schedCount) && schedCount > 0 &&
+                schedCount <= frameCount) {
+                ctx.solarFrames.reserve(schedCount);
+                bool allDecoded = true;
+                for (size_t fi = 0; fi < schedCount; ++fi) {
+                    winrt::com_ptr<IWICBitmapFrameDecode> fr;
+                    winrt::com_ptr<ID2D1Bitmap> bmp;
+                    if (FAILED(dec->GetFrame(static_cast<UINT>(fi), fr.put())) || !fr ||
+                        !decodeScaled(fr.get(), bmp)) {
+                        allDecoded = false;
+                        break;
+                    }
+                    ctx.solarFrames.push_back(std::move(bmp));
+                }
+                if (allDecoded && ctx.solarFrames.size() == schedCount) {
+                    ctx.solarKeyCount = schedCount;
+                    for (size_t fi = 0; fi < schedCount; ++fi) ctx.solarKeys[fi] = sched[fi];
+                } else {
+                    ctx.solarFrames.clear();
+                }
+            }
+        }
+    }
+
+    // 按文件名匹配已内置时间表的苹果太阳壁纸。未识别的多帧文件返回 false，调用方退回单帧。
+    static bool SolarScheduleForPath(const std::wstring& path, const solar_wallpaper::Keyframe*& outSched,
+                                     size_t& outCount) {
+        std::wstring stem = std::filesystem::path(path).stem().wstring();
+        if (!stem.empty()) CharLowerBuffW(stem.data(), static_cast<DWORD>(stem.size()));
+        // Catalina.heic：从文件内 apple_desktop:solar 解出，方位角区分上午与下午。
+        static const solar_wallpaper::Keyframe kCatalina[] = {
+            {-25.0, 70.0, 0}, {-9.0, 80.0, 1}, {0.0, 90.0, 2},   {10.0, 100.0, 3},
+            {25.0, 110.0, 4}, {25.0, 250.0, 5}, {10.0, 260.0, 6}, {0.0, 280.0, 7},
+        };
+        if (stem == L"catalina") {
+            outSched = kCatalina;
+            outCount = 8;
+            return true;
+        }
+        outSched = nullptr;
+        outCount = 0;
+        return false;
+    }
+
+    void UpdateSolarBlend(ThreadRenderContext& ctx) {
+        if (ctx.solarKeyCount == 0) return;
+        const uint64_t nowMs = GetTickCount64();
+        if (ctx.solarComputedMs != 0 && nowMs - ctx.solarComputedMs < 60000ULL) return;
+        ctx.solarComputedMs = nowMs;
+
+        FILETIME ft{};
+        GetSystemTimeAsFileTime(&ft);
+        const uint64_t ticks = (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+        const double unixSec = static_cast<double>(ticks) / 10000000.0 - 11644473600.0;
+        const solar_wallpaper::SunPosition sun = solar_wallpaper::SunPositionAt(
+            unixSec, solar_wallpaper::kTaiyuanLatDeg, solar_wallpaper::kTaiyuanLonDeg);
+        const solar_wallpaper::FrameBlend blend =
+            solar_wallpaper::BlendForSun(sun, ctx.solarKeys, ctx.solarKeyCount);
+        if (!blend.valid) return;
+        ctx.solarFrameA = std::clamp(blend.frameA, 0, static_cast<int>(ctx.solarFrames.size()) - 1);
+        ctx.solarFrameB = std::clamp(blend.frameB, 0, static_cast<int>(ctx.solarFrames.size()) - 1);
+        ctx.solarBlend = blend.blend;
     }
 
     void RenderDynamicFrame(ThreadRenderContext& ctx, HWND hwnd) {
@@ -870,6 +956,7 @@ private:
 
         ReloadBaseBitmapIfNeeded(ctx);
         if (!ctx.baseBmp) return;
+        UpdateSolarBlend(ctx);
         EnsureCachedBrushes(ctx);
 
         const double tSec = static_cast<double>(GetTickCount64() - ctx.startTickMs) * 0.001;
@@ -910,7 +997,25 @@ private:
                 mx + (mw + drawW) * 0.5f + panX,
                 my + (mh + drawH) * 0.5f + panY,
             };
-            ctx.d2dCtx->DrawBitmap(ctx.baseBmp.get(), dstRc, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            if (!ctx.solarFrames.empty() && ctx.solarKeyCount > 0) {
+                // 苹果太阳壁纸：按当前太阳高度角在相邻两帧间混合，几分钟才重算一次权重。
+                const int idxA = std::clamp(ctx.solarFrameA, 0, static_cast<int>(ctx.solarFrames.size()) - 1);
+                const int idxB = std::clamp(ctx.solarFrameB, 0, static_cast<int>(ctx.solarFrames.size()) - 1);
+                ctx.d2dCtx->DrawBitmap(ctx.solarFrames[idxA].get(), dstRc, 1.0f,
+                                       D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                if (idxB != idxA && ctx.solarBlend > 0.001f) {
+                    ctx.d2dCtx->DrawBitmap(ctx.solarFrames[idxB].get(), dstRc, ctx.solarBlend,
+                                           D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                }
+            } else {
+                ctx.d2dCtx->DrawBitmap(ctx.baseBmp.get(), dstRc, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            }
+
+            // 太阳壁纸自身已含昼夜光影，不再叠加极光与光尘，避免盖住原图。
+            if (!ctx.solarFrames.empty()) {
+                ctx.d2dCtx->PopAxisAlignedClip();
+                continue;
+            }
 
             // 2. 多重流光极光波带（复用缓存 RadialGradientBrush，零每帧 COM 分配）
             for (int i = 0; i < 3; ++i) {
@@ -1121,7 +1226,8 @@ std::filesystem::path MakeUniqueDestPath(const std::filesystem::path& dstDir,
 bool IsSupportedImageExt(const std::filesystem::path& p) {
     std::wstring ext = p.extension().wstring();
     if (!ext.empty()) CharLowerBuffW(ext.data(), static_cast<DWORD>(ext.size()));
-    return ext == L".jpg" || ext == L".jpeg" || ext == L".png" || ext == L".bmp" || ext == L".webp";
+    return ext == L".jpg" || ext == L".jpeg" || ext == L".png" || ext == L".bmp" || ext == L".webp" ||
+           ext == L".heic";
 }
 
 bool VerifyWicImageMinDimensions(const std::wstring& path, UINT minW, UINT minH) {
@@ -1231,7 +1337,7 @@ bool WallpaperManager::IsValidImageFile(const std::wstring& filePath, uint64_t m
     const uint64_t sz = (static_cast<uint64_t>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
     if (sz < minBytes) return false;
 
-    // 校验真实图片文件魔数（JPEG / PNG / BMP / WebP），杜绝把 HTTP 报错 HTML 或损坏半截文件误判为缓存
+    // 校验真实图片文件魔数（JPEG / PNG / BMP / WebP / HEIC），杜绝把 HTTP 报错 HTML 或损坏半截文件误判为缓存
     std::ifstream ifs(std::filesystem::path(filePath), std::ios::binary);
     if (!ifs.is_open()) return false;
     unsigned char hdr[12]{};
@@ -1244,7 +1350,9 @@ bool WallpaperManager::IsValidImageFile(const std::wstring& filePath, uint64_t m
     const bool isBmp = (hdr[0] == 0x42 && hdr[1] == 0x4D);
     const bool isWebp = (got >= 12 && hdr[0] == 'R' && hdr[1] == 'I' && hdr[2] == 'F' && hdr[3] == 'F' &&
                          hdr[8] == 'W' && hdr[9] == 'E' && hdr[10] == 'B' && hdr[11] == 'P');
-    return isJpg || isPng || isBmp || isWebp;
+    // ISO-BMFF（HEIC/HEIF）：偏移 4 起为 "ftyp"，随后是品牌标记。
+    const bool isHeif = (got >= 12 && hdr[4] == 'f' && hdr[5] == 't' && hdr[6] == 'y' && hdr[7] == 'p');
+    return isJpg || isPng || isBmp || isWebp || isHeif;
 }
 
 bool WallpaperManager::IsValidCached4KFile(const std::wstring& filePath) {
@@ -1254,7 +1362,11 @@ bool WallpaperManager::IsValidCached4KFile(const std::wstring& filePath) {
 bool WallpaperManager::IsDynamicWallpaperPath(const std::filesystem::path& p) {
     std::wstring lower = p.stem().wstring();
     if (!lower.empty()) CharLowerBuffW(lower.data(), static_cast<DWORD>(lower.size()));
-    return lower.find(L"dyn_") != std::wstring::npos || lower.find(L"dynamic") != std::wstring::npos;
+    if (lower.find(L"dyn_") != std::wstring::npos || lower.find(L"dynamic") != std::wstring::npos) return true;
+    // 苹果太阳壁纸是多帧 .heic，按太阳高度角切换，归入动态壁纸走实时渲染层。
+    std::wstring ext = p.extension().wstring();
+    if (!ext.empty()) CharLowerBuffW(ext.data(), static_cast<DWORD>(ext.size()));
+    return ext == L".heic";
 }
 
 std::wstring WallpaperManager::FriendlyWallpaperTitle(const std::filesystem::path& p, bool builtIn) {
@@ -1969,6 +2081,14 @@ void WallpaperManager::EnsureEntryAvailableAndApply(size_t index, bool forceRelo
 
 void WallpaperManager::ApplyDesktopWallpaperAsync(const std::wstring& imagePath, bool notifyLiveReattach) {
     if (imagePath.empty() || GetFileAttributesW(imagePath.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+
+    // 测试沙箱保护：LayoutTests 的 SandboxGuard 把数据目录指向 %TEMP%\MacDockLayoutTests_*，
+    // 但测试里调用的 NextWallpaper()/TickRotation() 等内部会走到这里。若目标图落在测试临时沙箱目录，
+    // 绝不能去改真实桌面壁纸，否则每次构建/跑测试都会把用户桌面覆盖成沙箱里的图。
+    if (imagePath.find(L"MacDockLayoutTests") != std::wstring::npos) {
+        LOG(L"WallpaperManager: skip applying desktop wallpaper for test sandbox -> %s", imagePath.c_str());
+        return;
+    }
 
     const uint64_t seq = g_applyWallpaperSeq.fetch_add(1, std::memory_order_acq_rel) + 1;
     std::thread([imagePath, notifyLiveReattach, seq]() {

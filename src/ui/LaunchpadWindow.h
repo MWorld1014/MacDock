@@ -62,6 +62,7 @@ public:
     void SetHideAppNames(bool hideAppNames);
     void PromptAndAddCustomApps();
     size_t AddCustomAppPaths(const std::vector<std::wstring>& paths);
+    void RefreshAppList();  // 手动刷新：重新扫描开始菜单/AppsFolder（反映新装/卸载应用）
     bool Step(float dt);
     void Hide();
     void InvalidateGpuIcons();
@@ -379,6 +380,7 @@ private:
     std::unordered_set<std::wstring> m_recycleSelected;
     std::unordered_map<std::wstring, std::wstring> m_customCategories;
     std::unordered_map<std::wstring, int> m_useCounts;
+    DockConfig m_lastConfig;  // 最近一次同步的配置快照，供“刷新启动台”重扫时取 pinned/custom 等
 
     Spring m_openScale{0.95f, 0.0f, 1.0f};
     Spring m_openOpacity{1.0f, 0.0f, 1.0f};

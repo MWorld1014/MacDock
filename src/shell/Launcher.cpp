@@ -1753,6 +1753,42 @@ bool Launcher::CloseWindowGracefully(HWND hwnd) {
         return false;
     }
 
+    // Avalonia 应用（如 v2rayN）一个进程有一个真主窗口和数个隐藏辅助窗口
+    // （AvaloniaSimpleWindow / AvaloniaMessageWindow）。Dock 记录的句柄经常是辅助窗口，
+    // 对它发关闭主窗口毫无反应。这里改向该进程真正可见、带标题的主窗口发关闭。
+    if (wcsncmp(cls, L"Avalonia", 8) == 0 && pid != 0 && pid != GetCurrentProcessId()) {
+        struct AvaloniaMainCtx {
+            DWORD pid;
+            HWND found;
+        } amc{pid, nullptr};
+        EnumWindows(
+            [](HWND h, LPARAM lp) -> BOOL {
+                auto* c = reinterpret_cast<AvaloniaMainCtx*>(lp);
+                DWORD wp = 0;
+                GetWindowThreadProcessId(h, &wp);
+                if (wp != c->pid || !IsWindowVisible(h)) return TRUE;
+                wchar_t wc[96]{};
+                GetClassNameW(h, wc, ARRAYSIZE(wc));
+                if (wcsncmp(wc, L"Avalonia", 8) != 0) return TRUE;
+                // 辅助窗口类：AvaloniaSimpleWindow、AvaloniaMessageWindow，都不是主界面。
+                if (wcsncmp(wc, L"AvaloniaSimpleWindow", 20) == 0 ||
+                    wcsncmp(wc, L"AvaloniaMessageWindow", 21) == 0) {
+                    return TRUE;
+                }
+                wchar_t title[8]{};
+                if (InternalGetWindowText(h, title, ARRAYSIZE(title)) > 0) {
+                    c->found = h;
+                    return FALSE;
+                }
+                return TRUE;
+            },
+            reinterpret_cast<LPARAM>(&amc));
+        if (amc.found && IsWindow(amc.found)) {
+            hwnd = amc.found;
+            GetClassNameW(hwnd, cls, ARRAYSIZE(cls));
+        }
+    }
+
     // 若主窗口被模态子对话框禁用（如“是否保存”确认框），先唤醒并关闭该模态弹窗，避免对主窗发关闭被系统静默吞掉
     HWND target = hwnd;
     if (!IsWindowEnabled(hwnd)) {

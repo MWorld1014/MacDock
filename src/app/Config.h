@@ -166,6 +166,7 @@ struct DockConfig {
     std::wstring menuBarPosition = L"top";  // "top" | "left" | "right"（支持自由固定在屏幕顶部或左右两侧）
     bool menuBarTrayCollapsed = false;      // 菜单栏后台应用收缩状态
     std::vector<std::wstring> pinnedTrayApps;
+    std::vector<std::wstring> trayAppOrder;  // 「全部后台应用」面板手动拖拽排序（按 pinKey 的顺序，未列入的按名称排在后面）
     std::vector<std::wstring> menuBarHiddenItems;  // 用户选择隐藏的 Finder 菜单栏右侧系统图标键（如 wifi/bluetooth/display/volume/battery/search/control_center/tray_quick/clock）
     bool showNotificationBanners = true;    // MacDock 右上角液态玻璃通知横幅弹窗
     bool suppressNativeToast = true;        // 拦截隐藏 Windows 原生右下角通知弹窗
@@ -179,8 +180,8 @@ struct DockConfig {
     std::vector<std::wstring> gameModeApps; // 游戏模式自定义名单（exe 进程名，挂在前台时默认强制隐藏 Dock 栏）
 
     // ---- 超清壁纸引擎（含实时动态壁纸 + 在线动漫/人物/风景壁纸 + 仅轮播勾选壁纸）----
-    std::wstring wallpaperMode = L"off";    // "off" | "fixed" | "rotate"
-    int wallpaperIndex = 0;
+    std::wstring wallpaperMode = L"fixed";  // "off" | "fixed" | "rotate"（默认固定显示卡特琳娜岛）
+    int wallpaperIndex = 8;                 // 序号 8 = 09_catalina_island
     std::wstring fixedWallpaperPath;
     int wallpaperRotateMinutes = 30;
     std::wstring customWallpaperDir;
