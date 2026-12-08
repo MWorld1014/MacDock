@@ -518,6 +518,8 @@ void StageManager::Configure(bool enabled, bool autoHide, int maxGroups, HMONITO
         m_logic.ResetTracking();
         ReleaseSurfaces();
         m_lastCardsSig.clear();
+        m_desktopHiddenKeys.clear();
+        m_desktopHiddenRebuildDueMs = 0;
         m_stripShownOnce = false;
         if (m_stripHwnd) ShowWindow(m_stripHwnd, SW_HIDE);
         if (m_triggerHwnd) ShowWindow(m_triggerHwnd, SW_HIDE);
@@ -635,6 +637,35 @@ void StageManager::RestoreAllManagedWindows() {
     m_pendingActiveKey.clear();
     SyncGlobalHiddenSet(m_minimizedByUs);
     RestoreAllDwmTransitions();
+}
+
+// 显示桌面托管：把壁纸点击藏下去的应用键记入独立集合，供 RebuildCards 强制建卡。
+// 不塞进 m_minimizedByUs —— 否则 ApplyStageVisibility 会对“活动应用”立刻把它们恢复，刚藏下就弹回。
+void StageManager::NotifyShowDesktopHidden(const std::vector<HWND>& hwnds) {
+    if (!m_enabled || hwnds.empty()) return;
+    for (const auto& app : m_apps) {
+        for (const auto& w : app.windows) {
+            if (!w.hwnd) continue;
+            if (std::find(hwnds.begin(), hwnds.end(), w.hwnd) != hwnds.end()) {
+                m_desktopHiddenKeys.insert(app.key);
+                break;
+            }
+        }
+    }
+    // ShowWindowAsync(SW_MINIMIZE) 是异步的：此帧窗口往往尚未进入 IsIconic，
+    // RebuildCards 的“全部窗口已最小化”判定会漏掉这批应用。先立即重建一次，
+    // 再排一次 120ms 后的补建（由 Step 驱动），确保左侧条一定长出可点回的卡片。
+    RebuildCards();
+    m_desktopHiddenRebuildDueMs = GetTickCount64() + 120;
+    RequestWake();
+}
+
+void StageManager::NotifyShowDesktopRestored() {
+    if (m_desktopHiddenKeys.empty()) return;
+    m_desktopHiddenKeys.clear();
+    m_desktopHiddenRebuildDueMs = 0;
+    RebuildCards();
+    RequestWake();
 }
 
 void StageManager::CaptureLiveStageSnapshots() {
@@ -1004,6 +1035,7 @@ bool StageManager::ActivateAppGroup(const std::wstring& appKey, bool addToStage,
     if (it == m_apps.end()) return false;
 
     const std::wstring resolvedKey = it->key;
+    m_desktopHiddenKeys.erase(resolvedKey);  // 用户从卡片点回该应用，显示桌面托管卡即时退场
 
     // 记录切换前的原前台组键，供激活宽限期抵御刚最小化旧窗口的瞬态前台残留防反弹！
     m_prevActiveKey.clear();
@@ -1160,7 +1192,27 @@ void StageManager::RebuildCards() {
         return;
     }
 
-    const auto inactiveKeys = m_logic.InactiveGroups(m_maxGroups);
+    auto inactiveKeys = m_logic.InactiveGroups(m_maxGroups);
+    // 显示桌面藏下去、但台前调度仍视为活动的应用：补进卡片列表，用户可点卡恢复。
+    // 仅当该应用所有窗口都已最小化才补卡，避免给仍在桌面的应用多画一张卡。
+    for (auto it = m_desktopHiddenKeys.begin(); it != m_desktopHiddenKeys.end();) {
+        auto appIt = std::find_if(m_apps.begin(), m_apps.end(),
+                                  [&](const TrackedApp& a) { return a.key == *it; });
+        if (appIt == m_apps.end()) {
+            it = m_desktopHiddenKeys.erase(it);
+            continue;
+        }
+        bool anyVisible = false;
+        for (const auto& w : appIt->windows) {
+            if (w.hwnd && IsWindow(w.hwnd) && IsWindowVisible(w.hwnd) && !IsIconic(w.hwnd)) {
+                anyVisible = true;
+                break;
+            }
+        }
+        if (!anyVisible && std::find(inactiveKeys.begin(), inactiveKeys.end(), *it) == inactiveKeys.end())
+            inactiveKeys.push_back(*it);
+        ++it;
+    }
     if (inactiveKeys.empty()) {
         m_cards.clear();
         m_hoverIndex = -1;
@@ -1424,6 +1476,16 @@ bool StageManager::Step(float dt) {
 
     const float safeDt = mathx::Clamp(dt, 0.0005f, 0.045f);
     bool animating = false;
+
+    // 0. 壁纸藏窗的异步最小化落地后补建左侧条卡片（见 NotifyShowDesktopHidden）。
+    // 截止前保持帧循环唤醒，确保补建一定发生，而不是等下一次随机的窗口同步。
+    if (m_desktopHiddenRebuildDueMs != 0) {
+        if (GetTickCount64() >= m_desktopHiddenRebuildDueMs) {
+            m_desktopHiddenRebuildDueMs = 0;
+            RebuildCards();
+        }
+        animating = true;
+    }
     const SpringParams hoverSp = SpringParams::FromResponse(0.18f, 0.84f);
     // 纵向重排/入场改为更柔的弹簧（响应 0.34、阻尼 0.92）：数量增减时整组 62 DIP 的重心迁移平滑滑过去，
 // 不再“一下到位”的硬跳，效果保留垂直居中。

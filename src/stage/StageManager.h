@@ -48,6 +48,9 @@ public:
     void RegisterSnappedWindowExempt(HWND hwnd);
     void CheckAutoHide();
     void RestoreAllManagedWindows();
+    // 显示桌面托管：壁纸点击藏下去的应用也要在左侧条建卡（点卡即可恢复），不混入常规最小化账本。
+    void NotifyShowDesktopHidden(const std::vector<HWND>& hwnds);
+    void NotifyShowDesktopRestored();
 
     bool IsEnabled() const { return m_enabled; }
     bool IsFlyAnimating() const { return m_fly.active; }
@@ -195,6 +198,8 @@ private:
     std::unordered_map<HWND, IconBitmap> m_liveWindowSnapshots;
     std::unordered_map<std::wstring, IconBitmap> m_iconCache;
     std::unordered_set<HWND> m_minimizedByUs;
+    std::unordered_set<std::wstring> m_desktopHiddenKeys;  // 显示桌面藏下去、仍需在左侧条建卡的应用键
+    ULONGLONG m_desktopHiddenRebuildDueMs = 0;  // 壁纸藏窗是异步最小化，卡片补建截止时间（0=无事等）
     std::unordered_set<HWND> m_snappedBypassNudgeHwnds;
     std::unordered_map<HWND, ULONGLONG> m_recentlyMinimizedByStageMs;
     ULONGLONG m_lastCaptureMs = 0;

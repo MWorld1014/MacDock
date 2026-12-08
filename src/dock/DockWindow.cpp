@@ -7492,6 +7492,7 @@ void DockWindow::ToggleShowDesktop() {
                 m_showDesktopForeHwnd = visible.front();
             }
             m_showDesktopIgnoreForeMs = GetTickCount64() + 250;
+            m_stageManager.NotifyShowDesktopHidden(m_showDesktopHwnds);
             for (HWND h : m_showDesktopHwnds) ShowWindowAsync(h, SW_MINIMIZE);
             return;
         }
@@ -7538,6 +7539,7 @@ void DockWindow::ShowDesktop() {
     }
     m_showDesktopStageMode = m_config.stageManagerEnabled;
     m_showDesktopIgnoreForeMs = GetTickCount64() + 250;
+    m_stageManager.NotifyShowDesktopHidden(m_showDesktopHwnds);
     for (HWND h : m_showDesktopHwnds) ShowWindowAsync(h, SW_MINIMIZE);
     m_showDesktopActive = true;
 }
@@ -7553,6 +7555,7 @@ void DockWindow::ExitShowDesktop(HWND preferredForeHwnd) {
     m_showDesktopForeHwnd = nullptr;
     m_showDesktopActive = false;
     m_showDesktopStageMode = false;
+    m_stageManager.NotifyShowDesktopRestored();
     // 还原后把前台交回“藏这批时最近的前台窗口”（或调用方指定的新窗口），避免焦点被任意旧窗口抢走。
     if (fore && IsWindow(fore) && IsWindowVisible(fore)) Launcher::ActivateWindow(fore);
 }
