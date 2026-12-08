@@ -180,6 +180,26 @@ void TestDockLayoutV31SlotsAndDrag() {
     CHECK(DockLayout::ComputeDragInsertSlot(layout, cw, 3) == 4);
 }
 
+void TestLaunchpadAfterFirstPinnedDragSlot() {
+    // 默认顺序：访达（第一个固定应用）在左，启动台紧随其后。
+    DockConfig cfg;
+    const std::vector<DockSlotKind> kinds = {
+        DockSlotKind::Pinned, DockSlotKind::Launchpad, DockSlotKind::Pinned, DockSlotKind::Pinned,
+        DockSlotKind::Separator, DockSlotKind::Music, DockSlotKind::Tray, DockSlotKind::Trash,
+    };
+    std::vector<DockSlotInput> inputs(kinds.size());
+    for (size_t i = 0; i < kinds.size(); ++i) inputs[i].kind = kinds[i];
+
+    const float cw = 1600.0f;
+    const float ch = 220.0f;
+    const DockLayoutResult layout = DockLayout::Compute(inputs, cw, ch, cfg);
+    CHECK(layout.items.size() == kinds.size());
+    CHECK(layout.items[0].kind == DockSlotKind::Pinned);
+    CHECK(layout.items[1].kind == DockSlotKind::Launchpad);
+    CHECK(DockLayout::ComputeDragInsertSlot(layout, 0.0f, 3) == 0);
+    CHECK(DockLayout::ComputeDragInsertSlot(layout, cw, 3) == 4);
+}
+
 void TestDockVerticalOrientations() {
     DockConfig cfg;
     cfg.iconSize = 48.0f;
@@ -4622,6 +4642,7 @@ int main() {
     const HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     TestSpringRefreshIndependence();
     TestDockLayoutV31SlotsAndDrag();
+    TestLaunchpadAfterFirstPinnedDragSlot();
     TestDockVerticalOrientations();
     TestStageManagerLogic();
     TestMissionControlTilingNonOverlap();

@@ -16,6 +16,8 @@
 #include "shell/IconExtractor.h"
 #include "shell/UpdateChecker.h"
 #include "shell/WallpaperManager.h"
+#include "ui/ContextMenuWindow.h"
+#include "ui/SettingsTabs.h"
 #include "ui/TextEditLogic.h"
 
 class CompositionHost;
@@ -202,11 +204,13 @@ private:
     HWND m_hwnd = nullptr;
     HINSTANCE m_hInst = nullptr;
     GraphicsDevice* m_gfx = nullptr;
+    CompositionHost* m_host = nullptr;
     GlassSurfaceWindow m_glass;
     WallpaperManager* m_wallpaperMgr = nullptr;
     UpdateChecker* m_updateChecker = nullptr;
     BugReportService* m_bugService = nullptr;
     SettingsCallbacks m_callbacks;
+    ContextMenuWindow m_pinIconMenu;  // 「自定义固定应用图标…」固定应用选择菜单
 
     winrt::com_ptr<IDWriteTextFormat> m_titleFmt;
     winrt::com_ptr<IDWriteTextFormat> m_headerTitleFmt;

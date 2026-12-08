@@ -94,7 +94,7 @@ DockLayoutResult Compute(const std::vector<DockSlotInput>& inputs, float contain
 // 命中测试：返回鼠标所在可点击图标索引（跳过分割线），未命中返回 -1。
 int HitTest(const DockLayoutResult& layout, float dipX, float dipY);
 
-// 根据指针主轴坐标计算拖拽应插入的槽位下标（自动跳过最左侧固定的 Launchpad，落在 Pinned 区间内）。
+// 根据指针主轴坐标计算拖拽应插入的槽位下标（自动处理最左侧/穿插的 Launchpad，落在 Pinned 区间内）。
 int ComputeDragInsertSlot(const DockLayoutResult& layout, float dipAxisCoord, size_t pinnedCount);
 
 // 根据指针主轴坐标在指定槽位区间 [minSlot, maxSlot] 内计算插入下标（用于右侧可拖拽编辑模块重排）。

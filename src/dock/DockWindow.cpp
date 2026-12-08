@@ -861,7 +861,7 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
             ApplyTheme(dark ? Theme::Dark(m_theme.transparency) : Theme::Light(m_theme.transparency));
         },
         [this]() { OpenAssociatedMusicPlayer(); },
-        [this]() { m_settings.Show(m_config, m_theme, m_dpiScale, 2); },
+        [this]() { m_settings.Show(m_config, m_theme, m_dpiScale, settings_tabs::MenuBar); },
         [this]() {
             m_menuBar.RefreshStatus(true);
             for (auto& sb : m_secondaryMenuBars) {
@@ -1171,8 +1171,8 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
             ApplySuiteModules();
             m_settings.SyncConfig(m_config);
         },
-        [this]() { m_settings.Show(m_config, m_theme, m_dpiScale, 4); },
-        [this]() { m_settings.Show(m_config, m_theme, m_dpiScale, 2); },
+        [this]() { m_settings.Show(m_config, m_theme, m_dpiScale, settings_tabs::DesktopWidgets); },
+        [this]() { m_settings.Show(m_config, m_theme, m_dpiScale, settings_tabs::AiMail); },
         [this](const std::wstring& note) {
             m_config.quickNote = note;
             SaveConfigSync(m_config);
@@ -1245,7 +1245,7 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
             SaveConfigSync(m_config);
             m_settings.SyncConfig(m_config);
         },
-        [this]() { m_settings.Show(m_config, m_theme, m_dpiScale, 4); },
+        [this]() { m_settings.Show(m_config, m_theme, m_dpiScale, settings_tabs::DesktopWidgets); },
         [this]() {
             m_config.desktopBoxesEnabled = false;
             m_config.desktopBoxes.clear();
@@ -1669,7 +1669,19 @@ void DockWindow::RebuildPlate() {
 }
 
 void DockWindow::ApplyLiveConfig(const DockConfig& updated, bool persist) {
-    const bool structuralChanged = (updated.showLaunchpadIcon != m_config.showLaunchpadIcon) ||
+    bool pinnedIconChanged = (updated.pinned.size() != m_config.pinned.size());
+    if (!pinnedIconChanged) {
+        for (size_t i = 0; i < updated.pinned.size(); ++i) {
+            if (updated.pinned[i].target != m_config.pinned[i].target ||
+                updated.pinned[i].customIcon != m_config.pinned[i].customIcon) {
+                pinnedIconChanged = true;
+                break;
+            }
+        }
+    }
+    const bool structuralChanged = pinnedIconChanged ||
+                                   (updated.moduleCustomIcons != m_config.moduleCustomIcons) ||
+                                   (updated.showLaunchpadIcon != m_config.showLaunchpadIcon) ||
                                    (updated.showDockMusic != m_config.showDockMusic) ||
                                    (updated.showDockIPhoneMirror != m_config.showDockIPhoneMirror) ||
                                    (updated.showDockTray != m_config.showDockTray) ||
@@ -2683,20 +2695,12 @@ void DockWindow::RebuildVisuals() {
     const int extractPx = mathx::Clamp(
         static_cast<int>(std::ceil(m_config.iconSize * m_config.magnification * m_dpiScale)), 128, 256);
 
-    // 1. 最左侧固定启动台图标
-    if (m_config.showLaunchpadIcon) {
-        DockItemConfig lpCfg{L"启动台 (全部应用)", L"macdock:launchpad", L"", L""};
-        auto lp = CreateIconEntry(DockSlotKind::Launchpad, lpCfg, {});
-        m_items.push_back(std::move(lp));
-    }
-
-    // 2. 用户固定应用
+    // 1. 用户固定应用（访达/资源管理器等）
     for (const auto& itemCfg : m_config.pinned) {
         auto entry = CreateIconEntry(DockSlotKind::Pinned, itemCfg, ExtractItemIcon(itemCfg, extractPx));
         m_items.push_back(std::move(entry));
     }
 
-    // 3. 右侧可自由拖动排序与编辑的功能模块（音乐、iPhone 镜像、下载堆栈、系统托盘、电源中心、废纸篓）
     auto loadModCustomIcon = [&](const std::wstring& modId) -> IconBitmap {
         auto it = m_config.moduleCustomIcons.find(modId);
         if (it != m_config.moduleCustomIcons.end() && !it->second.empty()) {
@@ -2705,6 +2709,15 @@ void DockWindow::RebuildVisuals() {
         return {};
     };
 
+    // 2. 启动台紧跟第一个固定应用：默认「访达在左、启动台在其右」，与 macOS 原生顺序一致
+    if (m_config.showLaunchpadIcon) {
+        DockItemConfig lpCfg{L"启动台 (全部应用)", L"macdock:launchpad", L"", L""};
+        auto lp = CreateIconEntry(DockSlotKind::Launchpad, lpCfg, loadModCustomIcon(L"launchpad"));
+        const size_t insertAt = std::min<size_t>(1, m_items.size());
+        m_items.insert(m_items.begin() + static_cast<ptrdiff_t>(insertAt), std::move(lp));
+    }
+
+    // 3. 右侧可自由拖动排序与编辑的功能模块（音乐、iPhone 镜像、下载堆栈、系统托盘、电源中心、废纸篓）
     std::vector<std::wstring> modOrder = m_config.rightModules;
     for (const wchar_t* defId : {L"music", L"iphone", L"downloads", L"tray", L"power", L"clock", L"trash"}) {
         if (std::find(modOrder.begin(), modOrder.end(), defId) == modOrder.end()) {
@@ -3709,15 +3722,15 @@ void DockWindow::ActivateNotificationSource(const SystemNotificationItem& item) 
     if (!item.launchUri.empty()) {
         clearMatchingAttention(nullptr);
         if (item.launchUri == L"macdock://updates") {
-            m_settings.Show(m_config, m_theme, m_dpiScale, 7);
+            m_settings.Show(m_config, m_theme, m_dpiScale, settings_tabs::Updates);
             return;
         }
         if (item.launchUri == L"macdock://bugs") {
-            m_settings.Show(m_config, m_theme, m_dpiScale, 9);
+            m_settings.Show(m_config, m_theme, m_dpiScale, settings_tabs::Feedback);
             return;
         }
         if (item.launchUri.rfind(L"macdock://settings", 0) == 0) {
-            m_settings.Show(m_config, m_theme, m_dpiScale, 0);
+            m_settings.Show(m_config, m_theme, m_dpiScale, settings_tabs::General);
             return;
         }
         if (Launcher::Launch(item.launchUri)) {
@@ -5457,18 +5470,39 @@ void DockWindow::UpdateMusicPopupHover(int hoverIdx, float dt) {
 }
 
 size_t DockWindow::FirstPinnedIndex() const {
-    size_t idx = 0;
-    while (idx < m_items.size() && m_items[idx]->kind == DockSlotKind::Launchpad) ++idx;
-    return idx;
+    for (size_t i = 0; i < m_items.size(); ++i) {
+        if (m_items[i]->kind == DockSlotKind::Pinned) return i;
+    }
+    return m_items.size();
 }
 
 size_t DockWindow::PinnedCount() const {
     size_t cnt = 0;
     for (size_t i = FirstPinnedIndex(); i < m_items.size(); ++i) {
         if (m_items[i]->kind == DockSlotKind::Pinned) ++cnt;
-        else break;
     }
     return cnt;
+}
+
+size_t DockWindow::PinnedRegionEndIndex() const {
+    // 固定区里可能穿插「启动台」槽位（默认访达在左、启动台紧随其后），
+    // 因此要求按类型逐个统计，不能简单用 FirstPinnedIndex() + PinnedCount()。
+    size_t i = 0;
+    while (i < m_items.size() && m_items[i]->kind == DockSlotKind::Launchpad) ++i;
+    size_t end = i;
+    bool anyPinned = false;
+    for (; i < m_items.size(); ++i) {
+        const auto k = m_items[i]->kind;
+        if (k == DockSlotKind::Pinned) {
+            anyPinned = true;
+            end = i + 1;
+        } else if (k == DockSlotKind::Launchpad && anyPinned) {
+            end = i + 1;
+        } else {
+            break;
+        }
+    }
+    return end;
 }
 
 int DockWindow::FindRightAnchorIndex() const {
@@ -5600,7 +5634,7 @@ void DockWindow::UpdateDrag(float dipX, float dipY) {
             } else {
                 const int rightAnchor = FindRightAnchorIndex();
                 const int maxRecent = (rightAnchor >= 0) ? rightAnchor : static_cast<int>(m_items.size());
-                const int minRecent = (sepSlot >= 0) ? (sepSlot + 1) : static_cast<int>(FirstPinnedIndex() + PinnedCount());
+                const int minRecent = (sepSlot >= 0) ? (sepSlot + 1) : static_cast<int>(PinnedRegionEndIndex());
                 m_insertGapSlot = std::clamp(m_dragOriginalSlot, minRecent, std::max(minRecent, maxRecent));
             }
         } else {
@@ -5679,7 +5713,7 @@ void DockWindow::FinishDrag(bool commit) {
             dst = commit ? std::clamp(gapSlot, minSlot, maxSlot) : std::clamp(origSlot, minSlot, maxSlot);
         } else if (wasRecent) {
             const int firstPin = static_cast<int>(FirstPinnedIndex());
-            const int maxPin = firstPin + static_cast<int>(PinnedCount());
+            const int maxPin = static_cast<int>(PinnedRegionEndIndex());
             if (commit && gapSlot >= firstPin && gapSlot <= maxPin) {
                 m_draggedItem->kind = DockSlotKind::Pinned;
                 m_draggedItem->recentKey.clear();
@@ -5697,7 +5731,7 @@ void DockWindow::FinishDrag(bool commit) {
             }
         } else {
             const int minSlot = static_cast<int>(FirstPinnedIndex());
-            const int maxSlot = minSlot + static_cast<int>(PinnedCount());
+            const int maxSlot = static_cast<int>(PinnedRegionEndIndex());
             dst = commit ? std::clamp(gapSlot, minSlot, maxSlot) : std::clamp(origSlot, minSlot, maxSlot);
         }
 
@@ -6133,7 +6167,7 @@ void DockWindow::HandleExternalDrop(POINT screenPt, const std::vector<std::wstri
     int dropTargetAppIdx = m_extDropTargetAppIdx;
     const ItemEntry* dropTargetAppPtr = m_extDropTargetAppPtr;
     const int firstPin = static_cast<int>(FirstPinnedIndex());
-    const int maxPin = firstPin + static_cast<int>(PinnedCount());
+    const int maxPin = static_cast<int>(PinnedRegionEndIndex());
     int insertAt = maxPin;
 
     auto isLaunchableShortcut = [](const std::wstring& p) {
@@ -6349,7 +6383,7 @@ bool DockWindow::TogglePinFromLaunchpad(const DockItemConfig& cfg) {
     auto entry = CreateIconEntry(DockSlotKind::Pinned, cfg, ExtractItemIcon(cfg, extractPx));
     entry->appearance.Snap(0.05f);
 
-    const size_t insertPos = FirstPinnedIndex() + PinnedCount();
+    const size_t insertPos = PinnedRegionEndIndex();
     m_items.insert(m_items.begin() + static_cast<ptrdiff_t>(insertPos), std::move(entry));
     SyncPinnedToConfig();
     EnsureSeparator();
@@ -6382,7 +6416,7 @@ void DockWindow::ChooseAndAddDockItem() {
     auto entry = CreateIconEntry(DockSlotKind::Pinned, cfg, ExtractItemIcon(cfg, extractPx));
     entry->appearance.Snap(0.05f);
 
-    const size_t insertPos = FirstPinnedIndex() + PinnedCount();
+    const size_t insertPos = PinnedRegionEndIndex();
     m_items.insert(m_items.begin() + static_cast<ptrdiff_t>(insertPos), std::move(entry));
     SyncPinnedToConfig();
     EnsureSeparator();
@@ -6478,7 +6512,7 @@ void DockWindow::PinRecentItem(size_t index) {
         item->identity = AppResolver::ResolveConfigTarget(item->config.target, item->config.name);
     }
 
-    const size_t insertPos = FirstPinnedIndex() + PinnedCount();
+    const size_t insertPos = PinnedRegionEndIndex();
     m_items.insert(m_items.begin() + static_cast<ptrdiff_t>(insertPos), std::move(item));
     SyncPinnedToConfig();
     EnsureSeparator();
@@ -6525,50 +6559,6 @@ void DockWindow::HideRecentItem(size_t index, bool withPuff) {
     SyncSecondaryDockSlots();
     m_layoutStructureChanged = true;
     Wake();
-}
-
-void DockWindow::ChooseCustomIcon(const std::wstring& pinnedTarget) {
-    wchar_t fileBuf[MAX_PATH * 2]{};
-    OPENFILENAMEW ofn{};
-    ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = m_renderHwnd;
-    ofn.lpstrFilter =
-        L"图标与图片 (*.png;*.ico;*.jpg;*.bmp)\0*.png;*.ico;*.jpg;*.jpeg;*.bmp\0所有文件 (*.*)\0*.*\0";
-    ofn.lpstrFile = fileBuf;
-    ofn.nMaxFile = ARRAYSIZE(fileBuf);
-    ofn.lpstrTitle = L"选择自定义图标";
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-    if (!GetOpenFileNameW(&ofn)) return;
-
-    const int extractPx = mathx::Clamp(
-        static_cast<int>(std::ceil(m_config.iconSize * m_config.magnification * m_dpiScale)), 128, 256);
-    for (auto& item : m_items) {
-        if (item->kind == DockSlotKind::Pinned && item->config.target == pinnedTarget) {
-            item->config.customIcon = fileBuf;
-            item->bitmap = ExtractItemIcon(item->config, extractPx);
-            UploadItemSurface(*item);
-            SyncPinnedToConfig();
-            SyncSecondaryDockSlots();
-            Wake();
-            break;
-        }
-    }
-}
-
-void DockWindow::ClearCustomIcon(const std::wstring& pinnedTarget) {
-    const int extractPx = mathx::Clamp(
-        static_cast<int>(std::ceil(m_config.iconSize * m_config.magnification * m_dpiScale)), 128, 256);
-    for (auto& item : m_items) {
-        if (item->kind == DockSlotKind::Pinned && item->config.target == pinnedTarget) {
-            item->config.customIcon.clear();
-            item->bitmap = ExtractItemIcon(item->config, extractPx);
-            UploadItemSurface(*item);
-            SyncPinnedToConfig();
-            SyncSecondaryDockSlots();
-            Wake();
-            break;
-        }
-    }
 }
 
 void DockWindow::ShowPowerMenu(int anchorScreenX, int anchorScreenY) {
@@ -6662,30 +6652,17 @@ void DockWindow::ShowItemContextMenu(size_t index, int anchorScreenX, int anchor
                     m_launchpad.SetWindowedMode(m_config.launchpadWindowed);
                 }
             } else if (id == kGlobalCmdSpotlight) ToggleSpotlight();
-            else if (id == kGlobalCmdSettings) m_settings.Show(m_config, m_theme, m_dpiScale, 6);
+            else if (id == kGlobalCmdSettings) m_settings.Show(m_config, m_theme, m_dpiScale, settings_tabs::Launchpad);
         });
         return;
     }
 
     if (item.kind == DockSlotKind::IPhoneMirror) {
-        const bool hasCustom = m_config.moduleCustomIcons.count(L"iphone") > 0;
         menu.push_back({kMenuCmdOpen, L"打开 iPhone 屏幕镜像 (无线 AirPlay / USB)", true, false, false, false});
         menu.push_back({kGlobalCmdSettings, L"iPhone 镜像画质与连接设置…", true, false, false, false});
-        menu.push_back(ContextMenuItem::Separator());
-        menu.push_back({kMenuCmdMoveLeft, L"向左移动位置（或直接拖拽）", true, false, false, false});
-        menu.push_back({kMenuCmdMoveRight, L"向右移动位置（或直接拖拽）", true, false, false, false});
-        menu.push_back({kMenuCmdChooseModIcon, L"更改自定义图标…", true, false, false, false});
-        if (hasCustom) menu.push_back({kMenuCmdResetModIcon, L"恢复默认图标", true, false, false, false});
-        menu.push_back(ContextMenuItem::Separator());
-        menu.push_back({kMenuCmdHideRightMod, L"从程序坞隐藏 iPhone 镜像", true, false, true, false});
         m_contextMenu.Show(anchorScreenX, anchorScreenY, menu, m_theme, m_dpiScale, [this](int id) {
             if (id == kMenuCmdOpen) ToggleIPhoneMirror();
-            else if (id == kGlobalCmdSettings) m_settings.Show(m_config, m_theme, m_dpiScale, 5);
-            else if (id == kMenuCmdMoveLeft) MoveRightModule(DockSlotKind::IPhoneMirror, -1);
-            else if (id == kMenuCmdMoveRight) MoveRightModule(DockSlotKind::IPhoneMirror, 1);
-            else if (id == kMenuCmdChooseModIcon) ChooseModuleCustomIcon(L"iphone");
-            else if (id == kMenuCmdResetModIcon) ClearModuleCustomIcon(L"iphone");
-            else if (id == kMenuCmdHideRightMod) SetRightModuleVisible(DockSlotKind::IPhoneMirror, false);
+            else if (id == kGlobalCmdSettings) m_settings.Show(m_config, m_theme, m_dpiScale, settings_tabs::PhoneMirror);
         });
         return;
     }
@@ -6706,9 +6683,6 @@ void DockWindow::ShowItemContextMenu(size_t index, int anchorScreenX, int anchor
         menu.push_back({kMenuCmdMusicCycleSize, L"切换播放器胶囊宽度（紧凑 / 标准 / 宽屏）", true, false, false,
                         false});
         menu.push_back({kMenuCmdMusicChooseApp, L"选择默认音乐软件…", true, false, false, false});
-        menu.push_back({kMenuCmdMoveLeft, L"向左移动位置（或直接拖拽）", true, false, false, false});
-        menu.push_back({kMenuCmdMoveRight, L"向右移动位置（或直接拖拽）", true, false, false, false});
-        menu.push_back({kMenuCmdHideRightMod, L"从程序坞隐藏音乐模块", true, false, true, false});
         menu.push_back({kGlobalCmdSettings, L"音乐外观自由搭配设置…", true, false, false, false});
         m_contextMenu.Show(anchorScreenX, anchorScreenY, menu, m_theme, m_dpiScale, [this](int id) {
             if (id == kMenuCmdMusicOpenPlayer) OpenAssociatedMusicPlayer();
@@ -6750,10 +6724,7 @@ void DockWindow::ShowItemContextMenu(size_t index, int anchorScreenX, int anchor
                 m_settings.SyncConfig(m_config);
                 return;
             } else if (id == kMenuCmdMusicChooseApp) ChoosePreferredMusicApp();
-            else if (id == kMenuCmdMoveLeft) MoveRightModule(DockSlotKind::Music, -1);
-            else if (id == kMenuCmdMoveRight) MoveRightModule(DockSlotKind::Music, 1);
-            else if (id == kMenuCmdHideRightMod) SetRightModuleVisible(DockSlotKind::Music, false);
-            else if (id == kGlobalCmdSettings) m_settings.Show(m_config, m_theme, m_dpiScale, 0);
+            else if (id == kGlobalCmdSettings) m_settings.Show(m_config, m_theme, m_dpiScale, settings_tabs::Dock);
             m_mediaSession.RequestRefresh();
             RefreshMusicSlotIfChanged();
         });
@@ -6761,15 +6732,7 @@ void DockWindow::ShowItemContextMenu(size_t index, int anchorScreenX, int anchor
     }
 
     if (item.kind == DockSlotKind::Tray) {
-        const bool hasCustom = m_config.moduleCustomIcons.count(L"tray") > 0;
         menu.push_back({kMenuCmdOpen, L"打开后台应用与系统托盘", true, false, false, false});
-        menu.push_back(ContextMenuItem::Separator());
-        menu.push_back({kMenuCmdMoveLeft, L"向左移动位置（或直接拖拽）", true, false, false, false});
-        menu.push_back({kMenuCmdMoveRight, L"向右移动位置（或直接拖拽）", true, false, false, false});
-        menu.push_back({kMenuCmdChooseModIcon, L"更改自定义图标…", true, false, false, false});
-        if (hasCustom) menu.push_back({kMenuCmdResetModIcon, L"恢复默认图标", true, false, false, false});
-        menu.push_back(ContextMenuItem::Separator());
-        menu.push_back({kMenuCmdHideRightMod, L"从程序坞隐藏系统托盘", true, false, true, false});
         m_contextMenu.Show(anchorScreenX, anchorScreenY, menu, m_theme, m_dpiScale,
                            [this, anchorScreenX, anchorScreenY](int id) {
                                if (id == kMenuCmdOpen) {
@@ -6777,44 +6740,22 @@ void DockWindow::ShowItemContextMenu(size_t index, int anchorScreenX, int anchor
                                        (DockLayout::ParseOrientation(m_config.dockPosition) == DockOrientation::Top);
                                    ToggleTrayPopupAt(anchorScreenX, anchorScreenY, isTop,
                                                      DockTrayPopupWindow::AnchorSource::Dock);
-                               } else if (id == kMenuCmdMoveLeft) MoveRightModule(DockSlotKind::Tray, -1);
-                               else if (id == kMenuCmdMoveRight) MoveRightModule(DockSlotKind::Tray, 1);
-                               else if (id == kMenuCmdChooseModIcon) ChooseModuleCustomIcon(L"tray");
-                               else if (id == kMenuCmdResetModIcon) ClearModuleCustomIcon(L"tray");
-                               else if (id == kMenuCmdHideRightMod) SetRightModuleVisible(DockSlotKind::Tray, false);
+                               }
                            });
         return;
     }
 
     if (item.kind == DockSlotKind::Power) {
-        const bool hasCustom = m_config.moduleCustomIcons.count(L"power") > 0;
         menu.push_back({kMenuCmdOpen, L"打开电源操作菜单…", true, false, false, false});
-        menu.push_back(ContextMenuItem::Separator());
-        menu.push_back({kMenuCmdMoveLeft, L"向左移动位置（或直接拖拽）", true, false, false, false});
-        menu.push_back({kMenuCmdMoveRight, L"向右移动位置（或直接拖拽）", true, false, false, false});
-        menu.push_back({kMenuCmdChooseModIcon, L"更改自定义图标…", true, false, false, false});
-        if (hasCustom) menu.push_back({kMenuCmdResetModIcon, L"恢复默认图标", true, false, false, false});
-        menu.push_back(ContextMenuItem::Separator());
-        menu.push_back({kMenuCmdHideRightMod, L"从程序坞隐藏电源中心", true, false, true, false});
         m_contextMenu.Show(anchorScreenX, anchorScreenY, menu, m_theme, m_dpiScale,
                            [this, anchorScreenX, anchorScreenY](int id) {
                                if (id == kMenuCmdOpen) ShowPowerMenu(anchorScreenX, anchorScreenY);
-                               else if (id == kMenuCmdMoveLeft) MoveRightModule(DockSlotKind::Power, -1);
-                               else if (id == kMenuCmdMoveRight) MoveRightModule(DockSlotKind::Power, 1);
-                               else if (id == kMenuCmdChooseModIcon) ChooseModuleCustomIcon(L"power");
-                               else if (id == kMenuCmdResetModIcon) ClearModuleCustomIcon(L"power");
-                               else if (id == kMenuCmdHideRightMod) SetRightModuleVisible(DockSlotKind::Power, false);
                            });
         return;
     }
 
     if (item.kind == DockSlotKind::Clock) {
         menu.push_back({kMenuCmdOpen, L"打开含农历的日历", true, false, false, false});
-        menu.push_back(ContextMenuItem::Separator());
-        menu.push_back({kMenuCmdMoveLeft, L"向左移动位置（或直接拖拽）", true, false, false, false});
-        menu.push_back({kMenuCmdMoveRight, L"向右移动位置（或直接拖拽）", true, false, false, false});
-        menu.push_back(ContextMenuItem::Separator());
-        menu.push_back({kMenuCmdHideRightMod, L"从程序坞隐藏时间与日期", true, false, true, false});
         const DockOrientation dockOri = DockLayout::ParseOrientation(m_config.dockPosition);
         const bool isTopDock = (dockOri == DockOrientation::Top);
         const int sideMode = (dockOri == DockOrientation::Top) ? 1
@@ -6825,37 +6766,18 @@ void DockWindow::ShowItemContextMenu(size_t index, int anchorScreenX, int anchor
                                if (id == kMenuCmdOpen) {
                                    m_calendarPopup.Toggle(anchorScreenX, anchorScreenY, isTopDock, m_theme,
                                                           m_dpiScale, sideMode);
-                               } else if (id == kMenuCmdMoveLeft) {
-                                   MoveRightModule(DockSlotKind::Clock, -1);
-                               } else if (id == kMenuCmdMoveRight) {
-                                   MoveRightModule(DockSlotKind::Clock, 1);
-                               } else if (id == kMenuCmdHideRightMod) {
-                                   SetRightModuleVisible(DockSlotKind::Clock, false);
                                }
                            });
         return;
     }
 
     if (item.kind == DockSlotKind::Trash) {
-        const bool hasCustom = m_config.moduleCustomIcons.count(L"trash") > 0;
         menu.push_back({kMenuCmdOpen, L"打开废纸篓", true, false, false, false});
         menu.push_back({kMenuCmdEmptyTrash, L"倾倒废纸篓", m_recycleBin.HasItems(), false, true, false});
-        menu.push_back(ContextMenuItem::Separator());
-        menu.push_back({kMenuCmdMoveLeft, L"向左移动位置（或直接拖拽）", true, false, false, false});
-        menu.push_back({kMenuCmdMoveRight, L"向右移动位置（或直接拖拽）", true, false, false, false});
-        menu.push_back({kMenuCmdChooseModIcon, L"更改自定义图标…", true, false, false, false});
-        if (hasCustom) menu.push_back({kMenuCmdResetModIcon, L"恢复默认图标", true, false, false, false});
-        menu.push_back(ContextMenuItem::Separator());
-        menu.push_back({kMenuCmdHideRightMod, L"从程序坞隐藏废纸篓", true, false, true, false});
 
         m_contextMenu.Show(anchorScreenX, anchorScreenY, menu, m_theme, m_dpiScale, [this](int id) {
             if (id == kMenuCmdOpen) Launcher::Launch(L"shell:RecycleBinFolder");
             else if (id == kMenuCmdEmptyTrash) Launcher::EmptyRecycleBin(m_renderHwnd);
-            else if (id == kMenuCmdMoveLeft) MoveRightModule(DockSlotKind::Trash, -1);
-            else if (id == kMenuCmdMoveRight) MoveRightModule(DockSlotKind::Trash, 1);
-            else if (id == kMenuCmdChooseModIcon) ChooseModuleCustomIcon(L"trash");
-            else if (id == kMenuCmdResetModIcon) ClearModuleCustomIcon(L"trash");
-            else if (id == kMenuCmdHideRightMod) SetRightModuleVisible(DockSlotKind::Trash, false);
         });
         return;
     }
@@ -6863,7 +6785,6 @@ void DockWindow::ShowItemContextMenu(size_t index, int anchorScreenX, int anchor
     if (item.kind == DockSlotKind::Stack) {
         const std::wstring folder = item.config.target;
         const std::wstring title = item.config.name;
-        const bool hasCustom = m_config.moduleCustomIcons.count(L"downloads") > 0;
         menu.push_back({kMenuCmdOpen, L"展开文件夹堆栈", true, false, false, false});
         menu.push_back({kMenuCmdOpenFolder, L"在资源管理器中打开", true, false, false, false});
         menu.push_back(ContextMenuItem::Separator());
@@ -6871,12 +6792,6 @@ void DockWindow::ShowItemContextMenu(size_t index, int anchorScreenX, int anchor
         if (!m_config.downloadsStackPath.empty()) {
             menu.push_back({kMenuCmdResetStackFolder, L"恢复默认“下载”目录", true, false, false, false});
         }
-        menu.push_back({kMenuCmdMoveLeft, L"向左移动位置（或直接拖拽）", true, false, false, false});
-        menu.push_back({kMenuCmdMoveRight, L"向右移动位置（或直接拖拽）", true, false, false, false});
-        menu.push_back({kMenuCmdChooseModIcon, L"更改自定义图标…", true, false, false, false});
-        if (hasCustom) menu.push_back({kMenuCmdResetModIcon, L"恢复默认图标", true, false, false, false});
-        menu.push_back(ContextMenuItem::Separator());
-        menu.push_back({kMenuCmdHideRightMod, L"从程序坞隐藏此堆栈", true, false, true, false});
         m_contextMenu.Show(anchorScreenX, anchorScreenY, menu, m_theme, m_dpiScale,
                            [this, folder, title, anchorScreenX, anchorScreenY](int id) {
                                if (id == kMenuCmdOpen) {
@@ -6891,16 +6806,6 @@ void DockWindow::ShowItemContextMenu(size_t index, int anchorScreenX, int anchor
                                    m_config.downloadsStackName.clear();
                                    SaveConfigSync(m_config);
                                    ReloadConfig(m_config);
-                               } else if (id == kMenuCmdMoveLeft) {
-                                   MoveRightModule(DockSlotKind::Stack, -1);
-                               } else if (id == kMenuCmdMoveRight) {
-                                   MoveRightModule(DockSlotKind::Stack, 1);
-                               } else if (id == kMenuCmdChooseModIcon) {
-                                   ChooseModuleCustomIcon(L"downloads");
-                               } else if (id == kMenuCmdResetModIcon) {
-                                   ClearModuleCustomIcon(L"downloads");
-                               } else if (id == kMenuCmdHideRightMod) {
-                                   SetRightModuleVisible(DockSlotKind::Stack, false);
                                }
                            });
         return;
@@ -6936,7 +6841,6 @@ void DockWindow::ShowItemContextMenu(size_t index, int anchorScreenX, int anchor
     const DockItemConfig cfgCopy = item.config;
     const DockSlotKind kindCopy = item.kind;
     const std::vector<TrackedWindow> winCopy = item.windows;
-    const std::vector<DWORD> pidCopy = item.pids;
     const std::wstring recentKeyCopy = item.recentKey;
     const bool bgAliveCopy = item.backgroundAlive;
 
@@ -6999,48 +6903,15 @@ void DockWindow::ShowItemContextMenu(size_t index, int anchorScreenX, int anchor
         menu.push_back(ContextMenuItem::Separator());
     }
 
-    menu.push_back({kMenuCmdOpenLocation, L"打开文件所在位置", true, false, false, false});
     menu.push_back({kMenuCmdPinToggle,
                     kindCopy == DockSlotKind::Pinned ? L"从 Dock 中移除" : L"在 Dock 中保留", true, false,
                     kindCopy == DockSlotKind::Pinned, false});
-    if (kindCopy == DockSlotKind::Recent) {
-        menu.push_back({kMenuCmdHideRightMod, L"从 Dock 隐藏此运行图标（拖出亦可）", true, false, true, false});
-    }
-
-    if (kindCopy == DockSlotKind::Pinned) {
-        menu.push_back({kMenuCmdChooseIcon, L"更改自定义图标…", true, false, false, false});
-        if (!cfgCopy.customIcon.empty()) {
-            menu.push_back({kMenuCmdResetIcon, L"恢复默认图标", true, false, false, false});
-        }
-    }
-
-    menu.push_back(ContextMenuItem::Separator());
-    menu.push_back({kMenuCmdUninstall, L"卸载此软件…", true, false, true, false});
 
     const ResolvedAppIdentity identityCopy = item.identity;
-    std::vector<DWORD> forceQuitPids = pidCopy;
-    if (bgAliveCopy || forceQuitPids.empty()) {
-        const auto allBg = TrayBridge::GetCachedBackgroundApps();
-        for (const auto& bg : allBg) {
-            if (bg.pid != 0 && AppResolver::MatchesTrayApp(identityCopy, bg.exePath, bg.name, bg.pinKey)) {
-                if (std::find(forceQuitPids.begin(), forceQuitPids.end(), bg.pid) == forceQuitPids.end()) {
-                    forceQuitPids.push_back(bg.pid);
-                }
-            }
-        }
-    }
-    menu.push_back(ContextMenuItem::Separator());
-    menu.push_back({9099, L"MacDock 偏好设置…", true, false, false, false});
-    // 需求 6：将「强制退出」置于右键菜单最下方，贴合操作习惯
-    if (!winCopy.empty() || bgAliveCopy) {
-        const bool canForceQuit = !forceQuitPids.empty() || !winCopy.empty() || !identityCopy.exeNameLower.empty();
-        menu.push_back(ContextMenuItem::Separator());
-        menu.push_back({kMenuCmdForceQuit, L"强制退出", canForceQuit, false, true, false});
-    }
 
     m_contextMenu.Show(
         anchorScreenX, anchorScreenY, menu, m_theme, m_dpiScale,
-        [this, cfgCopy, kindCopy, winCopy, pidCopy, forceQuitPids, identityCopy, recentKeyCopy, anyMaximized,
+        [this, cfgCopy, kindCopy, winCopy, identityCopy, recentKeyCopy, anyMaximized,
          bgAliveCopy, hiddenMultiBg](int id) {
             if (id >= 1200 && id < 1200 + static_cast<int>(hiddenMultiBg.size())) {
                 TrayBridge::ActivateOrLaunchBackgroundApp(hiddenMultiBg[id - 1200]);
@@ -7103,8 +6974,6 @@ void DockWindow::ShowItemContextMenu(size_t index, int anchorScreenX, int anchor
                         break;
                     }
                 }
-            } else if (id == kMenuCmdOpenLocation) {
-                Launcher::OpenFileLocation(cfgCopy.target);
             } else if (id == kMenuCmdPinToggle) {
                 if (kindCopy == DockSlotKind::Pinned) {
                     for (size_t i = 0; i < m_items.size(); ++i) {
@@ -7123,56 +6992,11 @@ void DockWindow::ShowItemContextMenu(size_t index, int anchorScreenX, int anchor
                         }
                     }
                 }
-            } else if (id == kMenuCmdHideRightMod && kindCopy == DockSlotKind::Recent) {
-                for (size_t i = 0; i < m_items.size(); ++i) {
-                    if (m_items[i]->kind == DockSlotKind::Recent &&
-                        m_items[i]->recentKey == recentKeyCopy) {
-                        HideRecentItem(i, true);
-                        break;
-                    }
-                }
-            } else if (id == kMenuCmdChooseIcon) {
-                ChooseCustomIcon(cfgCopy.target);
-            } else if (id == kMenuCmdResetIcon) {
-                ClearCustomIcon(cfgCopy.target);
-            } else if (id == kMenuCmdUninstall) {
-                Launcher::UninstallApp(cfgCopy.name, cfgCopy.target);
             } else if (id == kMenuCmdCloseApp) {
                 std::vector<HWND> hs;
                 for (const auto& w : winCopy) hs.push_back(w.hwnd);
                 Launcher::CloseWindowsGracefully(hs);
                 SetTimer(m_renderHwnd, kTimerWindowSync, 90, nullptr);
-            } else if (id == kMenuCmdForceQuit) {
-                std::vector<HWND> hs;
-                hs.reserve(winCopy.size());
-                for (const auto& w : winCopy) {
-                    if (w.hwnd && IsWindow(w.hwnd)) hs.push_back(w.hwnd);
-                }
-                std::wstring exeHint = identityCopy.exePathLower.empty() ? identityCopy.exeNameLower
-                                                                         : identityCopy.exePathLower;
-                HWND notifyHwnd = m_renderHwnd;
-                std::thread([pids = forceQuitPids, hs = std::move(hs), exeHint = std::move(exeHint),
-                             notifyHwnd]() {
-                    struct CoInitGuard {
-                        HRESULT hr;
-                        CoInitGuard() : hr(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)) {}
-                        ~CoInitGuard() {
-                            if (SUCCEEDED(hr)) CoUninitialize();
-                        }
-                    } coGuard;
-                    try {
-                        Launcher::ForceQuitProcesses(pids, hs, exeHint);
-                        // 立即刷新后台托盘缓存并通知主线程同步 Dock + 菜单栏托盘状态，彻底消除进程已死但红点/托盘残留
-                        TrayBridge::EnumerateBackgroundApps(64, true);
-                    } catch (...) {
-                    }
-                    if (notifyHwnd && IsWindow(notifyHwnd)) {
-                        PostMessageW(notifyHwnd, kMsgForceQuitDone, 0, 0);
-                    }
-                }).detach();
-                SetTimer(m_renderHwnd, kTimerWindowSync, 140, nullptr);
-            } else if (id == 9099) {
-                m_settings.Show(m_config, m_theme, m_dpiScale);
             }
             if (id == kMenuCmdRestoreApp || id == kMenuCmdMinimizeApp || id == kMenuCmdMaximizeApp) {
                 SetTimer(m_renderHwnd, kTimerWindowSync, 60, nullptr);
@@ -7244,13 +7068,13 @@ void DockWindow::ShowGlobalContextMenu(int anchorScreenX, int anchorScreenY) {
                 ChooseAndAddDockItem();
                 break;
             case kGlobalCmdWallpapers:
-                m_settings.Show(m_config, m_theme, m_dpiScale, 3);
+                m_settings.Show(m_config, m_theme, m_dpiScale, settings_tabs::Wallpaper);
                 break;
             case kGlobalCmdIPhoneMirror:
                 ToggleIPhoneMirror();
                 break;
             case kGlobalCmdCheckUpdates:
-                m_settings.Show(m_config, m_theme, m_dpiScale, 7);
+                m_settings.Show(m_config, m_theme, m_dpiScale, settings_tabs::Updates);
                 break;
             case kGlobalCmdRestoreRightMods:
                 m_config.showDockMusic = true;
@@ -7264,7 +7088,7 @@ void DockWindow::ShowGlobalContextMenu(int anchorScreenX, int anchorScreenY) {
                 ReloadConfig(m_config);
                 break;
             case kGlobalCmdWidgets:
-                m_settings.Show(m_config, m_theme, m_dpiScale, 4);
+                m_settings.Show(m_config, m_theme, m_dpiScale, settings_tabs::DesktopWidgets);
                 break;
             case kGlobalCmdQuickSearch:
                 ToggleQuickSearch(file_search_logic::QuickSearchMode::Files);

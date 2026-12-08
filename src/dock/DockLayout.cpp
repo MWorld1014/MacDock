@@ -378,16 +378,28 @@ int DockLayout::ComputeDragInsertSlot(const DockLayoutResult& layout, float dipA
     while (firstPinned < layout.items.size() && layout.items[firstPinned].kind == DockSlotKind::Launchpad) {
         ++firstPinned;
     }
+    if (pinnedCount == 0 || firstPinned >= layout.items.size()) return static_cast<int>(firstPinned);
+
+    // 固定区里可能穿插「启动台」槽位（默认访达在左、启动台紧随其后），
+    // 因此区间终点按类型统计，而不是简单地 firstPinned + pinnedCount。
+    size_t end = firstPinned;
+    for (size_t i = firstPinned; i < layout.items.size(); ++i) {
+        const auto k = layout.items[i].kind;
+        if (k == DockSlotKind::Pinned || k == DockSlotKind::Launchpad) {
+            end = i + 1;
+        } else {
+            break;
+        }
+    }
+
     int slot = static_cast<int>(firstPinned);
-    const size_t maxEnd = std::min(layout.items.size(), firstPinned + pinnedCount);
-    for (size_t i = firstPinned; i < maxEnd; ++i) {
-        if (layout.items[i].kind != DockSlotKind::Pinned) break;
+    for (size_t i = firstPinned; i < end; ++i) {
         const float center = vertical ? layout.items[i].centerY : layout.items[i].centerX;
         if (dipAxisCoord > center) {
             slot = static_cast<int>(i + 1);
         }
     }
-    return std::clamp(slot, static_cast<int>(firstPinned), static_cast<int>(firstPinned + pinnedCount));
+    return std::clamp(slot, static_cast<int>(firstPinned), static_cast<int>(end));
 }
 
 int DockLayout::ComputeDragInsertSlotInRange(const DockLayoutResult& layout, float dipAxisCoord, int minSlot,

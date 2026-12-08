@@ -29,7 +29,7 @@
 namespace {
 
 constexpr wchar_t kSettingsClass[] = L"MacDockSettingsWindow";
-constexpr int kTabCount = 10;
+constexpr int kTabCount = settings_tabs::Count;
 constexpr float kSettingsHeaderH = 54.0f;
 constexpr UINT_PTR kTimerSettingsCaret = 811;
 constexpr UINT_PTR kTimerTextCommitDebounce = 812;
@@ -254,6 +254,22 @@ constexpr int kCtrlApplyWeatherCity = 464;
 constexpr int kCtrlAutoWeatherCity = 465;
 constexpr int kCtrlResetQuickSearchDoubleCtrl = 466;
 constexpr int kCtrlClearSettingsSearch = 467;
+constexpr int kCtrlChoosePinIcon = 468;
+
+// 「自定义程序坞模块图标」可选的模块（仅这些模块的图标支持自定义图片；
+// 时钟为实时绘制、音乐为胶囊渲染，不使用静态图标）。
+struct ModuleIconSetting {
+    const wchar_t* id;
+    const wchar_t* label;
+};
+constexpr ModuleIconSetting kModuleIconSettings[] = {
+    {L"launchpad", L"启动台"},
+    {L"downloads", L"下载文件夹堆栈"},
+    {L"tray", L"后台托盘"},
+    {L"power", L"电源中心"},
+    {L"trash", L"废纸篓"},
+    {L"iphone", L"手机屏幕镜像"},
+};
 
 // Text inputs
 constexpr int kCtrlInputAiEndpoint = 501;
@@ -368,22 +384,34 @@ struct TabVisualMeta {
 
 const TabVisualMeta& GetTabMeta(int tabIndex) {
     static const TabVisualMeta kMeta[kTabCount] = {
-        {L"程序坞外观", L"液态玻璃材质、尺寸比例、音乐胶囊与苹果字体",
+        {L"通用外观", L"开机启动、液态玻璃外观与苹果字体渲染",
          D2D1::ColorF(0.10f, 0.56f, 1.00f, 1.0f), D2D1::ColorF(0.32f, 0.34f, 0.94f, 1.0f)},
-        {L"行为与游戏模式", L"停靠位置、自动隐藏、游戏防打扰、最小化与台前调度",
-         D2D1::ColorF(0.42f, 0.36f, 0.96f, 1.0f), D2D1::ColorF(0.68f, 0.28f, 0.88f, 1.0f)},
-        {L"菜单栏与通知", L"Finder 栏网速/外接存储、通知免打扰、灵动岛与邮箱",
+        {L"程序坞", L"停靠位置、尺寸比例、显示模块与音乐胶囊",
+         D2D1::ColorF(0.16f, 0.52f, 0.98f, 1.0f), D2D1::ColorF(0.34f, 0.30f, 0.94f, 1.0f)},
+        {L"菜单栏", L"Finder 栏外观、缩放、固定位置与右侧系统图标",
          D2D1::ColorF(1.00f, 0.30f, 0.28f, 1.0f), D2D1::ColorF(0.96f, 0.20f, 0.42f, 1.0f)},
-        {L"超清壁纸中心", L"44 款真 4K 云端原画、实时动态渲染与勾选轮播",
-         D2D1::ColorF(0.14f, 0.72f, 0.96f, 1.0f), D2D1::ColorF(0.18f, 0.80f, 0.48f, 1.0f)},
-        {L"收纳框与小组件", L"毛玻璃桌面收纳筐、12 款桌面小组件与天气城市定位",
-         D2D1::ColorF(1.00f, 0.62f, 0.08f, 1.0f), D2D1::ColorF(0.98f, 0.38f, 0.16f, 1.0f)},
+        {L"通知", L"通知横幅、数字角标、定时免打扰与按应用静默",
+         D2D1::ColorF(1.00f, 0.48f, 0.20f, 1.0f), D2D1::ColorF(0.98f, 0.24f, 0.38f, 1.0f)},
+        {L"行为模式", L"最小化神奇沙漏动效与 3D 台前调度",
+         D2D1::ColorF(0.42f, 0.36f, 0.96f, 1.0f), D2D1::ColorF(0.68f, 0.28f, 0.88f, 1.0f)},
+        {L"灵动岛", L"独立灵动岛、贴顶刘海形态与消息提醒",
+         D2D1::ColorF(0.12f, 0.16f, 0.24f, 1.0f), D2D1::ColorF(0.18f, 0.56f, 0.92f, 1.0f)},
+        {L"AI 与邮箱", L"AI 助手额度管家与多邮箱 IMAP 新邮件提醒",
+         D2D1::ColorF(0.10f, 0.72f, 0.62f, 1.0f), D2D1::ColorF(0.10f, 0.52f, 0.86f, 1.0f)},
+        {L"游戏模式", L"全屏防打扰、游戏自动识别与自定义游戏名单",
+         D2D1::ColorF(0.20f, 0.78f, 0.36f, 1.0f), D2D1::ColorF(0.14f, 0.66f, 0.72f, 1.0f)},
+        {L"启动台", L"液态玻璃启动台外观、双栏与自定义应用",
+         D2D1::ColorF(0.44f, 0.46f, 0.52f, 1.0f), D2D1::ColorF(0.28f, 0.30f, 0.36f, 1.0f)},
+        {L"搜索与快捷键", L"全局索引、智能剪贴板、算式计算与快捷键定制",
+         D2D1::ColorF(0.48f, 0.36f, 0.96f, 1.0f), D2D1::ColorF(0.24f, 0.56f, 0.92f, 1.0f)},
         {L"手机屏幕镜像", L"iPhone · 安卓 120Hz 无线调试 · 鸿蒙三生态投屏",
          D2D1::ColorF(0.06f, 0.52f, 1.00f, 1.0f), D2D1::ColorF(0.16f, 0.74f, 0.92f, 1.0f)},
-        {L"启动台与快捷键", L"液态玻璃启动台、全局索引算式与零占用快捷键定制",
-         D2D1::ColorF(0.44f, 0.46f, 0.52f, 1.0f), D2D1::ColorF(0.28f, 0.30f, 0.36f, 1.0f)},
+        {L"桌面与小组件", L"毛玻璃桌面收纳筐、12 款桌面小组件与天气城市定位",
+         D2D1::ColorF(1.00f, 0.62f, 0.08f, 1.0f), D2D1::ColorF(0.98f, 0.38f, 0.16f, 1.0f)},
+        {L"壁纸中心", L"44 款真 4K 云端原画、实时动态渲染与勾选轮播",
+         D2D1::ColorF(0.14f, 0.72f, 0.96f, 1.0f), D2D1::ColorF(0.18f, 0.80f, 0.48f, 1.0f)},
         {L"版本更新与日志", L"官方在线检查更新、高速分流下载与开发者更新日志",
-         D2D1::ColorF(0.20f, 0.78f, 0.36f, 1.0f), D2D1::ColorF(0.14f, 0.66f, 0.72f, 1.0f)},
+         D2D1::ColorF(0.18f, 0.76f, 0.52f, 1.0f), D2D1::ColorF(0.12f, 0.60f, 0.70f, 1.0f)},
         {L"赞助打赏支持", L"支持独立开发者 爱运动的Cc 持续维护与迭代 MacDock",
          D2D1::ColorF(1.00f, 0.22f, 0.42f, 1.0f), D2D1::ColorF(0.96f, 0.42f, 0.56f, 1.0f)},
         {L"问题反馈与建议", L"附带截图直达开发者看板，实时同步修复进度",
@@ -422,7 +450,17 @@ void DrawMacSettingsBadgeIcon(ID2D1DeviceContext* ctx, int tabIndex, const D2D1_
     const float st = std::max(1.1f, 1.45f * u);
 
     switch (std::clamp(tabIndex, 0, kTabCount - 1)) {
-        case 0: {  // 程序坞外观：底部 Dock 条 + 3 图标方块
+        case 0: {  // 通用外观：三条带滑块的调节轨
+            for (int k = -1; k <= 1; ++k) {
+                const float ly = cy + static_cast<float>(k) * 3.4f * u;
+                ctx->DrawLine(D2D1::Point2F(cx - 6.4f * u, ly), D2D1::Point2F(cx + 6.4f * u, ly), softFgB.get(),
+                              1.3f * u);
+                const float kx = cx + static_cast<float>(k) * 3.2f * u;
+                ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(kx, ly), 1.7f * u, 1.7f * u), fgB.get());
+            }
+            break;
+        }
+        case 1: {  // 程序坞：底部 Dock 条 + 3 图标方块
             ctx->FillRoundedRectangle(
                 D2D1::RoundedRect(D2D1::RectF(cx - 7.2f * u, cy + 1.5f * u, cx + 7.2f * u, cy + 5.8f * u),
                                   2.0f * u, 2.0f * u),
@@ -436,7 +474,34 @@ void DrawMacSettingsBadgeIcon(ID2D1DeviceContext* ctx, int tabIndex, const D2D1_
             }
             break;
         }
-        case 1: {  // 行为与游戏模式：macOS 双开关滑槽
+        case 2: {  // 菜单栏：顶部横栏 + 右侧状态圆点
+            ctx->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(cx - 7.0f * u, cy - 5.2f * u, cx + 7.0f * u, cy - 1.8f * u),
+                                  1.4f * u, 1.4f * u),
+                softFgB.get());
+            for (int k = -1; k <= 1; ++k) {
+                ctx->FillEllipse(D2D1::Ellipse(
+                                     D2D1::Point2F(cx + 3.4f * u + static_cast<float>(k) * 2.4f * u, cy - 3.5f * u),
+                                     0.85f * u, 0.85f * u),
+                                 fgB.get());
+            }
+            ctx->DrawLine(D2D1::Point2F(cx - 6.0f * u, cy + 2.2f * u), D2D1::Point2F(cx - 1.0f * u, cy + 2.2f * u),
+                          fgB.get(), 1.35f * u);
+            ctx->DrawLine(D2D1::Point2F(cx + 1.0f * u, cy + 2.2f * u), D2D1::Point2F(cx + 6.0f * u, cy + 2.2f * u),
+                          softFgB.get(), 1.35f * u);
+            break;
+        }
+        case 3: {  // 通知：精致铃铛
+            ctx->DrawRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(cx - 4.0f * u, cy - 5.2f * u, cx + 4.0f * u, cy + 2.8f * u),
+                                  3.6f * u, 3.6f * u),
+                fgB.get(), st);
+            ctx->DrawLine(D2D1::Point2F(cx - 5.8f * u, cy + 2.8f * u), D2D1::Point2F(cx + 5.8f * u, cy + 2.8f * u),
+                          fgB.get(), st);
+            ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy + 5.2f * u), 1.4f * u, 1.4f * u), fgB.get());
+            break;
+        }
+        case 4: {  // 行为模式：macOS 双开关滑槽
             ctx->FillRoundedRectangle(
                 D2D1::RoundedRect(D2D1::RectF(cx - 6.2f * u, cy - 4.8f * u, cx + 6.2f * u, cy - 0.6f * u),
                                   2.1f * u, 2.1f * u),
@@ -451,32 +516,77 @@ void DrawMacSettingsBadgeIcon(ID2D1DeviceContext* ctx, int tabIndex, const D2D1_
                              fgB.get());
             break;
         }
-        case 2: {  // 菜单栏与通知：精致通知铃铛
+        case 5: {  // 灵动岛：顶部胶囊 + 镜头点
+            ctx->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(cx - 6.0f * u, cy - 2.2f * u, cx + 6.0f * u, cy + 2.2f * u),
+                                  2.2f * u, 2.2f * u),
+                fgB.get());
+            ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 3.4f * u, cy), 0.9f * u, 0.9f * u), softFgB.get());
+            ctx->DrawLine(D2D1::Point2F(cx - 5.0f * u, cy + 4.6f * u), D2D1::Point2F(cx + 5.0f * u, cy + 4.6f * u),
+                          softFgB.get(), 1.2f * u);
+            break;
+        }
+        case 6: {  // AI 与邮箱：信封
             ctx->DrawRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(cx - 4.0f * u, cy - 5.2f * u, cx + 4.0f * u, cy + 2.8f * u),
-                                  3.6f * u, 3.6f * u),
+                D2D1::RoundedRect(D2D1::RectF(cx - 6.4f * u, cy - 4.4f * u, cx + 6.4f * u, cy + 4.4f * u),
+                                  1.5f * u, 1.5f * u),
+                fgB.get(), 1.3f * u);
+            ctx->DrawLine(D2D1::Point2F(cx - 6.2f * u, cy - 4.2f * u), D2D1::Point2F(cx, cy + 0.8f * u),
+                          fgB.get(), 1.2f * u);
+            ctx->DrawLine(D2D1::Point2F(cx + 6.2f * u, cy - 4.2f * u), D2D1::Point2F(cx, cy + 0.8f * u),
+                          fgB.get(), 1.2f * u);
+            break;
+        }
+        case 7: {  // 游戏模式：手柄
+            ctx->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(cx - 6.2f * u, cy - 3.4f * u, cx + 6.2f * u, cy + 3.4f * u),
+                                  2.6f * u, 2.6f * u),
+                fgB.get());
+            ctx->DrawLine(D2D1::Point2F(cx - 3.4f * u, cy - 1.6f * u), D2D1::Point2F(cx - 3.4f * u, cy + 1.6f * u),
+                          softFgB.get(), 1.25f * u);
+            ctx->DrawLine(D2D1::Point2F(cx - 5.0f * u, cy), D2D1::Point2F(cx - 1.8f * u, cy), softFgB.get(),
+                          1.25f * u);
+            ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 2.4f * u, cy - 1.1f * u), 0.9f * u, 0.9f * u),
+                             softFgB.get());
+            ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 4.2f * u, cy + 1.1f * u), 0.9f * u, 0.9f * u),
+                             softFgB.get());
+            break;
+        }
+        case 8: {  // 启动台：3x3 应用格
+            const float cell = 3.0f * u;
+            const float gap = 1.2f * u;
+            for (int r = -1; r <= 1; ++r) {
+                for (int c = -1; c <= 1; ++c) {
+                    const float x0 = cx + static_cast<float>(c) * (cell + gap) - cell * 0.5f;
+                    const float y0 = cy + static_cast<float>(r) * (cell + gap) - cell * 0.5f;
+                    ctx->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0, y0, x0 + cell, y0 + cell),
+                                                                0.8f * u, 0.8f * u),
+                                              ((r + c) & 1) ? softFgB.get() : fgB.get());
+                }
+            }
+            break;
+        }
+        case 9: {  // 搜索与快捷键：放大镜
+            ctx->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx - 1.4f * u, cy - 1.4f * u), 3.6f * u, 3.6f * u),
+                             fgB.get(), 1.45f * u);
+            ctx->DrawLine(D2D1::Point2F(cx + 1.4f * u, cy + 1.4f * u), D2D1::Point2F(cx + 5.4f * u, cy + 5.4f * u),
+                          fgB.get(), 1.8f * u);
+            break;
+        }
+        case 10: {  // 手机屏幕镜像：手机轮廓 + 屏幕高光
+            ctx->DrawRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(cx - 4.0f * u, cy - 6.4f * u, cx + 4.0f * u, cy + 6.4f * u),
+                                  1.8f * u, 1.8f * u),
                 fgB.get(), st);
-            ctx->DrawLine(D2D1::Point2F(cx - 5.8f * u, cy + 2.8f * u), D2D1::Point2F(cx + 5.8f * u, cy + 2.8f * u),
-                          fgB.get(), st);
-            ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy + 5.2f * u), 1.4f * u, 1.4f * u), fgB.get());
+            ctx->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(cx - 1.6f * u, cy - 4.8f * u, cx + 1.6f * u, cy - 3.6f * u),
+                                  0.6f * u, 0.6f * u),
+                fgB.get());
+            ctx->DrawLine(D2D1::Point2F(cx - 1.8f * u, cy + 4.4f * u), D2D1::Point2F(cx + 1.8f * u, cy + 4.4f * u),
+                          fgB.get(), 1.15f * u);
             break;
         }
-        case 3: {  // 超清壁纸中心：画框 + 山峰 + 太阳
-            ctx->DrawRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(cx - 6.5f * u, cy - 5.2f * u, cx + 6.5f * u, cy + 5.2f * u),
-                                  2.0f * u, 2.0f * u),
-                fgB.get(), 1.25f * u);
-            ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx - 2.6f * u, cy - 1.8f * u), 1.6f * u, 1.6f * u),
-                             fgB.get());
-            ctx->DrawLine(D2D1::Point2F(cx - 4.8f * u, cy + 3.6f * u), D2D1::Point2F(cx - 0.8f * u, cy - 0.6f * u),
-                          fgB.get(), 1.25f * u);
-            ctx->DrawLine(D2D1::Point2F(cx - 0.8f * u, cy - 0.6f * u), D2D1::Point2F(cx + 2.2f * u, cy + 2.2f * u),
-                          fgB.get(), 1.25f * u);
-            ctx->DrawLine(D2D1::Point2F(cx + 1.2f * u, cy + 1.2f * u), D2D1::Point2F(cx + 4.6f * u, cy - 1.4f * u),
-                          fgB.get(), 1.25f * u);
-            break;
-        }
-        case 4: {  // 收纳框与小组件：2x2 圆角小组件网格
+        case 11: {  // 桌面与小组件：2x2 圆角小组件网格
             const float g = 1.2f * u;
             const float b = 4.5f * u;
             ctx->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - b - g, cy - b - g, cx - g, cy - g),
@@ -493,33 +603,31 @@ void DrawMacSettingsBadgeIcon(ID2D1DeviceContext* ctx, int tabIndex, const D2D1_
                                       fgB.get());
             break;
         }
-        case 5: {  // 手机屏幕镜像：手机轮廓 + 屏幕高光
-            ctx->DrawRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(cx - 4.0f * u, cy - 6.4f * u, cx + 4.0f * u, cy + 6.4f * u),
-                                  1.8f * u, 1.8f * u),
-                fgB.get(), st);
-            ctx->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(cx - 1.6f * u, cy - 4.8f * u, cx + 1.6f * u, cy - 3.6f * u),
-                                  0.6f * u, 0.6f * u),
-                fgB.get());
-            ctx->DrawLine(D2D1::Point2F(cx - 1.8f * u, cy + 4.4f * u), D2D1::Point2F(cx + 1.8f * u, cy + 4.4f * u),
-                          fgB.get(), 1.15f * u);
+        case 12: {  // 壁纸中心：相框内的山峦与太阳
+            const D2D1_ROUNDED_RECT frame = D2D1::RoundedRect(
+                D2D1::RectF(cx - 6.5f * u, cy - 5.2f * u, cx + 6.5f * u, cy + 5.2f * u), 1.6f * u, 1.6f * u);
+            ctx->FillRoundedRectangle(frame, softFgB.get());
+            ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx - 2.6f * u, cy - 2.0f * u), 1.5f * u, 1.5f * u),
+                             fgB.get());
+            winrt::com_ptr<ID2D1Factory> fac;
+            ctx->GetFactory(fac.put());
+            winrt::com_ptr<ID2D1PathGeometry> hill;
+            if (fac && SUCCEEDED(fac->CreatePathGeometry(hill.put())) && hill) {
+                winrt::com_ptr<ID2D1GeometrySink> sink;
+                if (SUCCEEDED(hill->Open(sink.put())) && sink) {
+                    sink->BeginFigure(D2D1::Point2F(cx - 5.6f * u, cy + 4.6f * u), D2D1_FIGURE_BEGIN_FILLED);
+                    sink->AddLine(D2D1::Point2F(cx - 1.4f * u, cy - 0.8f * u));
+                    sink->AddLine(D2D1::Point2F(cx + 1.4f * u, cy + 2.4f * u));
+                    sink->AddLine(D2D1::Point2F(cx + 3.0f * u, cy + 0.6f * u));
+                    sink->AddLine(D2D1::Point2F(cx + 5.6f * u, cy + 4.6f * u));
+                    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                    sink->Close();
+                    ctx->FillGeometry(hill.get(), fgB.get());
+                }
+            }
             break;
         }
-        case 6: {  // 启动台与快捷键：macOS ⌘ Command 标志
-            const float o = 3.2f * u;
-            const float rr2 = 1.8f * u;
-            ctx->DrawRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(cx - o, cy - o, cx + o, cy + o), 0.5f * u, 0.5f * u), fgB.get(),
-                1.25f * u);
-            const float d = 4.2f * u;
-            ctx->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx - d, cy - d), rr2, rr2), fgB.get(), 1.2f * u);
-            ctx->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx + d, cy - d), rr2, rr2), fgB.get(), 1.2f * u);
-            ctx->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx - d, cy + d), rr2, rr2), fgB.get(), 1.2f * u);
-            ctx->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx + d, cy + d), rr2, rr2), fgB.get(), 1.2f * u);
-            break;
-        }
-        case 7: {  // 版本更新与日志：向上的云端升级箭头
+        case 13: {  // 版本更新与日志：向上的升级箭头
             ctx->DrawLine(D2D1::Point2F(cx, cy + 5.2f * u), D2D1::Point2F(cx, cy - 4.8f * u), fgB.get(), st);
             ctx->DrawLine(D2D1::Point2F(cx - 3.8f * u, cy - 1.2f * u), D2D1::Point2F(cx, cy - 5.2f * u), fgB.get(),
                           st);
@@ -529,7 +637,7 @@ void DrawMacSettingsBadgeIcon(ID2D1DeviceContext* ctx, int tabIndex, const D2D1_
                           softFgB.get(), 1.3f * u);
             break;
         }
-        case 8: {  // 赞助打赏支持：简洁心形
+        case 14: {  // 赞助打赏支持：简洁心形
             ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx - 2.6f * u, cy - 1.6f * u), 3.0f * u, 3.0f * u),
                              fgB.get());
             ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 2.6f * u, cy - 1.6f * u), 3.0f * u, 3.0f * u),
@@ -550,7 +658,7 @@ void DrawMacSettingsBadgeIcon(ID2D1DeviceContext* ctx, int tabIndex, const D2D1_
             }
             break;
         }
-        default: {  // 问题反馈与建议：对话气泡 + 感叹点
+        case 15: {  // 问题反馈与建议：对话气泡 + 感叹点
             ctx->DrawRoundedRectangle(
                 D2D1::RoundedRect(D2D1::RectF(cx - 6.0f * u, cy - 5.0f * u, cx + 6.0f * u, cy + 3.2f * u),
                                   3.2f * u, 3.2f * u),
@@ -738,6 +846,7 @@ void SettingsWindow::ReleaseSurfaces() {
     m_alipayQrGpu = nullptr;
     m_wpThumbGpuCache.clear();
     m_bugAttachGpus.clear();
+    m_pinIconMenu.ReleaseSurfaces();
     if (m_wallpaperMgr) {
         m_wallpaperMgr->TrimDecodedThumbnails();
     }
@@ -749,10 +858,12 @@ void SettingsWindow::Initialize(HINSTANCE hInst, CompositionHost& host, Graphics
                                 BugReportService* bugService, SettingsCallbacks callbacks) {
     m_hInst = hInst;
     m_gfx = &gfx;
+    m_host = &host;
     m_wallpaperMgr = wallpaperMgr;
     m_updateChecker = updateChecker;
     m_bugService = bugService;
     m_callbacks = std::move(callbacks);
+    m_pinIconMenu.Initialize(hInst, host, gfx);
 
     HICON hBigIcon = static_cast<HICON>(
         LoadImageW(hInst, MAKEINTRESOURCEW(IDI_APPICON), IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR));
@@ -861,54 +972,54 @@ std::vector<SettingsWindow::SettingsSearchHit> SettingsWindow::QuerySettingsSear
          L"开机 自启 启动 登录 autostart startup boot", L"开机自动启动"},
         {0, L"毛玻璃透明与纯液态玻璃材质", L"纯液态玻璃 (Lumedesktop)、底托样式、色调倾向、图标倒影、macOS 图标替换",
          L"外观 毛玻璃 透明 纯液态玻璃 液态玻璃 主题 色调 倒影 图标 材质 lume liquid glass theme dock", L"外观与液态玻璃"},
-        {0, L"图标大小、鱼眼放大与模糊半径", L"图标基础大小、屏幕边缘间距、圆角与底色浓度",
+        {1, L"图标大小、鱼眼放大与模糊半径", L"图标基础大小、屏幕边缘间距、圆角与底色浓度",
          L"尺寸 大小 放大 鱼眼 圆角 模糊 透明度 浓度 间距 size magnification blur opacity", L"尺寸与光学缩放"},
-        {0, L"Dock 音乐胶囊与实时歌词", L"播放器皮肤、歌词配色、宽窄胶囊、音柱与关联播放器",
+        {1, L"Dock 音乐胶囊与实时歌词", L"播放器皮肤、歌词配色、宽窄胶囊、音柱与关联播放器",
          L"音乐 歌词 胶囊 网易云 qq音乐 apple music spotify 音柱 播放器", L"音乐胶囊与歌词"},
         {0, L"苹果字体引擎 (SF Pro / 苹方)", L"导入苹果字体包、同步系统字体度量与一键还原",
          L"字体 苹果 苹方 sf pro 鸿蒙 渲染 font", L"苹果字体渲染"},
         {1, L"程序坞位置、多屏与自动隐藏", L"底部/左右/顶部停靠、工作区预留、最大化隐藏、原生任务栏",
          L"位置 停靠 隐藏 自动隐藏 多屏 副屏 任务栏 工作区 position hide taskbar monitor", L"停靠位置与自动隐藏"},
-        {1, L"游戏模式与自定义游戏名单", L"自动防打扰、全屏隐藏、自定义 .exe 窗口化游戏名单",
+        {7, L"游戏模式与自定义游戏名单", L"自动防打扰、全屏隐藏、自定义 .exe 窗口化游戏名单",
          L"游戏 防打扰 全屏 名单 lol 原神 预览 弹跳 气泡 game fullscreen", L"游戏模式与全屏保护"},
         {1, L"程序坞模块开关（时间日历 / 启动台 / 托盘 / 电源 / 废纸篓）", L"控制时间日期农历日历、未固定运行应用、下载堆栈、托盘抽屉与镜像入口",
          L"模块 时间 日期 农历 日历 时钟 未固定 启动台 下载 托盘 电源 废纸篓 回收站 clock calendar lunar", L"程序坞显示模块"},
-        {1, L"最小化到应用图标、神奇沙漏与台前调度", L"零重复图标最小化、Genie 沙漏动效时长、Stage Manager 与 Alt+Tab",
+        {4, L"最小化到应用图标、神奇沙漏与台前调度", L"零重复图标最小化、Genie 沙漏动效时长、Stage Manager 与 Alt+Tab",
          L"最小化 沙漏 动画 genie 台前调度 stage alt tab 调度中心", L"最小化动效与台前调度"},
         {2, L"Finder 顶部菜单栏外观与固定位置", L"顶部/左右侧固定、大小比例、透明度、自动隐藏与工作区预留",
          L"finder 菜单栏 顶栏 透明 比例 缩放 侧边 menubar", L"Finder 菜单栏"},
         {2, L"菜单栏实时网速排行与 U 盘外接存储弹出", L"点击流量查看各软件流量排行、U 盘安全弹出、Wi-Fi、蓝牙、音量、电量、输入法",
          L"网速 流量 排行 速度 上传 下载 u盘 外接 存储 弹出 wifi 蓝牙 亮度 音量 电池 输入法 时间 时钟 speed usb eject",
          L"菜单栏右侧系统图标"},
-        {2, L"通知横幅、免打扰与按应用静默", L"拦截原生通知、定时静默时段、屏蔽特定应用通知",
+        {3, L"通知横幅、免打扰与按应用静默", L"拦截原生通知、定时静默时段、屏蔽特定应用通知",
          L"通知 横幅 免打扰 dnd 静默 黑名单 弹窗 角标 弹跳 notification", L"免打扰与按应用静默"},
-        {2, L"独立灵动岛与贴顶刘海岛", L"灵动胶囊 / 刘海岛切换、空闲收缩、全屏闪光条、微信新消息提醒",
+        {5, L"独立灵动岛与贴顶刘海岛", L"灵动胶囊 / 刘海岛切换、空闲收缩、全屏闪光条、微信新消息提醒",
          L"灵动岛 刘海 微信 qq 消息 提醒 悬浮 island notch", L"独立灵动岛"},
-        {2, L"AI 助手额度管家与多邮箱 IMAP 提醒", L"配置 AI 额度预警与 QQ/163 等多邮箱新邮件监听",
+        {6, L"AI 助手额度管家与多邮箱 IMAP 提醒", L"配置 AI 额度预警与 QQ/163 等多邮箱新邮件监听",
          L"ai 额度 openai deepseek 邮箱 邮件 imap qq邮箱 163 email", L"AI 助手额度管家"},
-        {3, L"4K 超清壁纸与动态壁纸轮播", L"44 款真 4K 云端壁纸、勾选轮播、导入本地壁纸与重载动态引擎",
+        {12, L"4K 超清壁纸与动态壁纸轮播", L"44 款真 4K 云端壁纸、勾选轮播、导入本地壁纸与重载动态引擎",
          L"壁纸 4k 动态 轮播 换壁纸 导入 海滩 wallpaper", L"壁纸模式与轮换"},
-        {4, L"桌面毛玻璃文件收纳筐", L"新建收纳筐、一键归类桌面文件、安全解散收纳筐",
+        {11, L"桌面毛玻璃文件收纳筐", L"新建收纳筐、一键归类桌面文件、安全解散收纳筐",
          L"收纳筐 收纳 整理 桌面 文件夹 归类 毛玻璃 box", L"桌面文件收纳筐"},
-        {4, L"桌面小组件（支持无底色透明显示 / 航空仪表盘 / 12 款组件）", L"小组件透明显示、背景浓度调节、航空硬件遥测表盘、堆叠/平铺与文档映射目录",
+        {11, L"桌面小组件（支持无底色透明显示 / 航空仪表盘 / 12 款组件）", L"小组件透明显示、背景浓度调节、航空硬件遥测表盘、堆叠/平铺与文档映射目录",
          L"小组件 透明 无底色 背景浓度 航空 仪表盘 温度 频率 显卡 功耗 内存 时钟 日历 监控 便签 电池 黑胶 番茄钟 提示音 文档 映射 粘贴板 剪贴板 widget aviation transparent", L"桌面小组件库"},
-        {4, L"天气组件自动定位与城市搜索", L"搜索并自动切换任意城市天气、一键恢复精准定位与刷新",
+        {11, L"天气组件自动定位与城市搜索", L"搜索并自动切换任意城市天气、一键恢复精准定位与刷新",
          L"天气 城市 定位 搜索 温度 北京 上海 深圳 广州 杭州 weather city location", L"天气定位与城市搜索"},
-        {5, L"安卓 120Hz 无线调试与 USB 投屏", L"配置无线调试 IP:端口、配对码直连、画质帧率与熄屏操控",
+        {10, L"安卓 120Hz 无线调试与 USB 投屏", L"配置无线调试 IP:端口、配对码直连、画质帧率与熄屏操控",
          L"安卓 android 投屏 镜像 无线 调试 ip 端口 配对 scrcpy adb", L"安卓 120Hz"},
-        {5, L"鸿蒙 HarmonyOS 与 iPhone 屏幕镜像", L"纯血鸿蒙无线投屏接收、iPhone AirPlay 镜像与 USB 驱动",
+        {10, L"鸿蒙 HarmonyOS 与 iPhone 屏幕镜像", L"纯血鸿蒙无线投屏接收、iPhone AirPlay 镜像与 USB 驱动",
          L"鸿蒙 harmony iphone ios 苹果 投屏 镜像 airplay", L"三生态镜像入口"},
-        {6, L"液态玻璃启动台外观、双栏与隐藏软件名称", L"悬浮玻璃框 / 全屏切换、隐藏应用名称仅显图标、透明浓度与自定义应用",
+        {8, L"液态玻璃启动台外观、双栏与隐藏软件名称", L"悬浮玻璃框 / 全屏切换、隐藏应用名称仅显图标、透明浓度与自定义应用",
          L"启动台 launchpad 玻璃 透明 双栏 隐藏 名称 纯图标 无字 应用", L"液态玻璃启动台"},
-        {6, L"全局索引自定义快捷键与算式计算", L"自定义唤起快捷键（不再限定双击 Ctrl）、全盘秒搜、剪贴板与计算器",
+        {9, L"全局索引自定义快捷键与算式计算", L"自定义唤起快捷键（不再限定双击 Ctrl）、全盘秒搜、剪贴板与计算器",
          L"全局 索引 搜索 快捷键 双击 ctrl 计算 算式 listary 剪贴板 quicksearch calc", L"全局索引"},
-        {6, L"开机自启、系统热键与零钩子保护", L"总开关、Win+1~9、鼠标侧键分屏、热角、逐项录制与一键清空",
+        {9, L"开机自启、系统热键与零钩子保护", L"总开关、Win+1~9、鼠标侧键分屏、热角、逐项录制与一键清空",
          L"快捷键 热键 录制 禁用 开机 自启 分屏 热角 恢复默认 任务栏 hotkey autostart", L"全局快捷键开关"},
-        {7, L"检查在线更新与开发者日志", L"连接官网检查新版本、夸克/官网下载与完整历史更新日志",
+        {13, L"检查在线更新与开发者日志", L"连接官网检查新版本、夸克/官网下载与完整历史更新日志",
          L"更新 版本 升级 日志 夸克 官网 update changelog", L"版本与在线更新"},
-        {8, L"赞赏支持独立开发者", L"微信支付 / 支付宝赞赏码与官方宣传网站",
+        {14, L"赞赏支持独立开发者", L"微信支付 / 支付宝赞赏码与官方宣传网站",
          L"赞助 打赏 微信 支付宝 开发者 爱运动的cc donate", L"赞赏支持"},
-        {9, L"问题反馈、附带截图与修复进度", L"提交 Bug 或功能建议、Ctrl+V 粘贴截图与查看开发者回复",
+        {15, L"问题反馈、附带截图与修复进度", L"提交 Bug 或功能建议、Ctrl+V 粘贴截图与查看开发者回复",
          L"反馈 bug 建议 截图 工单 管理员 feedback", L"提交问题与建议"},
     };
 
@@ -947,7 +1058,7 @@ void SettingsWindow::JumpToSearchResult(const SettingsSearchHit& hit) {
     m_hoverCtrl = -1;
     m_recordingHotkeySlot = -1;
     m_hotkeyRecordHint.clear();
-    if (m_activeTab == 9 && m_bugService) {
+    if (m_activeTab == settings_tabs::Feedback && m_bugService) {
         m_bugService->RefreshMyBugsAsync();
         if (m_bugService->IsAdminUnlocked()) m_bugService->RefreshAdminListAsync();
     }
@@ -1016,21 +1127,27 @@ void SettingsWindow::BuildLayout() {
     }
 
     const std::wstring tabLabels[kTabCount] = {
-        L"程序坞外观",
-        L"行为与游戏模式",
-        L"菜单栏与通知",
-        L"超清壁纸中心",
-        L"收纳框与小组件",
+        L"通用外观",
+        L"程序坞",
+        L"菜单栏",
+        L"通知",
+        L"行为模式",
+        L"灵动岛",
+        L"AI 与邮箱",
+        L"游戏模式",
+        L"启动台",
+        L"搜索与快捷键",
         L"手机屏幕镜像",
-        L"启动台与快捷键",
+        L"桌面与小组件",
+        L"壁纸中心",
         L"版本更新与日志",
         L"赞助打赏支持",
         bugTabTitle,
     };
     float ty = 84.0f;
     for (int i = 0; i < kTabCount; ++i) {
-        if (i == 3 || i == 7) {
-            ty += 10.0f;  // macOS 侧边栏逻辑分组呼吸间距（核心栏 | 桌面与效率 | 更新与支持）
+        if (i == 3 || i == 9 || i == 13) {
+            ty += 10.0f;  // macOS 侧边栏逻辑分组呼吸间距（核心界面 | 日常功能 | 扩展工具 | 更新与支持）
         }
         const RectF rc{10.0f, ty, m_sidebarW - 20.0f, 32.0f};
         m_controls.push_back(
@@ -1220,6 +1337,8 @@ void SettingsWindow::BuildLayout() {
         return;
     }
 
+    // 页签编号与 tabLabels / GetTabMeta / settings_tabs 一一对应；
+    // 各分支沿用原代码块顺序，编号不要求递增，避免大段搬移代码带来的遗漏风险。
     if (m_activeTab == 0) {
         // ---- Tab 0: 开机自启、程序坞视觉外观、尺寸比例、Dock 音乐与苹果字体 ----
         addSection(L"开机自动启动");
@@ -1245,36 +1364,6 @@ void SettingsWindow::BuildLayout() {
                   L"智能映射访达、设置、终端、计算器与废纸篓等图标");
         endCard(cTheme);
 
-        addActionPair(kCtrlAddDockItem, L"+ 添加应用或文件到 Dock…", true, kCtrlOpenLaunchpad,
-                      L"打开启动台管理应用", false);
-
-        addSection(L"尺寸与光学缩放");
-        float c0 = beginCard();
-        addSlider(kCtrlIconSize, L"图标基础大小", 32.0f, 76.0f, 1.0f);
-        addSlider(kCtrlBottomMargin, L"屏幕边缘间距", 0.0f, 64.0f, 1.0f);
-        addSlider(kCtrlMagnification, L"悬停鱼眼放大倍率", 1.0f, 2.2f, 0.05f);
-        addSlider(kCtrlCornerRadius, L"底托圆角半径", 6.0f, 30.0f, 1.0f);
-        addSlider(kCtrlBlurRadius, L"毛玻璃模糊半径", 8.0f, 40.0f, 1.0f);
-        addSlider(kCtrlGlassOpacity, L"程序坞玻璃底色浓度", 0.00f, 0.92f, 0.01f);
-        endCard(c0);
-
-        addSection(L"音乐胶囊与歌词");
-        float cMus = beginCard();
-        addToggle(kCtrlShowDockMusic, L"在程序坞显示内置音乐胶囊",
-                  L"支持 Apple Music、网易云音乐、QQ 音乐、酷狗、汽水音乐、Spotify 等同步歌词");
-        addSubLabel(L"播放器皮肤与歌词配色");
-        addSegments(kCtrlMusicSkin,
-                    {L"通透毛玻璃", L"黑曜丝绒", L"封面流光", L"赛博极光", L"纯封面图标"});
-        addSegments(kCtrlMusicAccent, {L"冰蓝歌词", L"翡翠绿", L"霓虹樱粉", L"流金琥珀", L"纯净雪白"});
-        addSubLabel(L"胶囊宽度规格");
-        addSegments(kCtrlMusicSize, {L"紧凑窄版", L"标准胶囊", L"宽屏歌词版"});
-        addToggle(kCtrlMusicLyrics, L"在胶囊中显示实时滚动歌词", L"自动跳过片头作词/作曲冗余信息，毫秒级精准追词");
-        addToggle(kCtrlMusicEq, L"在右侧展示实时音频律动音柱");
-        endCard(cMus);
-
-        addActionPair(kCtrlChooseMusicApp, L"关联指定音乐播放器 (.exe)…", true, kCtrlResetMusicApp,
-                      L"恢复自动识别 (含 Apple Music)", false);
-
         addSection(L"苹果字体渲染");
         float cFont = beginCard();
         addToggle(kCtrlUseAppleFont, L"启用苹果级混排字体 (SF Pro + 苹方 / 鸿蒙黑体)",
@@ -1293,7 +1382,7 @@ void SettingsWindow::BuildLayout() {
         addActionPair(kCtrlImportAppleFont, L"+ 导入苹果字体包 (.ttf/.ttc/.otf)…", true,
                       kCtrlRestoreWinFont, L"↺ 一键还原 Windows 默认字体", false);
     } else if (m_activeTab == 1) {
-        // ---- Tab 1: 停靠行为、工作区预留、全屏游戏模式、Dock 功能模块与 3D 台前调度 ----
+        // ---- Tab 1: 程序坞（停靠位置、尺寸光学、显示模块与音乐胶囊） ----
         addSection(L"停靠位置与自动隐藏");
         float cPos = beginCard();
         addSubLabel(L"程序坞停靠方向");
@@ -1313,47 +1402,22 @@ void SettingsWindow::BuildLayout() {
         addToggle(kCtrlSmartHide, L"仅当窗口靠近或遮挡 Dock 时智能隐藏");
         endCard(cPos);
 
-        addSection(L"游戏模式与全屏保护");
-        float cGame = beginCard();
-        addToggle(kCtrlGameMode, L"开启游戏模式自动防打扰（默认开启）",
-                  L"自动识别全屏/无边框游戏，冻结边缘鼠标唤醒、热角与通知，杜绝游戏全屏时 Dock 无故弹出");
-        addToggle(kCtrlHideFullscreen, L"全屏视频或应用时自动隐藏 Dock 与 Finder 栏");
-        addToggle(kCtrlWindowPreview, L"悬停应用图标弹出 DWM 实时窗口缩略图");
-        addToggle(kCtrlBounce, L"点击启动应用时启用弹性跳动动画");
-        addToggle(kCtrlTooltip, L"悬停图标时显示名称毛玻璃气泡");
-        endCard(cGame);
+        addSection(L"尺寸与光学缩放");
+        float c0 = beginCard();
+        addSlider(kCtrlIconSize, L"图标基础大小", 32.0f, 76.0f, 1.0f);
+        addSlider(kCtrlBottomMargin, L"屏幕边缘间距", 0.0f, 64.0f, 1.0f);
+        addSlider(kCtrlMagnification, L"悬停鱼眼放大倍率", 1.0f, 2.2f, 0.05f);
+        addSlider(kCtrlCornerRadius, L"底托圆角半径", 6.0f, 30.0f, 1.0f);
+        addSlider(kCtrlBlurRadius, L"毛玻璃模糊半径", 8.0f, 40.0f, 1.0f);
+        addSlider(kCtrlGlassOpacity, L"程序坞玻璃底色浓度", 0.00f, 0.92f, 0.01f);
+        endCard(c0);
 
-        addSection(L"自定义游戏模式名单");
-        float cGameList = beginCard();
-        if (m_config.gameModeApps.empty()) {
-            m_infoLines.push_back(
-                {L"当前未添加自定义游戏（已内置 LOL / Valorant / CS2 / 原神 / 星铁 / 黑神话 / 永劫无间等自动识别）",
-                 y + 5.0f, true, true});
-            y += 26.0f;
-        } else {
-            const size_t showMax = std::min<size_t>(m_config.gameModeApps.size(), 64);
-            for (size_t gi = 0; gi < showMax; ++gi) {
-                if (gi > 0) m_cardDividers.push_back({contentX + rowPad, contentX + contentW - rowPad, y});
-                const std::wstring& exeTok = m_config.gameModeApps[gi];
-                m_infoLines.push_back({L"🎮 " + exeTok, y + 6.0f, false, true});
-                const RectF rmBtn{contentX + contentW - rowPad - 64.0f, y + 3.0f, 64.0f, 24.0f};
-                ControlItem rmItem{ControlKind::ActionBtn, kCtrlRemoveGameBase + static_cast<int>(gi), L"移除",
-                                   L"", L"", rmBtn, rmBtn, 0, 0, 0, 0, false};
-                rmItem.payload = exeTok;
-                m_controls.push_back(std::move(rmItem));
-                y += 32.0f;
-            }
-        }
-        endCard(cGameList);
-
-        addActionPair(kCtrlAddGameExe, L"+ 选择游戏程序 (.exe / .lnk)…", true,
-                      kCtrlAddRunningGame, L"+ 添加当前运行中的应用", false);
-        if (!m_config.gameModeApps.empty()) {
-            addSingleAction(kCtrlClearGameList, L"清空自定义游戏名单", false);
-        }
+        addActionPair(kCtrlAddDockItem, L"+ 添加应用或文件到 Dock…", true, kCtrlOpenLaunchpad,
+                      L"打开启动台管理应用", false);
 
         addSection(L"程序坞显示模块");
         float cMod = beginCard();
+        addSingleAction(kCtrlChoosePinIcon, L"自定义程序坞模块图标…", false);
         addToggle(kCtrlShowUnpinned, L"显示未固定的已打开应用（默认开启）",
                   L"运行未固定到 Dock 的软件时，自动在程序坞右侧运行区显示并保留最近使用");
         addToggle(kCtrlShowLaunchpad, L"左侧显示「启动台 (Launchpad)」图标");
@@ -1367,25 +1431,22 @@ void SettingsWindow::BuildLayout() {
         addToggle(kCtrlShowDockIPhone, L"右侧显示「手机屏幕镜像」快捷入口");
         endCard(cMod);
 
-        addSection(L"最小化动效与台前调度");
-        float cWin = beginCard();
-        addToggle(kCtrlMinimizeToAppIcon, L"将窗口最小化到应用程序图标（默认开启 · 零重复图标）",
-                  L"窗口最小化直接吸入程序坞中对应的应用图标，不在右侧另建重复缩略图标");
-        addToggle(kCtrlMinimizeAnim, L"启用 macOS「咻」神奇沙漏吸入动效 (Genie Effect)",
-                  L"高分辨率硬件抗锯齿漏斗蒙版，丝滑吸收入对应 Dock 图标");
-        addToggle(kCtrlRestoreAnim, L"启用窗口恢复神奇沙漏反向吐出动效",
-                  L"点击 Dock 最小化应用图标时，从图标处平滑吐出展开并零闪烁交棒");
-        addSlider(kCtrlGenieDuration, L"神奇沙漏动画时长", 0.20f, 1.20f, 0.02f);
-        addToggle(kCtrlStageEnabled, L"启用高帧零闪烁 3D 台前调度 (Stage Manager)");
-        addToggle(kCtrlStageAutoHide, L"窗口靠近左边缘或最大化时弹性收起左侧舞台");
-        addSlider(kCtrlStageMaxGroups, L"舞台最多显示应用组数", 3.0f, 7.0f, 1.0f);
-        addToggle(kCtrlReplaceAltTab, L"以台前调度任务切换器替代原生 Alt+Tab");
-        addSubLabel(L"任务切换快捷键");
-        addSegments(kCtrlStageShortcut, {L"Alt+Tab", L"Ctrl+Alt+Tab", L"Alt+Q", L"Ctrl+Alt+S"});
-        endCard(cWin);
+        addSection(L"音乐胶囊与歌词");
+        float cMus = beginCard();
+        addToggle(kCtrlShowDockMusic, L"在程序坞显示内置音乐胶囊",
+                  L"支持 Apple Music、网易云音乐、QQ 音乐、酷狗、汽水音乐、Spotify 等同步歌词");
+        addSubLabel(L"播放器皮肤与歌词配色");
+        addSegments(kCtrlMusicSkin,
+                    {L"通透毛玻璃", L"黑曜丝绒", L"封面流光", L"赛博极光", L"纯封面图标"});
+        addSegments(kCtrlMusicAccent, {L"冰蓝歌词", L"翡翠绿", L"霓虹樱粉", L"流金琥珀", L"纯净雪白"});
+        addSubLabel(L"胶囊宽度规格");
+        addSegments(kCtrlMusicSize, {L"紧凑窄版", L"标准胶囊", L"宽屏歌词版"});
+        addToggle(kCtrlMusicLyrics, L"在胶囊中显示实时滚动歌词", L"自动跳过片头作词/作曲冗余信息，毫秒级精准追词");
+        addToggle(kCtrlMusicEq, L"在右侧展示实时音频律动音柱");
+        endCard(cMus);
 
-        addActionPair(kCtrlRestoreNativeAltTab, L"恢复 Windows 原生 Alt+Tab", false,
-                      kCtrlOpenMissionControl, L"打开调度中心 (Mission Control)", true);
+        addActionPair(kCtrlChooseMusicApp, L"关联指定音乐播放器 (.exe)…", true, kCtrlResetMusicApp,
+                      L"恢复自动识别 (含 Apple Music)", false);
     } else if (m_activeTab == 2) {
         // ---- Tab 2: Finder 菜单栏外观/缩放/两侧固定、系统通知、独立灵动岛、AI 与邮箱 ----
         addSection(L"Finder 菜单栏");
@@ -1428,6 +1489,8 @@ void SettingsWindow::BuildLayout() {
                       kCtrlOpenWifiSettings,
                       hasWifiHw ? L"打开系统 Wi-Fi 网络设置" : L"打开系统有线网络设置", false);
 
+    } else if (m_activeTab == 3) {
+        // ---- Tab 3: 通知（横幅、数字角标与免打扰） ----
         addSection(L"通知横幅与角标");
         float cNotif = beginCard();
         addToggle(kCtrlNotifBanners, L"启用右上角液态玻璃通知横幅",
@@ -1535,6 +1598,30 @@ void SettingsWindow::BuildLayout() {
             addSingleAction(kCtrlNotifClearMuted, L"清空按应用静默黑名单", false);
         }
 
+    } else if (m_activeTab == 4) {
+        // ---- Tab 4: 行为模式（最小化动效与 3D 台前调度） ----
+        addSection(L"最小化动效与台前调度");
+        float cWin = beginCard();
+        addToggle(kCtrlMinimizeToAppIcon, L"将窗口最小化到应用程序图标（默认开启 · 零重复图标）",
+                  L"窗口最小化直接吸入程序坞中对应的应用图标，不在右侧另建重复缩略图标");
+        addToggle(kCtrlMinimizeAnim, L"启用 macOS「咻」神奇沙漏吸入动效 (Genie Effect)",
+                  L"高分辨率硬件抗锯齿漏斗蒙版，丝滑吸收入对应 Dock 图标");
+        addToggle(kCtrlRestoreAnim, L"启用窗口恢复神奇沙漏反向吐出动效",
+                  L"点击 Dock 最小化应用图标时，从图标处平滑吐出展开并零闪烁交棒");
+        addSlider(kCtrlGenieDuration, L"神奇沙漏动画时长", 0.20f, 1.20f, 0.02f);
+        addToggle(kCtrlStageEnabled, L"启用高帧零闪烁 3D 台前调度 (Stage Manager)");
+        addToggle(kCtrlStageAutoHide, L"窗口靠近左边缘或最大化时弹性收起左侧舞台");
+        addSlider(kCtrlStageMaxGroups, L"舞台最多显示应用组数", 3.0f, 7.0f, 1.0f);
+        addToggle(kCtrlReplaceAltTab, L"以台前调度任务切换器替代原生 Alt+Tab");
+        addSubLabel(L"任务切换快捷键");
+        addSegments(kCtrlStageShortcut, {L"Alt+Tab", L"Ctrl+Alt+Tab", L"Alt+Q", L"Ctrl+Alt+S"});
+        endCard(cWin);
+
+        addActionPair(kCtrlRestoreNativeAltTab, L"恢复 Windows 原生 Alt+Tab", false,
+                      kCtrlOpenMissionControl, L"打开调度中心 (Mission Control)", true);
+
+    } else if (m_activeTab == 5) {
+        // ---- Tab 5: 独立灵动岛 ----
         addSection(L"独立灵动岛");
         float cIsl = beginCard();
         addToggle(kCtrlIslandEnabled, L"开启独立进程版「灵动岛」",
@@ -1548,6 +1635,8 @@ void SettingsWindow::BuildLayout() {
                   L"贴顶刘海常驻未读消息稳定可点、不自动悬停展开干扰操作");
         endCard(cIsl);
 
+    } else if (m_activeTab == 6) {
+        // ---- Tab 6: AI 与邮箱（额度管家与 IMAP 提醒） ----
         addSection(L"AI 助手额度管家");
         float cAi = beginCard();
         std::vector<std::wstring> aiTabLabels;
@@ -1593,8 +1682,48 @@ void SettingsWindow::BuildLayout() {
 
         addActionPair(kCtrlSyncIslandHub, L"↻ 立即同步邮箱与 AI 提醒", true, kCtrlOpenNotifCenter,
                       L"打开通知中心列表", false);
-    } else if (m_activeTab == 3) {
-        // ---- Tab 3: 云端真 4K 超清壁纸中心（44 款含海滩/风景/建筑/自然/抽象/动漫/人物 + 实时动态渲染 + 勾选轮播）----
+    } else if (m_activeTab == 7) {
+        // ---- Tab 7: 游戏模式与全屏保护 ----
+        addSection(L"游戏模式与全屏保护");
+        float cGame = beginCard();
+        addToggle(kCtrlGameMode, L"开启游戏模式自动防打扰（默认开启）",
+                  L"自动识别全屏/无边框游戏，冻结边缘鼠标唤醒、热角与通知，杜绝游戏全屏时 Dock 无故弹出");
+        addToggle(kCtrlHideFullscreen, L"全屏视频或应用时自动隐藏 Dock 与 Finder 栏");
+        addToggle(kCtrlWindowPreview, L"悬停应用图标弹出 DWM 实时窗口缩略图");
+        addToggle(kCtrlBounce, L"点击启动应用时启用弹性跳动动画");
+        addToggle(kCtrlTooltip, L"悬停图标时显示名称毛玻璃气泡");
+        endCard(cGame);
+
+        addSection(L"自定义游戏模式名单");
+        float cGameList = beginCard();
+        if (m_config.gameModeApps.empty()) {
+            m_infoLines.push_back(
+                {L"当前未添加自定义游戏（已内置 LOL / Valorant / CS2 / 原神 / 星铁 / 黑神话 / 永劫无间等自动识别）",
+                 y + 5.0f, true, true});
+            y += 26.0f;
+        } else {
+            const size_t showMax = std::min<size_t>(m_config.gameModeApps.size(), 64);
+            for (size_t gi = 0; gi < showMax; ++gi) {
+                if (gi > 0) m_cardDividers.push_back({contentX + rowPad, contentX + contentW - rowPad, y});
+                const std::wstring& exeTok = m_config.gameModeApps[gi];
+                m_infoLines.push_back({L"🎮 " + exeTok, y + 6.0f, false, true});
+                const RectF rmBtn{contentX + contentW - rowPad - 64.0f, y + 3.0f, 64.0f, 24.0f};
+                ControlItem rmItem{ControlKind::ActionBtn, kCtrlRemoveGameBase + static_cast<int>(gi), L"移除",
+                                   L"", L"", rmBtn, rmBtn, 0, 0, 0, 0, false};
+                rmItem.payload = exeTok;
+                m_controls.push_back(std::move(rmItem));
+                y += 32.0f;
+            }
+        }
+        endCard(cGameList);
+
+        addActionPair(kCtrlAddGameExe, L"+ 选择游戏程序 (.exe / .lnk)…", true,
+                      kCtrlAddRunningGame, L"+ 添加当前运行中的应用", false);
+        if (!m_config.gameModeApps.empty()) {
+            addSingleAction(kCtrlClearGameList, L"清空自定义游戏名单", false);
+        }
+    } else if (m_activeTab == 12) {
+        // ---- Tab 12: 云端真 4K 超清壁纸中心（44 款含海滩/风景/建筑/自然/抽象/动漫/人物 + 实时动态渲染 + 勾选轮播）----
         addSection(L"壁纸模式与轮换");
         float cWp = beginCard();
         addSubLabel(L"壁纸切换模式");
@@ -1656,8 +1785,8 @@ void SettingsWindow::BuildLayout() {
             {L"说明：官方动态壁纸以 4K JPG 作为高清基础纹理缓存，并由 Direct2D 30fps GPU 引擎叠加流光/推镜实时渲染。",
              y, true, false});
         y += 22.0f;
-    } else if (m_activeTab == 4) {
-        // ---- Tab 4: macOS 桌面文件收纳筐（支持删除）+ 12 款桌面小组件（含航空仪表盘、文档映射 & 分类粘贴板）+ 天气城市搜索 ----
+    } else if (m_activeTab == 11) {
+        // ---- Tab 11: macOS 桌面文件收纳筐（支持删除）+ 12 款桌面小组件（含航空仪表盘、文档映射 & 分类粘贴板）+ 天气城市搜索 ----
         addSection(L"桌面文件收纳筐");
         float cBox = beginCard();
         addToggle(kCtrlDesktopBoxes, L"启用 macOS 毛玻璃桌面文件收纳筐",
@@ -1750,8 +1879,8 @@ void SettingsWindow::BuildLayout() {
                       kCtrlAutoWeatherCity, L"📍 恢复自动精准定位", false);
         addActionPair(kCtrlRefreshWeather, L"↻ 立即刷新实时天气", false, kCtrlResetWidgets, L"重置默认组件布局",
                       false);
-    } else if (m_activeTab == 5) {
-        // ---- Tab 5: 三生态手机屏幕镜像（iPhone · 安卓 · 鸿蒙 HarmonyOS） ----
+    } else if (m_activeTab == 10) {
+        // ---- Tab 10: 三生态手机屏幕镜像（iPhone · 安卓 · 鸿蒙 HarmonyOS） ----
         addSection(L"三生态镜像入口");
         float cTab = beginCard();
         addSubLabel(L"默认打开的镜像标签页");
@@ -1798,8 +1927,8 @@ void SettingsWindow::BuildLayout() {
 
         addActionPair(kCtrlInstallAppleUsb, L"配置 iPhone USB 有线驱动支持", false,
                       kCtrlOpenControlCenter, L"打开控制中心", false);
-    } else if (m_activeTab == 6) {
-        // ---- Tab 6: 启动台与全局快捷键 ----
+    } else if (m_activeTab == 8) {
+        // ---- Tab 8: 启动台（液态玻璃外观、双栏与自定义应用） ----
         addSection(L"液态玻璃启动台");
         float cKey = beginCard();
         addSubLabel(L"启动台呈现形式");
@@ -1816,6 +1945,21 @@ void SettingsWindow::BuildLayout() {
                   L"隐藏图标下方文字标签，图标在网格内居中对齐呈现极简纯净观感");
         endCard(cKey);
 
+        addActionPair(kCtrlAddLaunchpadApp, L"+ 添加应用 / 绿色软件到启动台…", true,
+                      kCtrlOpenLaunchpad, L"打开启动台 (支持拖拽调大小)", false);
+
+        if (!m_config.launchpadCustomApps.empty()) {
+            m_infoLines.push_back(
+                {L"• 当前已手动添加 " + std::to_wstring(m_config.launchpadCustomApps.size()) +
+                     L" 款自定义应用到启动台（也支持直接将 .exe/.lnk 拖入启动台）",
+                 y, true, false});
+            y += 22.0f;
+        }
+
+        addActionPair(kCtrlRestoreLpHidden, L"恢复从启动台移除的图标", false,
+                      kCtrlOpenConfig, L"打开 config.json 配置文件", false);
+    } else if (m_activeTab == 9) {
+        // ---- Tab 9: 搜索与快捷键（全局索引、剪贴板、算式与热键） ----
         addSection(L"全局索引、智能剪贴板与算式计算");
         float cQs = beginCard();
         addToggle(kCtrlDoubleCtrlSearch, L"启用全局索引与智能剪贴板（支持直接输入算式计算）",
@@ -1930,26 +2074,12 @@ void SettingsWindow::BuildLayout() {
 
         addSingleAction(kCtrlClearAllHotkeys, L"一键清空并关闭所有快捷键与键鼠钩子（零占用）", false);
 
-        addActionPair(kCtrlAddLaunchpadApp, L"+ 添加应用 / 绿色软件到启动台…", true,
-                      kCtrlOpenLaunchpad, L"打开启动台 (支持拖拽调大小)", false);
-
-        if (!m_config.launchpadCustomApps.empty()) {
-            m_infoLines.push_back(
-                {L"• 当前已手动添加 " + std::to_wstring(m_config.launchpadCustomApps.size()) +
-                     L" 款自定义应用到启动台（也支持直接将 .exe/.lnk 拖入启动台）",
-                 y, true, false});
-            y += 22.0f;
-        }
-
-        addActionPair(kCtrlRestoreLpHidden, L"恢复从启动台移除的图标", false,
-                      kCtrlOpenConfig, L"打开 config.json 配置文件", false);
-
         addActionPair(kCtrlRestoreDefaults, L"恢复全部默认设置", false,
                       kCtrlRestoreTaskbar, L"立即恢复显示原生任务栏", false);
 
         addSingleAction(kCtrlRestoreLastBackup, L"恢复上一次备份的设置", false);
-    } else if (m_activeTab == 7) {
-        // ---- Tab 7: 官方宣传网站更新源与开发者日志 ----
+    } else if (m_activeTab == 13) {
+        // ---- Tab 13: 官方宣传网站更新源与开发者日志 ----
         addSection(L"版本与在线更新");
         float cUp = beginCard();
         y += 6.0f;
@@ -1990,8 +2120,8 @@ void SettingsWindow::BuildLayout() {
         }
         y += 6.0f;
         endCard(cLog);
-    } else if (m_activeTab == 8) {
-        // ---- Tab 8: 软件打赏支持页面（微信支付 & 支付宝收款码）----
+    } else if (m_activeTab == 14) {
+        // ---- Tab 14: 软件打赏支持页面（微信支付 & 支付宝收款码）----
         LoadDonationQrBitmaps();
         addSection(L"赞赏支持独立开发者（爱运动的Cc）");
         float cDon = beginCard();
@@ -2008,7 +2138,7 @@ void SettingsWindow::BuildLayout() {
         addActionPair(kCtrlOpenDonateFolder, L"打开收款码自定义替换目录", false,
                       kCtrlOpenGitHubRelease, L"访问 MacDock 官方宣传网站", true);
     } else {
-        // ---- Tab 9: 问题反馈与建议（支持图片截图上传 · 单一客户端：普通用户仅提交，管理员实时接收推送与预览）----
+        // ---- Tab 15: 问题反馈与建议（支持图片截图上传 · 单一客户端：普通用户仅提交，管理员实时接收推送与预览）----
         m_bugThumbYDip = -1.0f;
         addSection(L"提交问题与建议");
         float cBug = beginCard();
@@ -2287,7 +2417,7 @@ void SettingsWindow::Show(const DockConfig& config, const Theme& theme, float dp
     if (m_wallpaperMgr && m_wallpaperMgr->Count() == 0) {
         m_wallpaperMgr->RefreshCatalog(m_config.customWallpaperDir);
     }
-    if (m_activeTab == 9 && m_bugService) {
+    if (m_activeTab == settings_tabs::Feedback && m_bugService) {
         m_bugService->RefreshMyBugsAsync();
         if (m_bugService->IsAdminUnlocked()) m_bugService->RefreshAdminListAsync();
     }
@@ -2342,6 +2472,7 @@ void SettingsWindow::Minimize() {
 
 void SettingsWindow::Hide() {
     if (!m_visible) return;
+    m_pinIconMenu.Hide();
     m_visible = false;
     m_activeSliderCtrl = -1;
     m_recordingHotkeySlot = -1;
@@ -3527,13 +3658,16 @@ void SettingsWindow::RedrawContent() {
             }
         }
 
-        // 左侧栏逻辑分组发丝隔断（在 Tab 2→3 与 Tab 6→7 间）
+        // 左侧栏逻辑分组发丝隔断（核心外观 | 系统功能 | 扩展工具 | 更新与支持）
         {
             const float g1Y = (84.0f + 3.0f * 34.5f + 3.5f) * s;
-            const float g2Y = (84.0f + 7.0f * 34.5f + 13.5f) * s;
+            const float g2Y = (84.0f + 9.0f * 34.5f + 10.0f + 3.5f) * s;
+            const float g3Y = (84.0f + 13.0f * 34.5f + 20.0f + 3.5f) * s;
             ctx->DrawLine(D2D1::Point2F(16.0f * s, g1Y), D2D1::Point2F((m_sidebarW - 16.0f) * s, g1Y), divB.get(),
                           line);
             ctx->DrawLine(D2D1::Point2F(16.0f * s, g2Y), D2D1::Point2F((m_sidebarW - 16.0f) * s, g2Y), divB.get(),
+                          line);
+            ctx->DrawLine(D2D1::Point2F(16.0f * s, g3Y), D2D1::Point2F((m_sidebarW - 16.0f) * s, g3Y), divB.get(),
                           line);
         }
 
@@ -3578,7 +3712,7 @@ void SettingsWindow::RedrawContent() {
                            secB.get());
         }
 
-        // 2. 左侧固定控件（三色灯、搜索框、清除 ×、10 分类 Tab）
+        // 2. 左侧固定控件（三色灯、搜索框、清除 ×、16 分类 Tab）
         for (size_t i = 0; i < m_controls.size(); ++i) {
             const auto& c = m_controls[i];
             if (!c.fixedSidebar) continue;
@@ -3722,8 +3856,8 @@ void SettingsWindow::RedrawContent() {
             D2D1_BITMAP_OPTIONS_NONE,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
 
-        // Tab 8: 并排居中高清绘制微信支付与支付宝收款二维码卡片
-        if (!inSearchMode && m_activeTab == 8 && m_donateQrYDip > 0.0f) {
+        // Tab 14: 并排居中高清绘制微信支付与支付宝收款二维码卡片
+        if (!inSearchMode && m_activeTab == 14 && m_donateQrYDip > 0.0f) {
             if (!m_wechatQrGpu && !m_wechatQrBmp.Empty()) {
                 ctx->CreateBitmap(D2D1::SizeU(static_cast<UINT32>(m_wechatQrBmp.width),
                                               static_cast<UINT32>(m_wechatQrBmp.height)),
@@ -3770,7 +3904,7 @@ void SettingsWindow::RedrawContent() {
         }
 
         // Tab 9 问题反馈已选截图缩略图实时预览（支持文件选择 & Ctrl+V 粘贴，最多 3 张）
-        if (!inSearchMode && m_activeTab == 9 && m_bugThumbYDip >= 0.0f && !m_bugAttachments.empty()) {
+        if (!inSearchMode && m_activeTab == settings_tabs::Feedback && m_bugThumbYDip >= 0.0f && !m_bugAttachments.empty()) {
             if (m_bugAttachGpus.size() != m_bugAttachments.size()) {
                 m_bugAttachGpus.resize(m_bugAttachments.size());
             }
@@ -4395,7 +4529,7 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 }
                 return 0;
             }
-            if (wParam == 'V' && ctrl && m_activeTab == 9 &&
+            if (wParam == 'V' && ctrl && m_activeTab == settings_tabs::Feedback &&
                 (IsClipboardFormatAvailable(CF_BITMAP) || IsClipboardFormatAvailable(CF_HDROP))) {
                 const bool hasText = IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE;
                 const bool preferTextPaste = (m_focusedInputId != 0 && hasText);
@@ -4887,7 +5021,7 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 m_recordingHotkeySlot = -1;
                 m_hotkeyRecordHint.clear();
                 BlurTextInput();
-                if (m_activeTab == 9 && m_bugService) {
+                if (m_activeTab == settings_tabs::Feedback && m_bugService) {
                     m_bugService->RefreshMyBugsAsync();
                     if (m_bugService->IsAdminUnlocked()) {
                         m_bugService->RefreshAdminListAsync();
@@ -5226,6 +5360,66 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     case kCtrlRefreshWeather:
                         if (m_callbacks.onRefreshWeather) m_callbacks.onRefreshWeather();
                         break;
+                    case kCtrlChoosePinIcon: {
+                        std::vector<ContextMenuItem> items;
+                        bool anyCustom = false;
+                        const size_t moduleCount = ARRAYSIZE(kModuleIconSettings);
+                        for (size_t i = 0; i < moduleCount; ++i) {
+                            const auto it = m_config.moduleCustomIcons.find(kModuleIconSettings[i].id);
+                            const bool hasCustom =
+                                (it != m_config.moduleCustomIcons.end() && !it->second.empty());
+                            std::wstring label = kModuleIconSettings[i].label;
+                            if (hasCustom) label += L"（已自定义）";
+                            items.push_back({static_cast<int>(i), label, true, false, false, false});
+                            anyCustom = anyCustom || hasCustom;
+                        }
+                        if (anyCustom) {
+                            items.push_back(ContextMenuItem::Separator());
+                            for (size_t i = 0; i < moduleCount; ++i) {
+                                const auto it = m_config.moduleCustomIcons.find(kModuleIconSettings[i].id);
+                                if (it == m_config.moduleCustomIcons.end() || it->second.empty()) continue;
+                                items.push_back({1000 + static_cast<int>(i),
+                                                 L"恢复「" + std::wstring(kModuleIconSettings[i].label) +
+                                                     L"」默认图标",
+                                                 true, false, false, false});
+                            }
+                        }
+                        POINT pt{};
+                        GetCursorPos(&pt);
+                        m_pinIconMenu.Show(pt.x, pt.y, items, m_theme, m_dpiScale, [this](int id) {
+                            const size_t moduleCount = ARRAYSIZE(kModuleIconSettings);
+                            if (id >= 1000) {
+                                const size_t idx = static_cast<size_t>(id - 1000);
+                                if (idx < moduleCount) {
+                                    m_config.moduleCustomIcons.erase(kModuleIconSettings[idx].id);
+                                    if (m_callbacks.onConfigChanged) {
+                                        m_callbacks.onConfigChanged(m_config, true);
+                                    }
+                                    RedrawContent();
+                                }
+                                return;
+                            }
+                            if (id < 0 || static_cast<size_t>(id) >= moduleCount) return;
+                            wchar_t fileBuf[MAX_PATH * 2]{};
+                            OPENFILENAMEW ofn{};
+                            ofn.lStructSize = sizeof(ofn);
+                            ofn.hwndOwner = m_hwnd;
+                            ofn.lpstrFilter =
+                                L"图标与图片 (*.png;*.ico;*.jpg;*.bmp)\0*.png;*.ico;*.jpg;*.jpeg;*.bmp\0"
+                                L"所有文件 (*.*)\0*.*\0";
+                            ofn.lpstrFile = fileBuf;
+                            ofn.nMaxFile = ARRAYSIZE(fileBuf);
+                            ofn.lpstrTitle = L"选择自定义图标";
+                            ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+                            if (!GetOpenFileNameW(&ofn)) return;
+                            m_config.moduleCustomIcons[kModuleIconSettings[id].id] = fileBuf;
+                            if (m_callbacks.onConfigChanged) {
+                                m_callbacks.onConfigChanged(m_config, true);
+                            }
+                            RedrawContent();
+                        });
+                        break;
+                    }
                     case kCtrlAddDockItem:
                         if (m_callbacks.onAddDockItem) m_callbacks.onAddDockItem();
                         break;

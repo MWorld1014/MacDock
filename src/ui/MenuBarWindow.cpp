@@ -20,6 +20,7 @@
 #include "ui/LaunchpadLogic.h"
 #include "ui/MacIcons.h"
 #include "ui/MenuBarWindow.h"
+#include "ui/SettingsTabs.h"
 
 #ifndef DWMWA_USE_HOSTBACKDROPBRUSH
 #define DWMWA_USE_HOSTBACKDROPBRUSH 17
@@ -1949,18 +1950,10 @@ void MenuBarWindow::ShowLogoMenu(int screenX, int screenY) {
     if (!m_contextMenu) return;
     const bool tbHidden = m_callbacks.isNativeTaskbarHidden && m_callbacks.isNativeTaskbarHidden();
     const bool deskIcons = SystemControl::AreDesktopIconsVisible();
-    const std::wstring ver = kMacDockVersionW;
-    const std::wstring acctTitle = L"关于 MacDock v" + ver + L" (" + m_userProfile.displayName + L")";
     std::vector<ContextMenuItem> menu = {
-        {1, acctTitle, true, false, false, false},
         {2, L"偏好设置…", true, false, false, false},
         {21, L"超清壁纸中心与动态轮换…", true, false, false, false},
         {22, L"iPhone 屏幕镜像 (AirPlay / USB)…", true, false, false, false},
-        {26, L"提交 Bug 反馈与建议…", true, false, false, false},
-        {23, L"检查官网更新与开发者日志 (v" + ver + L")…", true, false, false, false},
-        {24, L"赞助打赏支持作者…", true, false, false, false},
-        ContextMenuItem::Separator(),
-        {25, L"关闭 Finder 菜单栏（可在 Dock 右键恢复）", true, false, false, false},
         {9, deskIcons ? L"隐藏桌面图标（纯净壁纸模式）" : L"恢复显示桌面图标", true, !deskIcons, false, false},
         {5, tbHidden ? L"恢复显示 Windows 任务栏" : L"隐藏 Windows 任务栏（防底部唤起）", true, tbHidden, false,
          false},
@@ -1977,45 +1970,15 @@ void MenuBarWindow::ShowLogoMenu(int screenX, int screenY) {
     };
     m_contextMenu->Show(screenX, screenY, menu, m_theme, m_dpiScale, [this](int id) {
         switch (id) {
-            case 1: {
-                const std::wstring cap = std::wstring(L"关于 MacDock v") + kMacDockVersionW;
-                const std::wstring body =
-                    std::wstring(L"MacDock v") + kMacDockVersionW +
-                    L" 最终正式版 — 原生 C++20 / DirectComposition macOS 液态玻璃桌面套件\n"
-                    L"开发者与署名：爱运动的Cc\n\n"
-                    L"v" + kMacDockVersionW + L" 最终正式版旗舰升级：\n"
-                    L"• 全新物理液态玻璃图标与 Apple 旗舰风图形安装/覆盖升级程序（自动保留用户设置）\n"
-                    L"• 顶栏流量统一苹果字体/字色并新增各软件实时流量排行弹窗；Dock 新增可开关时钟与农历日历\n"
-                    L"• 新增「航空仪表盘」桌面小组件（同步玻璃透明度）、专注计时提示音与启动台隐藏应用名称模式\n"
-                    L"• 全面修复 TUN 模式 Wi-Fi、蓝牙真连接同步、QQ/拼多多唤起、台前调度联动与微信长周期通知";
-                MessageBoxW(nullptr, body.c_str(), cap.c_str(),
-                            MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST);
-                break;
-            }
             case 2:
                 if (m_callbacks.onOpenPreferences) m_callbacks.onOpenPreferences();
                 break;
             case 21:
-                if (m_callbacks.onOpenPreferencesTab) m_callbacks.onOpenPreferencesTab(3);
+                if (m_callbacks.onOpenPreferencesTab) m_callbacks.onOpenPreferencesTab(settings_tabs::Wallpaper);
                 else if (m_callbacks.onOpenPreferences) m_callbacks.onOpenPreferences();
                 break;
             case 22:
                 if (m_callbacks.onOpenIPhoneMirror) m_callbacks.onOpenIPhoneMirror();
-                break;
-            case 26:
-                if (m_callbacks.onOpenPreferencesTab) m_callbacks.onOpenPreferencesTab(9);
-                else if (m_callbacks.onOpenPreferences) m_callbacks.onOpenPreferences();
-                break;
-            case 23:
-                if (m_callbacks.onOpenPreferencesTab) m_callbacks.onOpenPreferencesTab(7);
-                else if (m_callbacks.onOpenPreferences) m_callbacks.onOpenPreferences();
-                break;
-            case 24:
-                if (m_callbacks.onOpenPreferencesTab) m_callbacks.onOpenPreferencesTab(8);
-                else if (m_callbacks.onOpenPreferences) m_callbacks.onOpenPreferences();
-                break;
-            case 25:
-                if (m_callbacks.onHideMenuBar) m_callbacks.onHideMenuBar();
                 break;
             case 3:
                 Launcher::Launch(L"ms-settings:");
@@ -2887,7 +2850,7 @@ LRESULT MenuBarWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                         RebuildLayout();
                         Redraw();
                     } else if (id == 3) {
-                        if (m_callbacks.onOpenPreferencesTab) m_callbacks.onOpenPreferencesTab(2);
+                        if (m_callbacks.onOpenPreferencesTab) m_callbacks.onOpenPreferencesTab(settings_tabs::MenuBar);
                         else if (m_callbacks.onOpenPreferences) m_callbacks.onOpenPreferences();
                     } else if (id == 4 && m_callbacks.onOpenPreferences) {
                         m_callbacks.onOpenPreferences();

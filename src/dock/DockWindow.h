@@ -215,6 +215,7 @@ private:
     void ImportWallpapersInteractive();
     size_t FirstPinnedIndex() const;
     size_t PinnedCount() const;
+    size_t PinnedRegionEndIndex() const;  // 固定区（含穿插其间的启动台槽位）之后的下标
     int FindRightAnchorIndex() const;
     int FindTrashIndex() const;
     int FindMusicIndex() const;
@@ -243,8 +244,6 @@ private:
     void OpenAssociatedMusicPlayer();
     void ChoosePreferredMusicApp();
     void ResetPreferredMusicApp();
-    void ChooseCustomIcon(const std::wstring& pinnedTarget);
-    void ClearCustomIcon(const std::wstring& pinnedTarget);
 
     // 配套 macOS 套件模块切换
     void ToggleControlCenter();
