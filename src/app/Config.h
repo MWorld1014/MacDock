@@ -16,12 +16,16 @@ struct DockItemConfig {
 struct WidgetConfig {
     std::wstring id;          // 唯一标识（如 "clock_1", "weather_1", "ai_1" 等）
     std::wstring type;        // "clock" | "weather" | "calendar" | "sysmon" | "note" | "battery" | "music" | "pomodoro" | "ai"
-    float x = 40.0f;          // 桌面坐标 X（DIP）
-    float y = 56.0f;          // 桌面坐标 Y（DIP）
+    float x = 40.0f;          // 桌面坐标 X（DIP，legacy 绝对坐标；anchor 有效时由 anchor+margin 计算）
+    float y = 56.0f;          // 桌面坐标 Y（DIP，legacy 绝对坐标；anchor 有效时由 anchor+margin 计算）
     bool enabled = true;
     bool transparent = false; // 独立开启单组件透明显示（无底色纯透悬浮）
     std::wstring stackId;     // 非空且相同时合并为一个可滚轮翻页的桌面组件堆叠卡片
     int stackOrder = 0;       // 堆叠组内顺序
+    int anchorX = -1;         // 锚点 X：-1 = 未设置（走 legacy 迁移），0 = 左，1 = 中，2 = 右
+    int anchorY = -1;         // 锚点 Y：-1 = 未设置（走 legacy 迁移），0 = 上，1 = 中，2 = 下
+    float marginX = 0.0f;     // 锚点 X 边距（DIP，可正可负）
+    float marginY = 0.0f;     // 锚点 Y 边距（DIP，可正可负）
 };
 
 struct DesktopBoxConfig {
@@ -253,8 +257,8 @@ struct DockConfig {
     int hotCornerTopRight = 1;
     int hotCornerBottomLeft = 0;
     int hotCornerBottomRight = 3;
-    // 仿 macOS Sonoma「点按墙纸以显示桌面」：单击桌面空白墙纸收起全部窗口，再点一次还原（默认关闭）
-    bool clickWallpaperShowDesktop = false;
+    // 仿 macOS Sonoma「点按墙纸以显示桌面」：单击桌面空白墙纸收起全部窗口，再点一次还原（默认开启）
+    bool clickWallpaperShowDesktop = true;
 
     // ---- 官方网站唯一更新源自动推送与版本更新默认策略记录 ----
     bool autoCheckUpdates = true;

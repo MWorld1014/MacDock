@@ -319,7 +319,8 @@ inline void FormatWeChatWindowNotification(const std::wstring& rawWindowTitle, b
     if (isGenericMain) {
         outAppName = L"微信";
         outTitle = isShake ? L"💬 微信主窗口抖动新消息提醒" : L"💬 微信主窗口收到新消息";
-        outBody = L"来自微信主窗口的新消息提醒，点击立即定位并前置该窗口";
+        // 无法识别发送者时，去掉"来自微信主窗口的新消息提醒"冗余前缀，只保留一句可执行提示
+        outBody = L"点击立即定位并前置该窗口";
     } else {
         outAppName = L"微信 · 独立聊天窗";
         outTitle = L"💬 [" + clean + (isShake ? L"] 窗口抖动提醒" : L"] 发来新消息");
@@ -599,7 +600,14 @@ inline std::wstring ExtractWeChatSessionHint(const std::wstring& title) {
         }
         pos = rb + 1;
     }
-    return L"";
+    // 兜底：Windows 微信 toast 标题本身就是联系人或群名（无方括号、无计数），直接作为会话名
+    if (title.empty()) return L"";
+    if (title.find(L'[') != std::wstring::npos || title.find(L']') != std::wstring::npos) return L"";
+    for (const wchar_t ch : title) {
+        if (ch >= L'0' && ch <= L'9') return L"";
+    }
+    if (title == L"微信" || title == L"WeChat" || title == L"微信新消息" || title == L"新消息") return L"";
+    return title;
 }
 
 // ----------------------------------------------------------------------------

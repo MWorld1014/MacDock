@@ -845,6 +845,10 @@ DockConfig DockConfig::LoadOrCreateDefault() {
                 wc.type = ReadStringOr(w, L"type", L"clock");
                 wc.x = ReadFloatOr(w, L"x", 40.0f, 0.0f, 7680.0f);
                 wc.y = ReadFloatOr(w, L"y", 56.0f, 0.0f, 4320.0f);
+                wc.anchorX = ReadIntOr(w, L"anchorX", -1);
+                wc.anchorY = ReadIntOr(w, L"anchorY", -1);
+                wc.marginX = ReadFloatOr(w, L"marginX", 0.0f, -7680.0f, 7680.0f);
+                wc.marginY = ReadFloatOr(w, L"marginY", 0.0f, -4320.0f, 4320.0f);
                 wc.enabled = ReadBoolOr(w, L"enabled", true);
                 wc.transparent = ReadBoolOr(w, L"transparent", false);
                 wc.stackId = ReadStringOr(w, L"stackId", L"");
@@ -1300,6 +1304,10 @@ bool DockConfig::Save() const {
         o.Insert(L"type", JsonValue::CreateStringValue(w.type));
         o.Insert(L"x", JsonValue::CreateNumberValue(w.x));
         o.Insert(L"y", JsonValue::CreateNumberValue(w.y));
+        o.Insert(L"anchorX", JsonValue::CreateNumberValue(w.anchorX));
+        o.Insert(L"anchorY", JsonValue::CreateNumberValue(w.anchorY));
+        o.Insert(L"marginX", JsonValue::CreateNumberValue(w.marginX));
+        o.Insert(L"marginY", JsonValue::CreateNumberValue(w.marginY));
         o.Insert(L"enabled", JsonValue::CreateBooleanValue(w.enabled));
         if (w.transparent) {
             o.Insert(L"transparent", JsonValue::CreateBooleanValue(true));

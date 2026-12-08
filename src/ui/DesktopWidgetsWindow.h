@@ -36,7 +36,8 @@ class GraphicsDevice;
 class DesktopWidgetsWindow {
 public:
     struct Callbacks {
-        std::function<void(const std::wstring& id, float xDip, float yDip)> onWidgetMoved;
+        std::function<void(const std::wstring& id, float xDip, float yDip, int anchorX, int anchorY,
+                           float marginX, float marginY)> onWidgetMoved;
         std::function<void(const std::wstring& srcId, const std::wstring& dstId)> onWidgetsStacked;
         std::function<void(const std::wstring& id)> onUnstackWidget;
         std::function<void(const std::wstring& stackId)> onDissolveStack;
@@ -190,6 +191,7 @@ private:
     void PruneClipboardThumbCache(WidgetInstance& w);
     void DestroyAllInstances();
     void CreateInstance(const std::vector<WidgetConfig>& groupMembers);
+    void UpdateAnchorFromPosition(WidgetInstance& w, float xDip, float yDip);
     void RedrawWidget(WidgetInstance& w);
     bool IsInstanceTransparent(const WidgetInstance& w) const;
     void ComputeCardBlurAndAlpha(const WidgetInstance& w, float& outBlurDip, float& outCardAlpha) const;

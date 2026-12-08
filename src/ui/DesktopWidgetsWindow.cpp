@@ -1035,6 +1035,34 @@ void DesktopWidgetsWindow::SwitchStackMember(WidgetInstance& w, int nextIdx) {
     RedrawWidget(w);
 }
 
+void DesktopWidgetsWindow::UpdateAnchorFromPosition(WidgetInstance& w, float xDip, float yDip) {
+    // A′：由拖拽后的绝对坐标反推 3×3 锚点与边距，保证换屏/重启后仍吸附同一边。
+    const float workW = static_cast<float>(m_workRightPx - m_monLeftPx) / m_dpiScale;
+    const float workH = static_cast<float>(m_workBottomPx - m_monTopPx) / m_dpiScale;
+    const float cx = xDip + w.widthDip / 2.0f;
+    if (cx < workW / 3.0f) {
+        w.cfg.anchorX = 0;
+        w.cfg.marginX = xDip;
+    } else if (cx > workW * 2.0f / 3.0f) {
+        w.cfg.anchorX = 2;
+        w.cfg.marginX = workW - xDip - w.widthDip;
+    } else {
+        w.cfg.anchorX = 1;
+        w.cfg.marginX = cx - workW / 2.0f;
+    }
+    const float cy = yDip + w.heightDip / 2.0f;
+    if (cy < workH / 3.0f) {
+        w.cfg.anchorY = 0;
+        w.cfg.marginY = yDip;
+    } else if (cy > workH * 2.0f / 3.0f) {
+        w.cfg.anchorY = 2;
+        w.cfg.marginY = workH - yDip - w.heightDip;
+    } else {
+        w.cfg.anchorY = 1;
+        w.cfg.marginY = cy - workH / 2.0f;
+    }
+}
+
 void DesktopWidgetsWindow::CreateInstance(const std::vector<WidgetConfig>& groupMembers) {
     if (!m_hInst || !m_host || !m_gfx || groupMembers.empty()) return;
     auto inst = std::make_unique<WidgetInstance>();
@@ -1094,6 +1122,42 @@ void DesktopWidgetsWindow::CreateInstance(const std::vector<WidgetConfig>& group
     const int padPx = static_cast<int>(inst->glass.ShadowPadPx());
     const float maxXDip = std::max(8.0f, static_cast<float>(m_workRightPx - m_monLeftPx) / m_dpiScale - inst->widthDip - 8.0f);
     const float maxYDip = std::max(28.0f, static_cast<float>(m_workBottomPx - m_monTopPx) / m_dpiScale - inst->heightDip - 8.0f);
+    // A′：anchor + margin 定位。anchor < 0 表示 legacy 绝对坐标，首次启动按 3×3 网格迁移一次。
+    const float workW = static_cast<float>(m_workRightPx - m_monLeftPx) / m_dpiScale;
+    const float workH = static_cast<float>(m_workBottomPx - m_monTopPx) / m_dpiScale;
+    const bool migrated = (inst->cfg.anchorX < 0 || inst->cfg.anchorY < 0);
+    if (inst->cfg.anchorX < 0) {
+        const float cx = inst->cfg.x + inst->widthDip / 2.0f;
+        if (cx < workW / 3.0f) {
+            inst->cfg.anchorX = 0;
+            inst->cfg.marginX = inst->cfg.x;
+        } else if (cx > workW * 2.0f / 3.0f) {
+            inst->cfg.anchorX = 2;
+            inst->cfg.marginX = workW - inst->cfg.x - inst->widthDip;
+        } else {
+            inst->cfg.anchorX = 1;
+            inst->cfg.marginX = cx - workW / 2.0f;
+        }
+    }
+    if (inst->cfg.anchorY < 0) {
+        const float cy = inst->cfg.y + inst->heightDip / 2.0f;
+        if (cy < workH / 3.0f) {
+            inst->cfg.anchorY = 0;
+            inst->cfg.marginY = inst->cfg.y;
+        } else if (cy > workH * 2.0f / 3.0f) {
+            inst->cfg.anchorY = 2;
+            inst->cfg.marginY = workH - inst->cfg.y - inst->heightDip;
+        } else {
+            inst->cfg.anchorY = 1;
+            inst->cfg.marginY = cy - workH / 2.0f;
+        }
+    }
+    if (inst->cfg.anchorX == 0) inst->cfg.x = inst->cfg.marginX;
+    else if (inst->cfg.anchorX == 1) inst->cfg.x = (workW - inst->widthDip) / 2.0f + inst->cfg.marginX;
+    else inst->cfg.x = workW - inst->widthDip - inst->cfg.marginX;
+    if (inst->cfg.anchorY == 0) inst->cfg.y = inst->cfg.marginY;
+    else if (inst->cfg.anchorY == 1) inst->cfg.y = (workH - inst->heightDip) / 2.0f + inst->cfg.marginY;
+    else inst->cfg.y = workH - inst->heightDip - inst->cfg.marginY;
     inst->cfg.x = std::clamp(inst->cfg.x, 8.0f, maxXDip);
     inst->cfg.y = std::clamp(inst->cfg.y, 28.0f, maxYDip);
     const int x = m_monLeftPx + static_cast<int>(std::lround(inst->cfg.x * m_dpiScale)) - padPx;
@@ -1101,6 +1165,14 @@ void DesktopWidgetsWindow::CreateInstance(const std::vector<WidgetConfig>& group
     SetWindowPos(inst->hwnd, desktop_zorder::ComputeDesktopAnchorInsertAfter(inst->hwnd), x, y,
                  inst->glass.WindowWidthPx(), inst->glass.WindowHeightPx(),
                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
+
+    // 首次迁移后将 anchor + margin 落盘，避免每次重启都重新按当前屏幕推断导致换屏漂移。
+    if (migrated) {
+        UpdateAnchorFromPosition(*inst, inst->cfg.x, inst->cfg.y);
+        if (m_callbacks.onWidgetMoved)
+            m_callbacks.onWidgetMoved(inst->cfg.id, inst->cfg.x, inst->cfg.y, inst->cfg.anchorX, inst->cfg.anchorY,
+                                      inst->cfg.marginX, inst->cfg.marginY);
+    }
 
     UINT tickMs = 2400;
     if (inst->cfg.type == L"clock" || inst->cfg.type == L"pomodoro" || inst->cfg.type == L"music") tickMs = 1000;
@@ -3536,10 +3608,13 @@ LRESULT DesktopWidgetsWindow::HandleMessage(HWND hwnd, WidgetInstance& w, UINT m
                         rawX, rawY, w.widthDip, w.heightDip, {}, wkL, wkT, wkR, wkB, 16.0f, 11.0f, 16.0f, true);
                     w.cfg.x = snapped.x;
                     w.cfg.y = snapped.y;
+                    UpdateAnchorFromPosition(w, snapped.x, snapped.y);
                     for (auto& m : w.members) {
                         m.x = snapped.x;
                         m.y = snapped.y;
-                        if (m_callbacks.onWidgetMoved) m_callbacks.onWidgetMoved(m.id, snapped.x, snapped.y);
+                        if (m_callbacks.onWidgetMoved)
+                            m_callbacks.onWidgetMoved(m.id, snapped.x, snapped.y, w.cfg.anchorX, w.cfg.anchorY,
+                                                      w.cfg.marginX, w.cfg.marginY);
                     }
                 }
             }
@@ -3606,10 +3681,13 @@ LRESULT DesktopWidgetsWindow::HandleMessage(HWND hwnd, WidgetInstance& w, UINT m
                                  SWP_NOSIZE | SWP_NOACTIVATE);
                     w.cfg.x = xDip;
                     w.cfg.y = yDip;
+                    UpdateAnchorFromPosition(w, xDip, yDip);
                     for (auto& m : w.members) {
                         m.x = xDip;
                         m.y = yDip;
-                        if (m_callbacks.onWidgetMoved) m_callbacks.onWidgetMoved(m.id, xDip, yDip);
+                        if (m_callbacks.onWidgetMoved)
+                            m_callbacks.onWidgetMoved(m.id, xDip, yDip, w.cfg.anchorX, w.cfg.anchorY, w.cfg.marginX,
+                                                      w.cfg.marginY);
                     }
                 } else if (w.cfg.type == L"weather" && m_weather) {
                     const float padDip = w.glass.ShadowPadPx() / m_dpiScale;

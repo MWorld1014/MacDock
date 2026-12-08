@@ -1022,12 +1022,17 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
     });
 
     m_desktopWidgets.Initialize(hInst, m_comp, m_gfx, m_weatherService, m_mediaSession, m_contextMenu, {
-        [this](const std::wstring& id, float xDip, float yDip) {
+        [this](const std::wstring& id, float xDip, float yDip, int anchorX, int anchorY, float marginX,
+               float marginY) {
             std::wstring movedStackId;
             for (auto& w : m_config.widgets) {
                 if (w.id == id) {
                     w.x = xDip;
                     w.y = yDip;
+                    w.anchorX = anchorX;
+                    w.anchorY = anchorY;
+                    w.marginX = marginX;
+                    w.marginY = marginY;
                     movedStackId = w.stackId;
                     break;
                 }
@@ -1037,6 +1042,10 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
                     if (w.stackId == movedStackId) {
                         w.x = xDip;
                         w.y = yDip;
+                        w.anchorX = anchorX;
+                        w.anchorY = anchorY;
+                        w.marginX = marginX;
+                        w.marginY = marginY;
                     }
                 }
             }
@@ -1048,6 +1057,10 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
             std::wstring targetStack;
             float anchorX = 36.0f;
             float anchorY = 56.0f;
+            int tAnchorX = -1;
+            int tAnchorY = -1;
+            float tMarginX = 0.0f;
+            float tMarginY = 0.0f;
             int maxOrder = 0;
             for (auto& w : m_config.widgets) {
                 if (w.id == dstId) {
@@ -1058,6 +1071,10 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
                     targetStack = w.stackId;
                     anchorX = w.x;
                     anchorY = w.y;
+                    tAnchorX = w.anchorX;
+                    tAnchorY = w.anchorY;
+                    tMarginX = w.marginX;
+                    tMarginY = w.marginY;
                     break;
                 }
             }
@@ -1078,6 +1095,10 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
                     w.stackOrder = maxOrder++;
                     w.x = anchorX;
                     w.y = anchorY;
+                    w.anchorX = tAnchorX;
+                    w.anchorY = tAnchorY;
+                    w.marginX = tMarginX;
+                    w.marginY = tMarginY;
                 }
             }
             SaveConfigSync(m_config);
@@ -1091,6 +1112,8 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
                     w.stackOrder = 0;
                     w.x += 34.0f;
                     w.y += 28.0f;
+                    w.anchorX = -1;
+                    w.anchorY = -1;
                     break;
                 }
             }
@@ -1106,6 +1129,8 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
                     w.stackOrder = 0;
                     w.x += offset * 28.0f;
                     w.y += offset * 24.0f;
+                    w.anchorX = -1;
+                    w.anchorY = -1;
                     ++offset;
                 }
             }
@@ -1148,6 +1173,11 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
                 wkB = static_cast<float>(mi.rcWork.bottom - mi.rcMonitor.top) / m_dpiScale;
             }
             widget_layout::AutoArrangeWidgets(m_config.widgets, wkL, wkT, wkR, wkB, true, 16.0f, 20.0f);
+            // 自动重排后绝对坐标已整体刷新，清除 anchor 以便按当前屏幕重新吸附。
+            for (auto& w : m_config.widgets) {
+                w.anchorX = -1;
+                w.anchorY = -1;
+            }
             EnqueueConfigSave(m_config);
             ApplySuiteModules(kSuiteWidgets);
             m_settings.SyncConfig(m_config);

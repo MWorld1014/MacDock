@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <functional>
 #include <string>
@@ -114,6 +114,12 @@ private:
     bool m_hoverRefresh = false;
     bool m_hoverCollapse = false;
     bool m_hoverClose = false;
+
+    // 关闭按钮二次确认：第一次点击只标记待确认，第二次点击才真正退出
+    std::wstring m_quitArmedPinKey;
+    ULONGLONG m_quitArmedTick = 0;
+    // 右键菜单弹出瞬间会抢走激活，这段时间内禁止面板自动收起（毫秒时间戳）
+    ULONGLONG m_autoHideSuppressUntil = 0;
 
     // 拖拽排序状态
     bool m_dragCandidate = false;   // 已在卡片上按下，未超过拖拽阈值
