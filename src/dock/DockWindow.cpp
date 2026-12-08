@@ -308,6 +308,25 @@ void UnregisterSessionChangeNotification(HWND hwnd) {
     if (fn) fn(hwnd);
 }
 
+// 显示桌面「普通应用窗口」判定：可见、未最小化、非工具窗、非桌面壳窗、非 MacDock 自身。
+bool IsShowDesktopAppWindow(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsIconic(hwnd) || IsHungAppWindow(hwnd)) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == 0 || pid == GetCurrentProcessId()) return false;
+    const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if ((ex & WS_EX_TOOLWINDOW) != 0 || (ex & WS_EX_NOACTIVATE) != 0) return false;
+    wchar_t cls[64]{};
+    if (GetClassNameW(hwnd, cls, ARRAYSIZE(cls)) > 0) {
+        if (wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0 ||
+            wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0 ||
+            wcscmp(cls, L"NotifyIconOverflowWindow") == 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 DockWindow::~DockWindow() {
@@ -7452,57 +7471,95 @@ void DockWindow::ToggleMissionControl() {
     m_missionControl.Toggle(m_windowTracker.Apps(), actMon, actDpi, m_theme);
 }
 
-// macOS「显示桌面」核心：暂时最小化当前所有普通窗口露出桌面；再次触发或点 Dock 应用即恢复。
-// 与台前调度 ApplyStageVisibility 同款最小化/恢复机制（SW_MINIMIZE / SW_RESTORE），不改窗口坐标、最稳。
+// macOS「显示桌面」核心：隐藏当前可见的普通窗口露出桌面。
+// 两种模式（以进入那一刻的台前调度开关为准）：
+//  - 非台前调度：再点墙纸、或隐藏期间出现新的前台窗口 → 还原最后隐藏的一批（新窗口保持在最前）。
+//  - 台前调度：墙纸点击是对“当前可见那一批窗口”的开/关——有可见就收起，没可见才还原最后隐藏的一批；
+//   已经藏下去的旧批次不会因为出现新窗口而回来，仍由台前调度自己的卡片管理。
 void DockWindow::ToggleShowDesktop() {
-    if (m_showDesktopActive) ExitShowDesktop();
-    else ShowDesktop();
-}
-
-// 仿 macOS「点按墙纸以显示桌面」：未激活时仅桌面空白墙纸触发收起；激活后桌面任意点击（含图标）即还原。
-void DockWindow::HandleWallpaperClick(bool blankWallpaper) {
-    if (m_showDesktopActive) {
+    if (!m_showDesktopActive) {
+        ShowDesktop();
+        return;
+    }
+    if (m_showDesktopStageMode) {
+        // 台前调度：桌面还有可见窗口就收起这一批；桌面已无可见窗口才还原最后一批。
+        m_windowTracker.Refresh();
+        const auto visible = CollectShowDesktopWindows();
+        if (!visible.empty()) {
+            m_showDesktopHwnds = visible;
+            if (!m_showDesktopForeHwnd ||
+                std::find(visible.begin(), visible.end(), m_showDesktopForeHwnd) == visible.end()) {
+                m_showDesktopForeHwnd = visible.front();
+            }
+            m_showDesktopIgnoreForeMs = GetTickCount64() + 250;
+            for (HWND h : m_showDesktopHwnds) ShowWindowAsync(h, SW_MINIMIZE);
+            return;
+        }
         ExitShowDesktop();
         return;
     }
-    if (blankWallpaper) ShowDesktop();
+    ExitShowDesktop();
+}
+
+// 仿 macOS「点按墙纸以显示桌面」：未激活时仅桌面空白墙纸触发收起；激活后桌面任意点击（含图标）即按模式处理。
+void DockWindow::HandleWallpaperClick(bool blankWallpaper) {
+    if (!m_showDesktopActive) {
+        if (blankWallpaper) ShowDesktop();
+        return;
+    }
+    ToggleShowDesktop();
+}
+
+// 收集当前可见的普通应用窗口（去重，保持窗口跟踪器顺序）。
+std::vector<HWND> DockWindow::CollectShowDesktopWindows() {
+    std::vector<HWND> out;
+    for (const auto& app : m_windowTracker.Apps()) {
+        for (const auto& w : app.windows) {
+            HWND h = w.hwnd;
+            if (!IsShowDesktopAppWindow(h)) continue;
+            if (std::find(out.begin(), out.end(), h) != out.end()) continue;
+            out.push_back(h);
+        }
+    }
+    return out;
 }
 
 void DockWindow::ShowDesktop() {
     if (m_showDesktopActive) return;
     m_windowTracker.Refresh();
-    m_showDesktopHwnds.clear();
-    const DWORD selfPid = GetCurrentProcessId();
-    for (const auto& app : m_windowTracker.Apps()) {
-        for (const auto& w : app.windows) {
-            HWND h = w.hwnd;
-            if (!h || !IsWindow(h) || !IsWindowVisible(h) || IsIconic(h) || IsHungAppWindow(h)) continue;
-            DWORD pid = 0;
-            GetWindowThreadProcessId(h, &pid);
-            if (pid == 0 || pid == selfPid) continue;  // 跳过 MacDock 自身窗口
-            const LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-            if ((ex & WS_EX_TOOLWINDOW) != 0 || (ex & WS_EX_NOACTIVATE) != 0) continue;
-            if (std::find(m_showDesktopHwnds.begin(), m_showDesktopHwnds.end(), h) != m_showDesktopHwnds.end())
-                continue;
-            m_showDesktopHwnds.push_back(h);
-        }
+    auto hwnds = CollectShowDesktopWindows();
+    if (hwnds.empty()) return;  // 桌面上没有可隐藏的普通窗口
+    m_showDesktopHwnds = std::move(hwnds);
+    m_showDesktopForeHwnd = m_windowTracker.ForegroundWindow();
+    if (!m_showDesktopForeHwnd ||
+        std::find(m_showDesktopHwnds.begin(), m_showDesktopHwnds.end(), m_showDesktopForeHwnd) ==
+            m_showDesktopHwnds.end()) {
+        m_showDesktopForeHwnd = m_showDesktopHwnds.front();
     }
-    for (HWND h : m_showDesktopHwnds) {
-        if (h && IsWindow(h) && !IsIconic(h)) ShowWindowAsync(h, SW_MINIMIZE);
-    }
+    m_showDesktopStageMode = m_config.stageManagerEnabled;
+    m_showDesktopIgnoreForeMs = GetTickCount64() + 250;
+    for (HWND h : m_showDesktopHwnds) ShowWindowAsync(h, SW_MINIMIZE);
     m_showDesktopActive = true;
 }
 
-void DockWindow::ExitShowDesktop() {
+void DockWindow::ExitShowDesktop(HWND preferredForeHwnd) {
     if (!m_showDesktopActive) return;
+    HWND fore = preferredForeHwnd;
+    if (!fore || !IsWindow(fore) || !IsWindowVisible(fore)) fore = m_showDesktopForeHwnd;
     for (HWND h : m_showDesktopHwnds) {
         if (h && IsWindow(h) && IsIconic(h)) ShowWindowAsync(h, SW_RESTORE);
     }
     m_showDesktopHwnds.clear();
+    m_showDesktopForeHwnd = nullptr;
     m_showDesktopActive = false;
+    m_showDesktopStageMode = false;
+    // 还原后把前台交回“藏这批时最近的前台窗口”（或调用方指定的新窗口），避免焦点被任意旧窗口抢走。
+    if (fore && IsWindow(fore) && IsWindowVisible(fore)) Launcher::ActivateWindow(fore);
 }
 
 void DockWindow::ToggleStageManager() {
+    // 显示桌面期间切换台前调度会让本次语义悬空（模式已在进入时快照），先干净退出再切。
+    if (m_showDesktopActive) ExitShowDesktop();
     m_config.stageManagerEnabled = !m_config.stageManagerEnabled;
     SaveConfigSync(m_config);
     m_windowTracker.Refresh();
@@ -8858,6 +8915,15 @@ LRESULT DockWindow::HandleRenderMessage(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                     TriggerMinimizeTrailForHwnd(minHwnd);
                 }
             } else if (wParam == 3 && lParam != 0) {
+                const HWND fg = reinterpret_cast<HWND>(lParam);
+                // 隐藏后的最小化级联会连续产生前台事件，250ms 内忽略，避免刚收起就误判“有新窗口”而立刻还原。
+                if (IsShowDesktopAppWindow(fg) && GetTickCount64() >= m_showDesktopIgnoreForeMs) {
+                    if (m_showDesktopActive) {
+                        m_showDesktopForeHwnd = fg;
+                        // 非台前调度：隐藏期间出现新的前台窗口 → 立即还原最后隐藏的一批，并让新窗口保持最前。
+                        if (!m_showDesktopStageMode) ExitShowDesktop(fg);
+                    }
+                }
                 // 前台切换 350ms 后异步缓存该窗口实景快照，确保后续点击标题栏最小化按钮 100% 带有真实画面吸入沙漏！
                 if (m_config.enableMinimizeAnim && !m_gameModeActive && !m_fullscreenActive) {
                     SetTimer(hwnd, kTimerSnapCache, 350, nullptr);

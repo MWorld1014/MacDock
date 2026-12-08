@@ -257,7 +257,8 @@ private:
     void ToggleStageManager();
     void ToggleShowDesktop();
     void ShowDesktop();
-    void ExitShowDesktop();
+    void ExitShowDesktop(HWND preferredForeHwnd = nullptr);
+    std::vector<HWND> CollectShowDesktopWindows();
     void RestoreLastBackup();
     void HandleWallpaperClick(bool blankWallpaper);
     void ToggleDesktopBoxes();
@@ -327,7 +328,10 @@ private:
     IslandProcessController m_islandProcess;
     bool m_lastIslandAlive = false;
     bool m_showDesktopActive = false;
-    std::vector<HWND> m_showDesktopHwnds;
+    bool m_showDesktopStageMode = false;   // 进入显示桌面那一刻台前调度是否开启（期间切换不改变本次语义）
+    std::vector<HWND> m_showDesktopHwnds;  // 最后隐藏的一批窗口（每次隐藏整体覆盖，不累加）
+    HWND m_showDesktopForeHwnd = nullptr;  // 藏这批时最近的前台窗口，还原后激活置前
+    ULONGLONG m_showDesktopIgnoreForeMs = 0;  // 隐藏后的最小化级联前台事件忽略截止时间
     ContextMenuWindow m_contextMenu;
     SettingsWindow m_settings;
     StageManager m_stageManager;
