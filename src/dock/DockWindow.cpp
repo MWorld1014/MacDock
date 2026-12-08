@@ -244,7 +244,10 @@ bool DesktopBoxesChanged(const std::vector<DesktopBoxConfig>& a,
     for (size_t i = 0; i < a.size(); ++i) {
         if (a[i].id != b[i].id || a[i].title != b[i].title || a[i].accent != b[i].accent ||
             a[i].collapsed != b[i].collapsed || a[i].enabled != b[i].enabled ||
+            a[i].anchorX != b[i].anchorX || a[i].anchorY != b[i].anchorY ||
             std::fabs(a[i].x - b[i].x) > 1.0f || std::fabs(a[i].y - b[i].y) > 1.0f ||
+            std::fabs(a[i].marginX - b[i].marginX) > 1.0f ||
+            std::fabs(a[i].marginY - b[i].marginY) > 1.0f ||
             std::fabs(a[i].width - b[i].width) > 1.0f || std::fabs(a[i].height - b[i].height) > 1.0f) {
             return true;
         }

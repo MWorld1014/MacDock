@@ -825,6 +825,10 @@ DockConfig DockConfig::LoadOrCreateDefault() {
                 bc.accent = ReadStringOr(b, L"accent", L"auto");
                 bc.x = ReadFloatOr(b, L"x", 76.0f, -7680.0f, 7680.0f);
                 bc.y = ReadFloatOr(b, L"y", 68.0f, -4320.0f, 4320.0f);
+                bc.anchorX = ReadIntOr(b, L"anchorX", -1);
+                bc.anchorY = ReadIntOr(b, L"anchorY", -1);
+                bc.marginX = ReadFloatOr(b, L"marginX", 0.0f, -7680.0f, 7680.0f);
+                bc.marginY = ReadFloatOr(b, L"marginY", 0.0f, -4320.0f, 4320.0f);
                 bc.width = ReadFloatOr(b, L"width", 280.0f, 180.0f, 1200.0f);
                 bc.height = ReadFloatOr(b, L"height", 236.0f, 116.0f, 960.0f);
                 bc.collapsed = ReadBoolOr(b, L"collapsed", false);
@@ -1285,6 +1289,10 @@ bool DockConfig::Save() const {
             o.Insert(L"accent", JsonValue::CreateStringValue(b.accent));
             o.Insert(L"x", JsonValue::CreateNumberValue(b.x));
             o.Insert(L"y", JsonValue::CreateNumberValue(b.y));
+            o.Insert(L"anchorX", JsonValue::CreateNumberValue(b.anchorX));
+            o.Insert(L"anchorY", JsonValue::CreateNumberValue(b.anchorY));
+            o.Insert(L"marginX", JsonValue::CreateNumberValue(b.marginX));
+            o.Insert(L"marginY", JsonValue::CreateNumberValue(b.marginY));
             o.Insert(L"width", JsonValue::CreateNumberValue(b.width));
             o.Insert(L"height", JsonValue::CreateNumberValue(b.height));
             o.Insert(L"collapsed", JsonValue::CreateBooleanValue(b.collapsed));

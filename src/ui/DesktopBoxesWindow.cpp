@@ -629,12 +629,54 @@ void DesktopBoxesWindow::Configure(bool enabled, DockConfig& config, HMONITOR mo
         config.Save();
     }
 
+    bool migrated = false;
     for (auto& bc : config.desktopBoxes) {
         if (bc.title.empty()) bc.title = L"工作收纳框";
         bc.width = std::clamp(bc.width, 196.0f, 1120.0f);
         bc.height = std::clamp(bc.height, 132.0f, 920.0f);
+        // A′：anchor + margin 定位。anchor < 0 表示 legacy 绝对坐标，首次启动按 3×3 网格迁移一次。
+        const float effW = EffectiveWidthDip(bc);
+        const float effH = EffectiveHeightDip(bc);
+        const float workW = std::max(640.0f, m_monWidthDip);
+        const float workH = std::max(480.0f, m_monHeightDip);
+        if (bc.anchorX < 0) {
+            const float cx = bc.x + effW / 2.0f;
+            if (cx < workW / 3.0f) {
+                bc.anchorX = 0;
+                bc.marginX = bc.x;
+            } else if (cx > workW * 2.0f / 3.0f) {
+                bc.anchorX = 2;
+                bc.marginX = workW - bc.x - effW;
+            } else {
+                bc.anchorX = 1;
+                bc.marginX = cx - workW / 2.0f;
+            }
+            migrated = true;
+        }
+        if (bc.anchorY < 0) {
+            const float cy = bc.y + effH / 2.0f;
+            if (cy < workH / 3.0f) {
+                bc.anchorY = 0;
+                bc.marginY = bc.y;
+            } else if (cy > workH * 2.0f / 3.0f) {
+                bc.anchorY = 2;
+                bc.marginY = workH - bc.y - effH;
+            } else {
+                bc.anchorY = 1;
+                bc.marginY = cy - workH / 2.0f;
+            }
+            migrated = true;
+        }
+        if (bc.anchorX == 0) bc.x = bc.marginX;
+        else if (bc.anchorX == 1) bc.x = (workW - effW) / 2.0f + bc.marginX;
+        else bc.x = workW - effW - bc.marginX;
+        if (bc.anchorY == 0) bc.y = bc.marginY;
+        else if (bc.anchorY == 1) bc.y = (workH - effH) / 2.0f + bc.marginY;
+        else bc.y = workH - effH - bc.marginY;
         CreateBoxInstance(bc);
     }
+    // 首次迁移后落盘锚点，避免每次重启按当前屏幕重推断导致换屏漂移。
+    if (migrated) PersistAllBoxes();
 }
 
 void DesktopBoxesWindow::RebuildBoxFonts(BoxInstance& box) {
@@ -770,6 +812,36 @@ void DesktopBoxesWindow::ApplyBoxWindowGeometry(BoxInstance& box, bool redraw) {
     }
     if (redraw) {
         RedrawBox(box);
+    }
+}
+
+void DesktopBoxesWindow::UpdateBoxAnchorFromPosition(BoxInstance& box) {
+    // A′：由拖拽/缩放后的绝对坐标反推 3×3 锚点与边距，保证换屏/重启后仍吸附同一边。
+    const float effW = EffectiveWidthDip(box.cfg);
+    const float effH = EffectiveHeightDip(box.cfg);
+    const float workW = std::max(640.0f, m_monWidthDip);
+    const float workH = std::max(480.0f, m_monHeightDip);
+    const float cx = box.cfg.x + effW / 2.0f;
+    if (cx < workW / 3.0f) {
+        box.cfg.anchorX = 0;
+        box.cfg.marginX = box.cfg.x;
+    } else if (cx > workW * 2.0f / 3.0f) {
+        box.cfg.anchorX = 2;
+        box.cfg.marginX = workW - box.cfg.x - effW;
+    } else {
+        box.cfg.anchorX = 1;
+        box.cfg.marginX = cx - workW / 2.0f;
+    }
+    const float cy = box.cfg.y + effH / 2.0f;
+    if (cy < workH / 3.0f) {
+        box.cfg.anchorY = 0;
+        box.cfg.marginY = box.cfg.y;
+    } else if (cy > workH * 2.0f / 3.0f) {
+        box.cfg.anchorY = 2;
+        box.cfg.marginY = workH - box.cfg.y - effH;
+    } else {
+        box.cfg.anchorY = 1;
+        box.cfg.marginY = cy - workH / 2.0f;
     }
 }
 
@@ -2308,6 +2380,7 @@ LRESULT DesktopBoxesWindow::HandleMessage(HWND hwnd, BoxInstance& box, UINT msg,
                 box.resizeEdge = desktop_box_logic::BoxResizeEdge::None;
                 if (GetCapture() == hwnd) ReleaseCapture();
                 RefreshBoxAdaptiveContrast(box, true);
+                UpdateBoxAnchorFromPosition(box);
                 PersistAllBoxes();
                 return 0;
             }
@@ -2336,6 +2409,7 @@ LRESULT DesktopBoxesWindow::HandleMessage(HWND hwnd, BoxInstance& box, UINT msg,
                 if (GetCapture() == hwnd) ReleaseCapture();
                 if (didMove) {
                     RefreshBoxAdaptiveContrast(box, true);
+                    UpdateBoxAnchorFromPosition(box);
                     PersistAllBoxes();
                 }
                 return 0;

@@ -121,6 +121,7 @@ private:
     void RefreshBoxDirectory(BoxInstance& box, bool forceReloadIcons = false);
     void RedrawBox(BoxInstance& box);
     void ApplyBoxWindowGeometry(BoxInstance& box, bool redraw = true);
+    void UpdateBoxAnchorFromPosition(BoxInstance& box);
     void PersistAllBoxes();
     int HitTestFileItem(const BoxInstance& box, float localX, float localY) const;
     int HitTestHeaderButton(const BoxInstance& box, float localX, float localY) const;

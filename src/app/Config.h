@@ -38,6 +38,10 @@ struct DesktopBoxConfig {
     float height = 236.0f;             // 可像小组件一样自由拉伸的高度（DIP）
     bool collapsed = false;            // 双击标题栏卷起折叠状态
     bool enabled = true;
+    int anchorX = -1;                  // 锚点 X：-1 = 未设置（走 legacy 迁移），0 = 左，1 = 中，2 = 右
+    int anchorY = -1;                  // 锚点 Y：-1 = 未设置（走 legacy 迁移），0 = 上，1 = 中，2 = 下
+    float marginX = 0.0f;              // 锚点 X 边距（DIP，可正可负）
+    float marginY = 0.0f;              // 锚点 Y 边距（DIP，可正可负）
 };
 
 struct AiQuotaProviderConfig {

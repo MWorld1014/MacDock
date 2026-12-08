@@ -16,10 +16,10 @@ namespace {
 
 constexpr wchar_t kTrayPopupClass[] = L"MacDockTrayPopup";
 constexpr float kPanelW = 368.0f;
-constexpr float kPanelH = 358.0f;
+constexpr float kPanelH = 440.0f;
 constexpr float kShadowPad = 14.0f;
 constexpr float kListTop = 48.0f;
-constexpr float kListBottom = 248.0f;
+constexpr float kListBottom = 330.0f;
 constexpr float kRowH = 34.0f;
 constexpr float kRowGap = 7.0f;
 constexpr UINT_PTR kTimerTrayAnim = 612;
@@ -69,7 +69,7 @@ void DockTrayPopupWindow::Initialize(HINSTANCE hInst, CompositionHost& host, Gra
     RegisterClassExW(&wc);
 
     m_hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, kTrayPopupClass,
-                             L"MacDockTrayPopup", WS_POPUP, 0, 0, 396, 386, nullptr, nullptr, hInst, this);
+                             L"MacDockTrayPopup", WS_POPUP, 0, 0, 396, 468, nullptr, nullptr, hInst, this);
     if (!m_hwnd) return;
 
     const BOOL enableBackdrop = TRUE;
@@ -91,7 +91,7 @@ void DockTrayPopupWindow::Initialize(HINSTANCE hInst, CompositionHost& host, Gra
     const float gap = 8.0f;
     const float tileW = (kPanelW - 28.0f - gap * 2.0f) / 3.0f;
     const float tileH = 42.0f;
-    const float startY = 258.0f;
+    const float startY = 340.0f;
     for (int i = 0; i < 3; ++i) {
         const float x = 14.0f + static_cast<float>(i) * (tileW + gap);
         m_tiles.push_back({kTiles[i].id, kTiles[i].name, {x, startY, tileW, tileH}});
