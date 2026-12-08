@@ -98,6 +98,13 @@
 - **程序坞顺序**：启动台固定跟在第一个固定应用之后，访达/资源管理器在最左；拖拽插入位置按「固定区 + 穿插的启动台」计算。
 - **涉及文件**：`src/ui/SettingsTabs.h`、`src/ui/SettingsWindow.{h,cpp}`、`src/dock/DockWindow.{h,cpp}`、`src/dock/DockLayout.{h,cpp}`、`src/ui/MenuBarWindow.cpp`、`tests/LayoutTests.cpp`、`README.md`、`README_EN.md`、`changelogs/FORK_CHANGES.md`。
 
+## 10. 补记：台前调度左栏建卡
+
+提交：`095e88f`（本提交补记）
+
+- 该提交实现「显示桌面」在台前调度模式下，为被墙纸藏掉的应用在左侧调度条补卡片；功能细节与两种模式的语义见第 1 节「左侧条建卡」。提交当时未单独更新本文件，本条为事后补记，便于按提交号回溯。
+- **涉及文件**：`src/dock/DockWindow.cpp`、`src/stage/StageManager.{h,cpp}`。
+
 ---
 
 ## 验证方式
