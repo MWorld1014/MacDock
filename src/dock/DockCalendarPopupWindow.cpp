@@ -32,8 +32,8 @@ int DaysInMonthG(int y, int m) {
     return kDays[m - 1];
 }
 
-// 0=周一, 1=周二, ..., 6=周日
-int WeekdayMonFirst(int y, int m, int d) {
+// 0=周日, 1=周一, ..., 6=周六（与通知中心 / 桌面小组件日历保持同一周起始）
+int WeekdaySunFirst(int y, int m, int d) {
     if (m <= 2) {
         m += 12;
         y -= 1;
@@ -42,14 +42,14 @@ int WeekdayMonFirst(int y, int m, int d) {
     const int k = y % 100;
     // Zeller: 0=Sat, 1=Sun, 2=Mon, 3=Tue, 4=Wed, 5=Thu, 6=Fri
     const int h = (d + (13 * (m + 1)) / 5 + k + k / 4 + c / 4 + 5 * c) % 7;
-    return (h + 5) % 7;
+    return (h + 6) % 7;
 }
 
-const wchar_t* WeekdayNameCn(int monFirstIdx) {
+const wchar_t* WeekdayNameCn(int sunFirstIdx) {
     static constexpr const wchar_t* kNames[7] = {
-        L"星期一", L"星期二", L"星期三", L"星期四", L"星期五", L"星期六", L"星期日",
+        L"星期日", L"星期一", L"星期二", L"星期三", L"星期四", L"星期五", L"星期六",
     };
-    return kNames[(monFirstIdx >= 0 && monFirstIdx < 7) ? monFirstIdx : 0];
+    return kNames[(sunFirstIdx >= 0 && sunFirstIdx < 7) ? sunFirstIdx : 0];
 }
 
 }  // namespace
@@ -92,7 +92,7 @@ void DockCalendarPopupWindow::BuildMonthGrid() {
     SYSTEMTIME st{};
     GetLocalTime(&st);
 
-    const int firstDow = WeekdayMonFirst(m_viewYear, m_viewMonth, 1);
+    const int firstDow = WeekdaySunFirst(m_viewYear, m_viewMonth, 1);
     const int daysCur = DaysInMonthG(m_viewYear, m_viewMonth);
 
     int prevY = m_viewYear;
@@ -120,7 +120,7 @@ void DockCalendarPopupWindow::BuildMonthGrid() {
         const int row = i / 7;
         const int col = i % 7;
         c.rc = {gridX + col * cellW + 1.5f, gridY + row * cellH + 1.5f, cellW - 3.0f, cellH - 3.0f};
-        c.isWeekend = (col >= 5);
+        c.isWeekend = (col == 0 || col == 6);
 
         if (i < firstDow) {
             c.year = prevY;
@@ -334,12 +334,13 @@ void DockCalendarPopupWindow::Redraw() {
         drawNavBtn(m_rcNext, L"›", m_hoverNext);
 
         // 2. 星期栏
-        static constexpr const wchar_t* kWk[7] = {L"一", L"二", L"三", L"四", L"五", L"六", L"日"};
+        static constexpr const wchar_t* kWk[7] = {L"日", L"一", L"二", L"三", L"四", L"五", L"六"};
         const float cellW = (kPanelW - 28.0f) / 7.0f;
         for (int col = 0; col < 7; ++col) {
             const D2D1_RECT_F wr{(14.0f + col * cellW) * s, 54.0f * s, (14.0f + (col + 1) * cellW) * s, 74.0f * s};
             if (m_weekFmt) {
-                ctx->DrawTextW(kWk[col], 1, m_weekFmt.get(), wr, (col >= 5) ? festB.get() : subB.get());
+                ctx->DrawTextW(kWk[col], 1, m_weekFmt.get(), wr,
+                               (col == 0 || col == 6) ? festB.get() : subB.get());
             }
         }
         ctx->DrawLine(D2D1::Point2F(14.0f * s, 75.0f * s), D2D1::Point2F((kPanelW - 14.0f) * s, 75.0f * s),
@@ -386,7 +387,7 @@ void DockCalendarPopupWindow::Redraw() {
         ctx->FillRoundedRectangle(D2D1::RoundedRect(footRc, 14.0f * s, 14.0f * s), cardBg.get());
 
         const auto selLunar = lunar_calendar::SolarToLunar(m_selYear, m_selMonth, m_selDay);
-        const int selDow = WeekdayMonFirst(m_selYear, m_selMonth, m_selDay);
+        const int selDow = WeekdaySunFirst(m_selYear, m_selMonth, m_selDay);
         if (m_titleFmt) {
             const std::wstring line1 =
                 L"农历" + selLunar.monthName + selLunar.dayName +

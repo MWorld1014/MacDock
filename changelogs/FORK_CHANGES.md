@@ -248,6 +248,19 @@
 
 ---
 
+## 22. 日历三处统一：周日起始 + 今日蓝底白字 + 农历/节日小字
+
+提交：本提交
+
+- **问题**：Dock 日历、通知中心月历、桌面小组件日历三处的周起始与视觉不一致——Dock 日历以周一为起始，同一日期在三个面板里落在不同列；「今天」在通知中心/小组件是红点、在 Dock 是蓝底；后两处没有农历信息。
+- **周日起始**：`DockCalendarPopupWindow.cpp` 的 `WeekdayMonFirst` 改为 `WeekdaySunFirst`（Zeller 结果由 `(h+5)%7` 改为 `(h+6)%7`），星期名与表头改为「日 一 二 三 四 五 六」；周末列判定由 `col>=5` 改为 `col==0 || col==6`（周日与周六同用周末色）。
+- **今日高亮统一**：通知中心与桌面小组件月历的「今天」由红色圆点改为与 Dock 相同的圆角矩形蓝底 + 白字（通知中心用 `accentB`，小组件用 `blueB`）。
+- **农历/节日小字**：两处月历格内新增底行小字，复用既有 `src/ui/LunarCalendarLogic.h` 的 `SolarToLunar`——`cellLabel` 优先显示节日/节气，初一显示农历月名，其余显示农历日；节日用红色，其余用次要色，今日格内为白字。新增文本格式 `calDayFmt`/`lunarFmt`（小组件）与 `m_calDayFmt`/`m_lunarFmt`（通知中心）。
+- **涉及文件**：`src/dock/DockCalendarPopupWindow.cpp`、`src/ui/NotificationCenterWindow.{h,cpp}`、`src/ui/DesktopWidgetsWindow.{h,cpp}`。
+- **验证**：Release 编译通过；`build/Release/LayoutTests.exe` 全部通过。月历视觉（列位置、农历小字、今日蓝底）需真机打开 Dock 日历、通知中心月历与桌面日历组件对照。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。
