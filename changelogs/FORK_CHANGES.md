@@ -228,7 +228,8 @@
 - **自适应渲染**：以「中尺寸设计稿」为基准画布，把各组件前景内容等比缩放到当前窗口并居中绘制（medium 缩放比恒为 1，绘制与原来完全一致），保证 small 紧凑、large 更宽松且不裁切/不溢出；卡片底色、天气天空等整卡背景仍按实际窗口尺寸绘制。
 - **设置页**：「桌面与小组件」新增「小组件尺寸规格」三段（小尺寸(紧凑)/中尺寸(标准)/大尺寸(详尽)，默认中尺寸）；语义为全局规格，切换后把该档同步写入所有已启用 `widgets[].size` 并即时生效，与 4.0.5「规格」文案一致。
 - **跨屏坐标记忆**：保持 config x/y 绝对坐标（含 anchor+margin），未新增 monitorId；尺寸调整只重算宽高，锚点与边距不变，故不会跨屏位置漂移。
-- **涉及文件**：`src/app/Config.{h,cpp}`、`src/ui/WidgetLayoutLogic.h`、`src/ui/DesktopWidgetsWindow.{h,cpp}`、`src/ui/SettingsWindow.cpp`、`tests/LayoutTests.cpp`。
+- **DockWindow 接线**：`WidgetsChanged` 字段比较加入 `size`（设置页全局规格切换即可置 kSuiteWidgets 并即时重排窗口）；`m_desktopWidgets.Initialize` 回调列表末尾接入 `onWidgetSizeChanged`（按 id 及其堆叠组写回 `widgets[].size`，SaveConfigSync + SyncConfig，窗口已原地调整故不整体重建），使单组件右键切换即时持久化。
+- **涉及文件**：`src/app/Config.{h,cpp}`、`src/ui/WidgetLayoutLogic.h`、`src/ui/DesktopWidgetsWindow.{h,cpp}`、`src/ui/SettingsWindow.cpp`、`src/dock/DockWindow.cpp`、`tests/LayoutTests.cpp`。
 - **验证**：`build.ps1 -Config Release` 编译通过，`LayoutTests` 全部通过（新增 `TestBatch3WidgetSizes` 覆盖 12 类×3 档逐项比对、非法值归一、三档尺寸下吸附/夹紧合法范围）。视觉与逐档交互命中需真机复核。
 
 ---
