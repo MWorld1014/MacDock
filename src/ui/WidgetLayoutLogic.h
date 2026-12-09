@@ -35,20 +35,47 @@ struct SnapResult {
     float guideY = -1.0f;
 };
 
-// 全系桌面小组件统一标准宽度 (280 DIP)，高度随内容自适应，保证右侧/多列叠放时左右边缘严丝合缝对齐
-inline WidgetSizeDip DimensionsForType(const std::wstring& type) {
-    if (type == L"clock") return {kStandardWidgetWidthDip, 134.0f};
-    if (type == L"weather") return {kStandardWidgetWidthDip, 158.0f};
-    if (type == L"calendar") return {kStandardWidgetWidthDip, 214.0f};
-    if (type == L"sysmon") return {kStandardWidgetWidthDip, 152.0f};
-    if (type == L"note") return {kStandardWidgetWidthDip, 174.0f};
-    if (type == L"battery") return {kStandardWidgetWidthDip, 118.0f};
-    if (type == L"music") return {kStandardWidgetWidthDip, 144.0f};
-    if (type == L"pomodoro") return {kStandardWidgetWidthDip, 156.0f};
-    if (type == L"ai") return {kStandardWidgetWidthDip, 184.0f};
-    if (type == L"docs") return {kStandardWidgetWidthDip, 236.0f};
-    if (type == L"clipboard") return {kStandardWidgetWidthDip, 312.0f};
-    if (type == L"aviation") return {348.0f, 366.0f};
+// 桌面小组件三档尺寸规格归一化：仅接受 "small" | "medium" | "large"，其余（含空值/旧配置缺失）一律回退 "medium"
+inline std::wstring NormalizeWidgetSize(const std::wstring& size) {
+    if (size == L"small" || size == L"medium" || size == L"large") return size;
+    return L"medium";
+}
+
+// 桌面小组件三档尺寸表（width x height，内容尺寸 DIP）。
+// 数据来源：MacDock 4.0.5 隔离运行 EnumWindows 实测窗口内容尺寸（已扣除 12px 阴影边距），
+// 见 ai/tmp/batch3_widget_sizes.md；medium 一列与原 DimensionsForType 完全一致（即现有默认尺寸就是 4.0.5 中尺寸）。
+struct WidgetSizeRow {
+    const wchar_t* type;
+    float smallW, smallH;
+    float mediumW, mediumH;
+    float largeW, largeH;
+};
+
+// 全系桌面小组件标准宽度 (280 DIP) 为中尺寸基准；按 size 档位返回 small/medium/large 实测尺寸。
+inline WidgetSizeDip DimensionsForType(const std::wstring& type, const std::wstring& size = L"medium") {
+    static const WidgetSizeRow kSizeTable[] = {
+        {L"clock",     156.0f, 156.0f, 280.0f, 134.0f, 348.0f, 224.0f},
+        {L"weather",   156.0f, 156.0f, 280.0f, 158.0f, 348.0f, 268.0f},
+        {L"ai",        156.0f, 156.0f, 280.0f, 184.0f, 348.0f, 294.0f},
+        {L"docs",      188.0f, 188.0f, 280.0f, 236.0f, 348.0f, 344.0f},
+        {L"clipboard", 196.0f, 216.0f, 280.0f, 312.0f, 348.0f, 412.0f},
+        {L"calendar",  168.0f, 174.0f, 280.0f, 214.0f, 348.0f, 288.0f},
+        {L"sysmon",    156.0f, 156.0f, 280.0f, 152.0f, 348.0f, 236.0f},
+        {L"note",      156.0f, 156.0f, 280.0f, 174.0f, 348.0f, 296.0f},
+        {L"battery",   156.0f, 156.0f, 280.0f, 118.0f, 348.0f, 196.0f},
+        {L"music",     156.0f, 156.0f, 280.0f, 144.0f, 348.0f, 226.0f},
+        {L"pomodoro",  156.0f, 156.0f, 280.0f, 156.0f, 348.0f, 224.0f},
+        {L"aviation",  252.0f, 236.0f, 348.0f, 366.0f, 436.0f, 428.0f},
+    };
+    const std::wstring sz = NormalizeWidgetSize(size);
+    for (const auto& row : kSizeTable) {
+        if (type == row.type) {
+            if (sz == L"small") return {row.smallW, row.smallH};
+            if (sz == L"large") return {row.largeW, row.largeH};
+            return {row.mediumW, row.mediumH};
+        }
+    }
+    // 未知类型沿用历史默认（280 宽、148 高）
     return {kStandardWidgetWidthDip, 148.0f};
 }
 

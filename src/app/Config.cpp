@@ -871,6 +871,10 @@ DockConfig DockConfig::LoadOrCreateDefault() {
                 wc.transparent = ReadBoolOr(w, L"transparent", false);
                 wc.stackId = ReadStringOr(w, L"stackId", L"");
                 wc.stackOrder = static_cast<int>(ReadFloatOr(w, L"stackOrder", 0.0f, 0.0f, 99.0f));
+                wc.size = ReadStringOr(w, L"size", L"medium");
+                if (wc.size != L"small" && wc.size != L"medium" && wc.size != L"large") {
+                    wc.size = L"medium";  // 缺失/非法尺寸值统一回退中尺寸，保证旧配置无损迁移
+                }
                 if (!wc.id.empty()) cfg.widgets.push_back(std::move(wc));
             }
         }
@@ -1346,6 +1350,7 @@ bool DockConfig::Save() const {
             o.Insert(L"stackId", JsonValue::CreateStringValue(w.stackId));
             o.Insert(L"stackOrder", JsonValue::CreateNumberValue(w.stackOrder));
         }
+        o.Insert(L"size", JsonValue::CreateStringValue(w.size.empty() ? std::wstring(L"medium") : w.size));
         wArr.Append(o);
     }
     root.Insert(L"widgets", wArr);

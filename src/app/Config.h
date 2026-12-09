@@ -26,6 +26,7 @@ struct WidgetConfig {
     int anchorY = -1;         // 锚点 Y：-1 = 未设置（走 legacy 迁移），0 = 上，1 = 中，2 = 下
     float marginX = 0.0f;     // 锚点 X 边距（DIP，可正可负）
     float marginY = 0.0f;     // 锚点 Y 边距（DIP，可正可负）
+    std::wstring size = L"medium";  // 桌面小组件尺寸规格："small" | "medium" | "large"（批次3 三档尺寸，缺失/非法回退 medium）
 };
 
 struct DesktopBoxConfig {

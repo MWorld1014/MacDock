@@ -180,7 +180,7 @@ constexpr int kCtrlWidgetAviation = 395;
 constexpr int kCtrlLaunchpadHideNames = 396;
 constexpr int kCtrlMbShowExternalDrive = 397;
 constexpr int kCtrlWidgetTransparent = 398;
-
+constexpr int kCtrlWidgetSizeSpec = 430;  // 批次3：小组件三档尺寸全局规格（小/中/大）
 // Action buttons
 constexpr int kCtrlOpenControlCenter = 401;
 constexpr int kCtrlOpenNotifCenter = 402;
@@ -1881,6 +1881,13 @@ void SettingsWindow::BuildLayout() {
         y += 22.0f;
         endCard(c0);
 
+        // 批次3：小组件尺寸规格——全局三档规格，切换即同步应用到所有已启用小组件并即时生效
+        addSection(L"小组件尺寸规格");
+        float sizeCard = beginCard();
+        addSegments(kCtrlWidgetSizeSpec, {L"小尺寸（紧凑）", L"中尺寸（标准）", L"大尺寸（详尽）"});
+        addSubLabel(L"全局规格：切换后同步应用到所有已启用小组件，逐个小组件也可在桌面右键单独切换");
+        endCard(sizeCard);
+
         addSingleAction(kCtrlChooseDocFolder, L"选择「文档映射小组件」绑定的目标文件夹…", true);
 
         addActionPair(kCtrlStackAllWidgets, L"⧉ 一键合并堆叠已启用组件", false,
@@ -3297,6 +3304,17 @@ int SettingsWindow::GetSegmentSelected(int id) const {
         if (m_config.musicSizeMode == L"wide") return 2;
         return 1;
     }
+    if (id == kCtrlWidgetSizeSpec) {
+        // 以第一个已启用小组件的当前档位作为全局规格的显示值（默认中尺寸）
+        for (const auto& w : m_config.widgets) {
+            if (!w.enabled) continue;
+            const std::wstring s = widget_layout::NormalizeWidgetSize(w.size);
+            if (s == L"small") return 0;
+            if (s == L"large") return 2;
+            return 1;
+        }
+        return 1;
+    }
     if (id == kCtrlEmailAccountSel) return m_selectedEmailIdx;
     if (id == kCtrlAiProviderSel) return m_selectedAiIdx;
     if (id == kCtrlAiUnitSel) {
@@ -3388,6 +3406,13 @@ void SettingsWindow::SelectSegment(int id, int segIndex) {
     } else if (id == kCtrlMusicSize) {
         static const wchar_t* kSz[] = {L"compact", L"standard", L"wide"};
         m_config.musicSizeMode = kSz[std::clamp(segIndex, 0, 2)];
+    } else if (id == kCtrlWidgetSizeSpec) {
+        // 全局规格：把所选档位同步写入所有已启用小组件的 size，触发 onConfigChanged 后即时重排窗口
+        static const wchar_t* kWidgetDims[] = {L"small", L"medium", L"large"};
+        const std::wstring ns = kWidgetDims[std::clamp(segIndex, 0, 2)];
+        for (auto& w : m_config.widgets) {
+            if (w.enabled) w.size = ns;
+        }
     } else if (id == kCtrlDockTheme) {
         static const wchar_t* kThemes[] = {L"sequoia_glass", L"lume_liquid", L"obsidian_noir",
                                            L"pearl_frost", L"aurora_neon", L"minimal_float"};
