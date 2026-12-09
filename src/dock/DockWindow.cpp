@@ -218,7 +218,8 @@ bool WidgetsChanged(const std::vector<WidgetConfig>& a, const std::vector<Widget
     for (size_t i = 0; i < a.size(); ++i) {
         if (a[i].id != b[i].id || a[i].type != b[i].type || a[i].enabled != b[i].enabled ||
             a[i].transparent != b[i].transparent || a[i].stackId != b[i].stackId ||
-            a[i].stackOrder != b[i].stackOrder || std::fabs(a[i].x - b[i].x) > 1.0f ||
+            a[i].stackOrder != b[i].stackOrder || a[i].size != b[i].size ||
+            std::fabs(a[i].x - b[i].x) > 1.0f ||
             std::fabs(a[i].y - b[i].y) > 1.0f) {
             return true;
         }
@@ -1253,6 +1254,24 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
             }
             SaveConfigSync(m_config);
             ApplySuiteModules(kSuiteWidgets);
+            m_settings.SyncConfig(m_config);
+        },
+        // 批次3：桌面右键单组件切换尺寸档位后持久化（按 id 及其堆叠组同步写入 widgets[].size）；
+        // 窗口本身已由 DesktopWidgetsWindow 原地调整并重绘，这里只需保存配置并同步设置页，不整体重建。
+        [this](const std::wstring& id, const std::wstring& size) {
+            std::wstring stackId;
+            for (const auto& w : m_config.widgets) {
+                if (w.id == id) {
+                    stackId = w.stackId;
+                    break;
+                }
+            }
+            for (auto& w : m_config.widgets) {
+                if (w.id == id || (!stackId.empty() && w.stackId == stackId)) {
+                    w.size = size;
+                }
+            }
+            SaveConfigSync(m_config);
             m_settings.SyncConfig(m_config);
         },
     }, &m_clipboardService);

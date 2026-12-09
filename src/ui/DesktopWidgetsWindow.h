@@ -52,6 +52,8 @@ public:
         std::function<void()> onBatteryPowerSaverToggled;
         std::function<void(const std::wstring& newCity)> onWeatherCityChanged;
         std::function<void(const std::wstring& id, bool toggleGlobal)> onToggleTransparent;
+        // 批次3：桌面右键切换单个小组件尺寸档位（small/medium/large）后回调，供上层同步持久化 widgets[].size
+        std::function<void(const std::wstring& id, const std::wstring& size)> onWidgetSizeChanged;
     };
 
     DesktopWidgetsWindow() = default;
@@ -196,6 +198,8 @@ private:
     void CreateInstance(const std::vector<WidgetConfig>& groupMembers);
     void UpdateAnchorFromPosition(WidgetInstance& w, float xDip, float yDip);
     void RedrawWidget(WidgetInstance& w);
+    // 批次3：原地切换单个小组件尺寸档位（以窗口左上角为锚，仅调整尺寸并重绘，不重建、不改变位置）
+    void ApplyWidgetSize(WidgetInstance& w, const std::wstring& size);
     bool IsInstanceTransparent(const WidgetInstance& w) const;
     void ComputeCardBlurAndAlpha(const WidgetInstance& w, float& outBlurDip, float& outCardAlpha) const;
 

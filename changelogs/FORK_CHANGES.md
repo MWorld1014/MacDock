@@ -259,6 +259,21 @@
 - **涉及文件**：`src/ui/WallpaperLuma.h`、`src/ui/DesktopWidgetsWindow.{h,cpp}`、`src/ui/DesktopBoxesWindow.{h,cpp}`、`src/shell/WallpaperManager.{h,cpp}`、`src/dock/DockWindow.{h,cpp}`、`tests/LayoutTests.cpp`。
 - **验证**：Release 编译通过，`LayoutTests` 1/1 Passed（新增网格取色、亮/暗判色、深色着色叠亮壁纸、负坐标副屏归一化用例）。真机：临时亮色壁纸下透明航空组件文字自动转深色、可读；恢复暗色壁纸后保持白字；配置与壁纸已还原。
 
+## 23. 借鉴 4.0.5：桌面小组件三档尺寸（小/中/大）+ 右键切换 + 设置规格
+
+提交：本提交
+
+- **尺寸实测来源**：MacDock 4.0.5 无源码，隔离运行（`MACDOCK_DATA_DIR`）启用全部 12 类组件后 `EnumWindows` 抓取 `MacDockDesktopWidgetItem` 窗口矩形，扣除 12px 四周阴影边距得到的内容尺寸表见 `ai/tmp/batch3_widget_sizes.md`（原始外框：`batch3_widget_sizes_small_medium.txt` / `batch3_widget_sizes_raw.txt`）。medium 一列与原 `DimensionsForType` 完全一致，即现有默认尺寸就是 4.0.5 中尺寸；small/large 按实测表新增。
+- **配置**：`WidgetConfig` 新增 `size`（`small`/`medium`/`large`，默认 `medium`）。加载 `widgets[]` 时读取 `size`，缺失/非法值回退 `medium`，其余字段无损保留；保存时始终写出 `size`。
+- **布局**：`DimensionsForType(type, size = L"medium")` 增加尺寸参数并返回三档实测尺寸（默认 medium 保持既有调用零改动）；新增纯函数 `NormalizeWidgetSize`（非法→medium）便于测试。拖动磁吸/边界夹紧算法不变，尺寸变化后传新 w/h 即可。
+- **窗口与交互**：每个小组件窗口按自身 `size` 创建；桌面右键任意单个小组件弹出原生菜单，新增「小尺寸·紧凑方卡 / 中尺寸·标准宽卡 / 大尺寸·详尽面板」三项，当前档位打勾；选择后更新该组件 `size`、原地以窗口左上角为锚调整窗口尺寸并重绘（不重建、不改位置）。原有右键菜单/拖拽/层级锁定/堆叠等交互全部保留。
+- **自适应渲染**：以「中尺寸设计稿」为基准画布，把各组件前景内容等比缩放到当前窗口并居中绘制（medium 缩放比恒为 1，绘制与原来完全一致），保证 small 紧凑、large 更宽松且不裁切/不溢出；卡片底色、天气天空等整卡背景仍按实际窗口尺寸绘制。
+- **设置页**：「桌面与小组件」新增「小组件尺寸规格」三段（小尺寸(紧凑)/中尺寸(标准)/大尺寸(详尽)，默认中尺寸）；语义为全局规格，切换后把该档同步写入所有已启用 `widgets[].size` 并即时生效，与 4.0.5「规格」文案一致。
+- **跨屏坐标记忆**：保持 config x/y 绝对坐标（含 anchor+margin），未新增 monitorId；尺寸调整只重算宽高，锚点与边距不变，故不会跨屏位置漂移。
+- **DockWindow 接线**：`WidgetsChanged` 字段比较加入 `size`（设置页全局规格切换即可置 kSuiteWidgets 并即时重排窗口）；`m_desktopWidgets.Initialize` 回调列表末尾接入 `onWidgetSizeChanged`（按 id 及其堆叠组写回 `widgets[].size`，SaveConfigSync + SyncConfig，窗口已原地调整故不整体重建），使单组件右键切换即时持久化。
+- **涉及文件**：`src/app/Config.{h,cpp}`、`src/ui/WidgetLayoutLogic.h`、`src/ui/DesktopWidgetsWindow.{h,cpp}`、`src/ui/SettingsWindow.cpp`、`src/dock/DockWindow.cpp`、`tests/LayoutTests.cpp`。
+- **验证**：`build.ps1 -Config Release` 编译通过，`LayoutTests` 全部通过（新增 `TestBatch3WidgetSizes` 覆盖 12 类×3 档逐项比对、非法值归一、三档尺寸下吸附/夹紧合法范围）。视觉与逐档交互命中需真机复核。
+
 ---
 
 ## 验证方式

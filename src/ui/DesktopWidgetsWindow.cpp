@@ -29,8 +29,8 @@ constexpr float kClipRowHeightDip = 44.0f;
 constexpr UINT_PTR kTimerWidgetTick = 301;
 constexpr UINT_PTR kTimerNoteCaret = 302;
 
-void WidgetDimensions(const std::wstring& type, float& outW, float& outH) {
-    const auto dim = widget_layout::DimensionsForType(type);
+void WidgetDimensions(const std::wstring& type, const std::wstring& size, float& outW, float& outH) {
+    const auto dim = widget_layout::DimensionsForType(type, size);
     outW = dim.width;
     outH = dim.height;
 }
@@ -992,7 +992,7 @@ void DesktopWidgetsWindow::SwitchStackMember(WidgetInstance& w, int nextIdx) {
     const float prevW = w.widthDip;
     const float prevH = w.heightDip;
     w.cfg = w.members[w.activeMember];
-    WidgetDimensions(w.cfg.type, w.widthDip, w.heightDip);
+    WidgetDimensions(w.cfg.type, w.cfg.size, w.widthDip, w.heightDip);
     if (w.cfg.type == L"docs") {
         RefreshDocsWidgetEntries(w, false);
     } else if (w.cfg.type == L"pomodoro") {
@@ -1070,6 +1070,43 @@ void DesktopWidgetsWindow::UpdateAnchorFromPosition(WidgetInstance& w, float xDi
     }
 }
 
+void DesktopWidgetsWindow::ApplyWidgetSize(WidgetInstance& w, const std::wstring& size) {
+    if (!w.hwnd) return;
+    const std::wstring norm = widget_layout::NormalizeWidgetSize(size);
+    if (norm == widget_layout::NormalizeWidgetSize(w.cfg.size)) return;
+
+    // 更新当前实例与其堆叠成员的目标档位（堆叠组内保持一致）
+    w.cfg.size = norm;
+    for (auto& m : w.members) m.size = norm;
+
+    // 重新计算内容尺寸（三档实测尺寸），不改 config x/y 语义
+    WidgetDimensions(w.cfg.type, norm, w.widthDip, w.heightDip);
+
+    float blurDip = 26.0f;
+    float cardAlpha = 0.24f;
+    ComputeCardBlurAndAlpha(w, blurDip, cardAlpha);
+    w.glass.ConfigureCard(w.widthDip, w.heightDip, kShadowPad, 24.0f, m_dpiScale, m_theme, blurDip, cardAlpha,
+                          true);
+
+    // 以窗口左上角（含 12px 阴影边距）为锚原地调整大小，位置保持不变；
+    // 内容原点 = 窗口左上 + 阴影边距，因此 cfg.x/y 在左上角锚定下保持稳定，不会跨屏漂移。
+    RECT wr{};
+    GetWindowRect(w.hwnd, &wr);
+    SetWindowPos(w.hwnd, nullptr, wr.left, wr.top, w.glass.WindowWidthPx(), w.glass.WindowHeightPx(),
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+
+    const int padPx = static_cast<int>(w.glass.ShadowPadPx());
+    w.cfg.x = static_cast<float>(wr.left - m_monLeftPx + padPx) / m_dpiScale;
+    w.cfg.y = static_cast<float>(wr.top - m_monTopPx + padPx) / m_dpiScale;
+    for (auto& m : w.members) {
+        m.x = w.cfg.x;
+        m.y = w.cfg.y;
+    }
+
+    RedrawWidget(w);
+    if (m_callbacks.onWidgetSizeChanged) m_callbacks.onWidgetSizeChanged(w.cfg.id, norm);
+}
+
 void DesktopWidgetsWindow::CreateInstance(const std::vector<WidgetConfig>& groupMembers) {
     if (!m_hInst || !m_host || !m_gfx || groupMembers.empty()) return;
     auto inst = std::make_unique<WidgetInstance>();
@@ -1077,7 +1114,7 @@ void DesktopWidgetsWindow::CreateInstance(const std::vector<WidgetConfig>& group
     inst->members = groupMembers;
     inst->activeMember = 0;
     inst->cfg = groupMembers.front();
-    WidgetDimensions(inst->cfg.type, inst->widthDip, inst->heightDip);
+    WidgetDimensions(inst->cfg.type, inst->cfg.size, inst->widthDip, inst->heightDip);
     if (inst->cfg.type == L"pomodoro") {
         LoadPomodoroState(*inst);
     } else if (inst->cfg.type == L"aviation" && m_aviation.sampleCount == 0) {
@@ -1298,6 +1335,16 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
     const float rPx = std::round(24.0f * s);
     const float rightSafeDip = (w.members.size() > 1) ? 16.0f : 14.0f;
 
+    // 批次3：三档尺寸自适应。以「中尺寸设计稿」为基准画布，将内容等比缩放到当前窗口并居中，
+    // 保证 small 紧凑、large 更宽松且绝不裁切/溢出；medium（designW/H == 实际尺寸）时缩放比恒为 1，绘制与原来完全一致。
+    const widget_layout::WidgetSizeDip designDim = widget_layout::DimensionsForType(w.cfg.type);
+    const float designW = designDim.width;
+    const float designH = designDim.height;
+    const float contentK =
+        std::min(wPx / std::max(1.0f, designW * s), hPx / std::max(1.0f, designH * s));
+    const float contentOffX = (wPx - designW * s * contentK) * 0.5f;
+    const float contentOffY = (hPx - designH * s * contentK) * 0.5f;
+
     SYSTEMTIME now{};
     GetLocalTime(&now);
     static const wchar_t* kDays[] = {L"周日", L"周一", L"周二", L"周三", L"周四", L"周五", L"周六"};
@@ -1335,6 +1382,17 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
 
     w.glass.DrawForeground([&](ID2D1DeviceContext* ctx) {
         ctx->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        // 记录底座变换（CompositionHost 会设置脏矩形偏移），卡片底色/天气天空等整卡背景先用它绘制，
+        // 之后再切到「等比缩放 + 居中」的内容变换上绘制各组件前景，最后恢复底座变换画堆叠指示点。
+        D2D1_MATRIX_3X2_F baseXf{};
+        ctx->GetTransform(&baseXf);
+        bool contentScaled = false;
+        auto beginContent = [&]() {
+            if (contentScaled) return;
+            ctx->SetTransform(D2D1::Matrix3x2F::Scale(contentK, contentK) *
+                              D2D1::Matrix3x2F::Translation(contentOffX, contentOffY) * baseXf);
+            contentScaled = true;
+        };
 
         winrt::com_ptr<ID2D1SolidColorBrush> outerB, innerB, textB, subB, trackB, blueB, greenB, sunB,
             amberTextB, cloudB, rainB, redB, pinkB, whiteB, warmTint, pillBg;
@@ -1386,6 +1444,7 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
         }
 
         if (w.cfg.type == L"clock") {
+            beginContent();
             // 全新 macOS Sonoma / Apple Watch 质感表盘时钟：
             const float cx = 62.0f * s;
             const float cy = 67.0f * s;
@@ -1468,16 +1527,16 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
 
             if (w.smallFmt) {
                 ctx->DrawTextW(secBuf, static_cast<UINT32>(wcslen(secBuf)), w.smallFmt.get(),
-                               D2D1::RectF(118.0f * s, 21.0f * s, (w.widthDip - rightSafeDip) * s, 37.0f * s),
+                               D2D1::RectF(118.0f * s, 21.0f * s, (designW - rightSafeDip) * s, 37.0f * s),
                                subB.get());
             }
             if (w.bigFmt) {
                 ctx->DrawTextW(timeBuf, static_cast<UINT32>(wcslen(timeBuf)), w.bigFmt.get(),
-                               D2D1::RectF(116.0f * s, 38.0f * s, (w.widthDip - rightSafeDip) * s, 82.0f * s),
+                               D2D1::RectF(116.0f * s, 38.0f * s, (designW - rightSafeDip) * s, 82.0f * s),
                                textB.get());
             }
             const D2D1_RECT_F dpRc =
-                D2D1::RectF(116.0f * s, 88.0f * s, (w.widthDip - rightSafeDip - 2.0f) * s, 112.0f * s);
+                D2D1::RectF(116.0f * s, 88.0f * s, (designW - rightSafeDip - 2.0f) * s, 112.0f * s);
             ctx->FillRoundedRectangle(D2D1::RoundedRect(dpRc, 8.0f * s, 8.0f * s), datePillB.get());
             if (w.smallFmt) {
                 ctx->DrawTextW(dateBuf, static_cast<UINT32>(wcslen(dateBuf)), w.smallFmt.get(),
@@ -1564,6 +1623,7 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
                 }
             }
 
+beginContent();
             // 透明（纯壁纸底）小组件按自身所在屏幕区域的壁纸亮度决定文字明暗；不透明卡片维持白字。
             bool adaptiveLightText = m_theme.dark;
             bool adaptiveSampled = false;
@@ -1612,7 +1672,7 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
                                                     : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.72f),
                                        wEditBgB.put());
 
-            const float contentR = w.widthDip - rightSafeDip;
+            const float contentR = designW - rightSafeDip;
 
             // ---- 顶栏：城市名 + 定位图标（或内联搜索框） ----
             if (w.editingWeatherCity) {
@@ -1735,7 +1795,8 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
                                wTextB.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
             }
         } else if (w.cfg.type == L"calendar") {
-            const float calR = w.widthDip - rightSafeDip;
+            beginContent();
+            const float calR = designW - rightSafeDip;
             wchar_t ymBuf[32]{};
             swprintf_s(ymBuf, L"%d年 %d月", w.calYear, w.calMonth);
             if (w.titleFmt) {
@@ -1749,7 +1810,7 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
                                D2D1::RectF((calR - 24.0f) * s, 12.0f * s, calR * s, 34.0f * s), textB.get());
             }
             static const wchar_t* kWk[] = {L"日", L"一", L"二", L"三", L"四", L"五", L"六"};
-            const float colW = (w.widthDip - 30.0f) / 7.0f;
+            const float colW = (designW - 30.0f) / 7.0f;
             for (int c = 0; c < 7; ++c) {
                 if (w.centerFmt) {
                     ctx->DrawTextW(kWk[c], 1, w.centerFmt.get(),
@@ -1781,20 +1842,21 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
                 }
             }
         } else if (w.cfg.type == L"sysmon") {
+            beginContent();
             if (w.titleFmt) {
                 ctx->DrawTextW(L"系统资源监控", 6, w.titleFmt.get(),
-                               D2D1::RectF(18.0f * s, 14.0f * s, (w.widthDip - rightSafeDip) * s, 34.0f * s),
+                               D2D1::RectF(18.0f * s, 14.0f * s, (designW - rightSafeDip) * s, 34.0f * s),
                                textB.get());
             }
             auto drawBar = [&](float yDip, const std::wstring& label, float pct, ID2D1SolidColorBrush* fillB) {
                 if (w.smallFmt) {
                     ctx->DrawTextW(label.c_str(), static_cast<UINT32>(label.size()), w.smallFmt.get(),
-                                   D2D1::RectF(18.0f * s, yDip * s, (w.widthDip - rightSafeDip) * s,
+                                   D2D1::RectF(18.0f * s, yDip * s, (designW - rightSafeDip) * s,
                                                (yDip + 16.0f) * s),
                                    textB.get());
                 }
                 const float bx0 = 18.0f * s;
-                const float bx1 = (w.widthDip - rightSafeDip - 4.0f) * s;
+                const float bx1 = (designW - rightSafeDip - 4.0f) * s;
                 const float by = (yDip + 19.0f) * s;
                 const float bh = 7.0f * s;
                 ctx->FillRoundedRectangle(
@@ -1811,6 +1873,7 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
             drawBar(44.0f, cpuLbl, m_metrics.cpuPercent, blueB.get());
             drawBar(86.0f, ramLbl, m_metrics.ramPercent, greenB.get());
         } else if (w.cfg.type == L"battery") {
+            beginContent();
             ID2D1SolidColorBrush* ringFillB =
                 m_battery.powerSaver
                     ? sunB.get()
@@ -1826,7 +1889,7 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
 
             // 右上角省电模式同步交互胶囊（点击可直接一键切换系统省电模式，并与菜单栏/控制中心实时同步）
             const float psBtnW = 62.0f;
-            const float psBtnR = w.widthDip - rightSafeDip - 2.0f;
+            const float psBtnR = designW - rightSafeDip - 2.0f;
             const float psBtnL = psBtnR - psBtnW;
             const D2D1_RECT_F psRc = D2D1::RectF(psBtnL * s, 23.0f * s, psBtnR * s, 45.0f * s);
             ctx->FillRoundedRectangle(D2D1::RoundedRect(psRc, 11.0f * s, 11.0f * s),
@@ -1848,7 +1911,7 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
             if (w.smallFmt) {
                 const std::wstring sum = SystemAudio::FormatBatteryTimeSummary(m_battery);
                 ctx->DrawTextW(sum.c_str(), static_cast<UINT32>(sum.size()), w.smallFmt.get(),
-                               D2D1::RectF(104.0f * s, 54.0f * s, (w.widthDip - rightSafeDip) * s, 76.0f * s),
+                               D2D1::RectF(104.0f * s, 54.0f * s, (designW - rightSafeDip) * s, 76.0f * s),
                                m_battery.powerSaver ? amberTextB.get()
                                                     : (m_battery.charging ? greenB.get() : textB.get()));
                 wchar_t sub[64]{};
@@ -1864,10 +1927,11 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
                     wcscpy_s(sub, L"点击右上角可一键开启省电模式");
                 }
                 ctx->DrawTextW(sub, static_cast<UINT32>(wcslen(sub)), w.smallFmt.get(),
-                               D2D1::RectF(104.0f * s, 82.0f * s, (w.widthDip - rightSafeDip) * s, 104.0f * s),
+                               D2D1::RectF(104.0f * s, 82.0f * s, (designW - rightSafeDip) * s, 104.0f * s),
                                subB.get());
             }
         } else if (w.cfg.type == L"music") {
+            beginContent();
             ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(46.0f * s, 50.0f * s), 26.0f * s, 26.0f * s),
                              pinkB.get());
             ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(46.0f * s, 50.0f * s), 7.5f * s, 7.5f * s),
@@ -1881,17 +1945,17 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
                     : (m_mediaSnap.hasSession ? m_mediaSnap.artist : L"点击封面调起网易云或播放器");
             if (w.titleFmt) {
                 ctx->DrawTextW(title.c_str(), static_cast<UINT32>(title.size()), w.titleFmt.get(),
-                               D2D1::RectF(82.0f * s, 22.0f * s, (w.widthDip - rightSafeDip) * s, 44.0f * s),
+                               D2D1::RectF(82.0f * s, 22.0f * s, (designW - rightSafeDip) * s, 44.0f * s),
                                textB.get());
             }
             if (w.smallFmt) {
                 ctx->DrawTextW(lyr.c_str(), static_cast<UINT32>(lyr.size()), w.smallFmt.get(),
-                               D2D1::RectF(82.0f * s, 48.0f * s, (w.widthDip - rightSafeDip) * s, 74.0f * s),
+                               D2D1::RectF(82.0f * s, 48.0f * s, (designW - rightSafeDip) * s, 74.0f * s),
                                m_mediaSnap.hasSyncedLyrics ? pinkB.get() : subB.get());
             }
 
             const float barL = 18.0f;
-            const float barR = w.widthDip - rightSafeDip - 2.0f;
+            const float barR = designW - rightSafeDip - 2.0f;
             const float barCx = (barL + barR) * 0.5f;
             const float btnStep = (barR - barL) * 0.27f;
             ctx->FillRoundedRectangle(
@@ -1907,6 +1971,7 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
             }
             MacIcons::DrawMediaNext(ctx, (barCx + btnStep) * s, 114.0f * s, 14.5f * s, textB.get());
         } else if (w.cfg.type == L"pomodoro") {
+            beginContent();
             SyncPomodoroFromClock(w);
             const float totalSec = w.pomoBreakMode ? (5.0f * 60.0f) : (25.0f * 60.0f);
             const float ratio = std::clamp(static_cast<float>(w.pomoRemainSec) / totalSec, 0.0f, 1.0f);
@@ -1918,7 +1983,7 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
                 ctx->DrawTextW(mmss, static_cast<UINT32>(wcslen(mmss)), w.centerFmt.get(),
                                D2D1::RectF(18.0f * s, 59.0f * s, 94.0f * s, 83.0f * s), textB.get());
             }
-            const float pomoR = w.widthDip - rightSafeDip;
+            const float pomoR = designW - rightSafeDip;
             if (w.titleFmt) {
                 const wchar_t* ph =
                     w.pomoBreakMode
@@ -1945,8 +2010,9 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
                                subB.get());
             }
         } else if (w.cfg.type == L"ai") {
+            beginContent();
             // 组件 9：桌面 AI 用量额度监控（单组件同时展示 3 个 AI 服务额度，支持翻页与设置直达）
-            const float aiR = w.widthDip - rightSafeDip - 2.0f;
+            const float aiR = designW - rightSafeDip - 2.0f;
             if (w.titleFmt) {
                 const wchar_t* hdr = L"🤖 AI 额度管家";
                 ctx->DrawTextW(hdr, static_cast<UINT32>(wcslen(hdr)), w.titleFmt.get(),
@@ -2011,8 +2077,9 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
                     D2D1::RoundedRect(D2D1::RectF(bx0, by, bx0 + fw, by + 5.5f * s), 2.7f * s, 2.7f * s), fb);
             }
         } else if (w.cfg.type == L"docs") {
+            beginContent();
             // 组件 10：macOS Sonoma 风格文档目录映射小组件
-            const float docsR = w.widthDip - rightSafeDip;
+            const float docsR = designW - rightSafeDip;
             const std::wstring mappedDir = EffectiveDocFolderPath();
             std::wstring dirLeaf = std::filesystem::path(mappedDir).filename().wstring();
             if (dirLeaf.empty()) dirLeaf = L"文档";
@@ -2049,22 +2116,22 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
             }
 
             const float listTopDip = 38.0f;
-            const float listBotDip = w.heightDip - 10.0f;
+            const float listBotDip = designH - 10.0f;
             const float viewHDip = std::max(36.0f, listBotDip - listTopDip);
             w.docMaxScrollDip =
                 std::max(0.0f, static_cast<float>(w.docEntries.size()) * kDocsRowHeightDip - viewHDip);
             w.docScrollDip = mathx::Clamp(w.docScrollDip, 0.0f, w.docMaxScrollDip);
 
             const D2D1_RECT_F clipRc =
-                D2D1::RectF(10.0f * s, listTopDip * s, (w.widthDip - rightSafeDip + 2.0f) * s, listBotDip * s);
+                D2D1::RectF(10.0f * s, listTopDip * s, (designW - rightSafeDip + 2.0f) * s, listBotDip * s);
             ctx->PushAxisAlignedClip(clipRc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
             if (w.docEntries.empty()) {
                 if (w.bodyFmt) {
                     const wchar_t* emptyHint = L"此映射目录暂无文档\n可直接将桌面文件拖入此处归档，或点击右上「映射」切换目录";
                     ctx->DrawTextW(emptyHint, static_cast<UINT32>(wcslen(emptyHint)), w.bodyFmt.get(),
-                                   D2D1::RectF(18.0f * s, 58.0f * s, (w.widthDip - rightSafeDip - 4.0f) * s,
-                                               (w.heightDip - 16.0f) * s),
+                                   D2D1::RectF(18.0f * s, 58.0f * s, (designW - rightSafeDip - 4.0f) * s,
+                                               (designH - 16.0f) * s),
                                    subB.get());
                 }
             } else {
@@ -2078,7 +2145,7 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
                     auto& de = w.docEntries[i];
                     const bool isHov = (static_cast<int>(i) == w.docHoverIdx);
                     const D2D1_RECT_F rowRc = D2D1::RectF(
-                        12.0f * s, (rowYDip + 1.5f) * s, (w.widthDip - rightSafeDip) * s,
+                        12.0f * s, (rowYDip + 1.5f) * s, (designW - rightSafeDip) * s,
                         (rowYDip + kDocsRowHeightDip - 1.5f) * s);
                     ctx->FillRoundedRectangle(D2D1::RoundedRect(rowRc, 8.5f * s, 8.5f * s),
                                               isHov ? trackB.get() : pillBg.get());
@@ -2105,14 +2172,14 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
                     if (w.smallFmt) {
                         ctx->DrawTextW(de.name.c_str(), static_cast<UINT32>(de.name.size()), w.smallFmt.get(),
                                        D2D1::RectF(46.0f * s, (rowYDip + 3.0f) * s,
-                                                   (w.widthDip - rightSafeDip - 6.0f) * s,
+                                                   (designW - rightSafeDip - 6.0f) * s,
                                                    (rowYDip + 20.0f) * s),
                                        textB.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
                     }
                     if (w.tinyFmt) {
                         ctx->DrawTextW(de.metaText.c_str(), static_cast<UINT32>(de.metaText.size()), w.tinyFmt.get(),
                                        D2D1::RectF(46.0f * s, (rowYDip + 19.0f) * s,
-                                                   (w.widthDip - rightSafeDip - 6.0f) * s,
+                                                   (designW - rightSafeDip - 6.0f) * s,
                                                    (rowYDip + 34.0f) * s),
                                        subB.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
                     }
@@ -2120,6 +2187,7 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
             }
             ctx->PopAxisAlignedClip();
         } else if (w.cfg.type == L"clipboard") {
+            beginContent();
             // 组件 11：macOS 全能分类粘贴板小组件（支持文字 / 链接 / 图片 / 文件 / 视频）
             PruneClipboardThumbCache(w);
             const auto filtered = m_clipboard ? m_clipboard->Items(w.clipCategory)
@@ -2129,12 +2197,12 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
             if (w.titleFmt) {
                 const std::wstring hdr = L"📋 粘贴板 (" + std::to_wstring(totalCnt) + L")";
                 ctx->DrawTextW(hdr.c_str(), static_cast<UINT32>(hdr.size()), w.titleFmt.get(),
-                               D2D1::RectF(14.0f * s, 10.0f * s, (w.widthDip - 74.0f) * s, 32.0f * s),
+                               D2D1::RectF(14.0f * s, 10.0f * s, (designW - 74.0f) * s, 32.0f * s),
                                textB.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
             }
             // 右上「清空」按钮
             const D2D1_RECT_F clrBtn =
-                D2D1::RectF((w.widthDip - rightSafeDip - 46.0f) * s, 11.0f * s, (w.widthDip - rightSafeDip) * s, 31.0f * s);
+                D2D1::RectF((designW - rightSafeDip - 46.0f) * s, 11.0f * s, (designW - rightSafeDip) * s, 31.0f * s);
             ctx->FillRoundedRectangle(D2D1::RoundedRect(clrBtn, 7.0f * s, 7.0f * s), pillBg.get());
             if (w.tinyFmt) {
                 w.tinyFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -2152,7 +2220,7 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
                 clipboard_logic::ClipboardCategory::Video,
             };
             const float tabAreaL = 12.0f;
-            const float tabAreaR = w.widthDip - rightSafeDip;
+            const float tabAreaR = designW - rightSafeDip;
             const float tabGap = 3.0f;
             const float tabW = (tabAreaR - tabAreaL - tabGap * 5.0f) / 6.0f;
             const float tabTop = 36.0f;
@@ -2174,14 +2242,14 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
             }
 
             const float listTopDip = 64.0f;
-            const float listBotDip = w.heightDip - 10.0f;
+            const float listBotDip = designH - 10.0f;
             const float viewHDip = std::max(44.0f, listBotDip - listTopDip);
             w.clipMaxScrollDip =
                 std::max(0.0f, static_cast<float>(filtered.size()) * kClipRowHeightDip - viewHDip);
             w.clipScrollDip = mathx::Clamp(w.clipScrollDip, 0.0f, w.clipMaxScrollDip);
 
             const D2D1_RECT_F clipRc =
-                D2D1::RectF(10.0f * s, listTopDip * s, (w.widthDip - rightSafeDip + 2.0f) * s, listBotDip * s);
+                D2D1::RectF(10.0f * s, listTopDip * s, (designW - rightSafeDip + 2.0f) * s, listBotDip * s);
             ctx->PushAxisAlignedClip(clipRc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
             if (filtered.empty()) {
@@ -2189,8 +2257,8 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
                     const wchar_t* emptyTxt =
                         L"此分类暂无剪贴板记录\n复制文字、链接、截图、文件或视频，或直接拖入文件即可自动分类收录";
                     ctx->DrawTextW(emptyTxt, static_cast<UINT32>(wcslen(emptyTxt)), w.bodyFmt.get(),
-                                   D2D1::RectF(18.0f * s, 94.0f * s, (w.widthDip - rightSafeDip - 6.0f) * s,
-                                               (w.heightDip - 24.0f) * s),
+                                   D2D1::RectF(18.0f * s, 94.0f * s, (designW - rightSafeDip - 6.0f) * s,
+                                               (designH - 24.0f) * s),
                                    subB.get());
                 }
             } else {
@@ -2212,7 +2280,7 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
                     const bool justCopied = (!w.clipJustCopiedId.empty() && w.clipJustCopiedId == item.id &&
                                              nowMs < w.clipJustCopiedUntilMs);
                     const D2D1_RECT_F rowRc = D2D1::RectF(
-                        12.0f * s, (rowYDip + 2.0f) * s, (w.widthDip - rightSafeDip) * s,
+                        12.0f * s, (rowYDip + 2.0f) * s, (designW - rightSafeDip) * s,
                         (rowYDip + kClipRowHeightDip - 2.0f) * s);
                     ctx->FillRoundedRectangle(D2D1::RoundedRect(rowRc, 9.5f * s, 9.5f * s),
                                               justCopied ? greenB.get() : (isHov ? trackB.get() : pillBg.get()));
@@ -2261,7 +2329,7 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
                     }
 
                     // 右侧快捷操作区（置顶 ★ / 打开 ↗ / 删除 ×）
-                    const float actionRightDip = w.widthDip - rightSafeDip - 4.0f;
+                    const float actionRightDip = designW - rightSafeDip - 4.0f;
                     const float textRightDip = (isHov || item.pinned) ? (actionRightDip - 58.0f) : (actionRightDip - 6.0f);
                     if (w.smallFmt) {
                         const std::wstring displayTitle = (item.pinned ? L"★ " : L"") + item.title;
@@ -2297,8 +2365,9 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
             }
             ctx->PopAxisAlignedClip();
         } else if (w.cfg.type == L"aviation") {
+            beginContent();
             // 组件 12：航空仪表盘实时硬件遥测小组件（与系统玻璃透明度 100% 同步）
-            const float cardR = w.widthDip - rightSafeDip;
+            const float cardR = designW - rightSafeDip;
             const auto& av = m_aviation;
             const int page = std::clamp(w.aviationPage, 0, 3);
 
@@ -2671,8 +2740,9 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
                                D2D1::RectF(210.0f * s, 346.0f * s, cardR * s, 360.0f * s), subB.get());
             }
         } else {
+            beginContent();
             // 组件 5：桌面快捷便签
-            const float noteR = w.widthDip - rightSafeDip;
+            const float noteR = designW - rightSafeDip;
             if (w.titleFmt) {
                 const wchar_t* hdr = w.editingNote ? L"正在编辑便签" : L"桌面快捷便签";
                 const float hdrRight = w.editingNote ? (noteR - 100.0f) : (noteR - 76.0f);
@@ -2700,13 +2770,13 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
 
             IDWriteTextFormat* editFmt = w.noteEditFmt ? w.noteEditFmt.get() : w.bodyFmt.get();
             if (editFmt && m_gfx && m_gfx->DWriteFactory()) {
-                const D2D1_RECT_F clipRc = D2D1::RectF(14.0f * s, 38.0f * s, (w.widthDip - rightSafeDip + 2.0f) * s,
-                                                       (w.heightDip - 10.0f) * s);
+                const D2D1_RECT_F clipRc = D2D1::RectF(14.0f * s, 38.0f * s, (designW - rightSafeDip + 2.0f) * s,
+                                                       (designH - 10.0f) * s);
                 ctx->PushAxisAlignedClip(clipRc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
                 const float scrollPx = std::max(0.0f, w.noteScrollDip) * s;
                 const D2D1_RECT_F noteRc = D2D1::RectF(16.0f * s, 40.0f * s - scrollPx,
-                                                       (w.widthDip - rightSafeDip) * s,
-                                                       (w.heightDip - 12.0f) * s + 1600.0f * s);
+                                                       (designW - rightSafeDip) * s,
+                                                       (designH - 12.0f) * s + 1600.0f * s);
                 w.noteCaretRes = text_edit::DrawEditableText(
                     ctx, m_gfx->DWriteFactory(), editFmt, noteRc, m_quickNote,
                     L"轻点此处直接输入便签文字（支持中文输入法、方向键光标、滚轮翻页与 Ctrl+V 粘贴）…",
@@ -2714,6 +2784,9 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
                 ctx->PopAxisAlignedClip();
             }
         }
+
+        // 堆叠分页指示点用卡片实际坐标绘制，先恢复底座变换（不受内容等比缩放影响）
+        ctx->SetTransform(baseXf);
 
         // macOS Smart Stack 右侧堆叠分页指示胶囊圆点（滚轮或点击可快速翻页切换堆叠组件）
         if (w.members.size() > 1) {
@@ -3235,6 +3308,14 @@ LRESULT DesktopWidgetsWindow::HandleMessage(HWND hwnd, WidgetInstance& w, UINT m
                 const bool stacked = (w.members.size() > 1);
 
                 std::vector<ContextMenuItem> menu;
+                // 批次3：任意单个小组件右键即可切换小/中/大三档自适应布局（当前档位打勾）
+                {
+                    const std::wstring curSize = widget_layout::NormalizeWidgetSize(w.cfg.size);
+                    menu.push_back({30, L"小尺寸 · 紧凑方卡", true, curSize == L"small", false, false});
+                    menu.push_back({31, L"中尺寸 · 标准宽卡", true, curSize == L"medium", false, false});
+                    menu.push_back({32, L"大尺寸 · 详尽面板", true, curSize == L"large", false, false});
+                    menu.push_back(ContextMenuItem::Separator());
+                }
                 if (stacked) {
                     menu.push_back({10,
                                     L"切换下一个堆叠组件 (" + std::to_wstring(w.activeMember + 1) + L"/" +
@@ -3272,7 +3353,10 @@ LRESULT DesktopWidgetsWindow::HandleMessage(HWND hwnd, WidgetInstance& w, UINT m
                                     [this, wid, sid](int id) {
                                         // BUG-P0-13：严格按 wid 查找有效小组件实例，严禁捕获裸指针防止 UAF
                                         WidgetInstance* wPtr = FindInstanceByWidgetId(wid);
-                                        if (id == 13 && m_callbacks.onAutoArrangeWidgets) {
+                                        if ((id == 30 || id == 31 || id == 32) && wPtr) {
+                                            ApplyWidgetSize(*wPtr, id == 30 ? L"small"
+                                                                           : (id == 31 ? L"medium" : L"large"));
+                                        } else if (id == 13 && m_callbacks.onAutoArrangeWidgets) {
                                             m_callbacks.onAutoArrangeWidgets();
                                         } else if ((id == 16 || id == 17) && m_callbacks.onToggleTransparent) {
                                             m_callbacks.onToggleTransparent(wid, id == 17);

@@ -4666,6 +4666,7 @@ void TestStartMenuSettingsShortcutLogic() {
     CHECK(!IsOpenSettingsCommandLine(L""));
     CHECK(!IsOpenSettingsCommandLine(L"C:\\MacDock.exe"));
 }
+<<<<<<< HEAD
 void TestWallpaperLumaGridAndAdaptiveText() {
     using namespace wallpaper_luma;
     // 4×4 预乘 BGRA：左两列纯白、右两列纯黑，验证网格左右取色与文字明暗判定
@@ -4823,6 +4824,67 @@ void TestMenuBarAppearanceKeys() {
     }
 }
 
+void TestBatch3WidgetSizes() {
+    // 1) 全部 12 类 × 3 档尺寸与 4.0.5 隔离运行实测表逐项比对（来源 ai/tmp/batch3_widget_sizes.md）
+    struct Row { const wchar_t* type; float sw, sh, mw, mh, lw, lh; };
+    static const Row kRows[] = {
+        {L"clock",     156, 156, 280, 134, 348, 224},
+        {L"weather",   156, 156, 280, 158, 348, 268},
+        {L"ai",        156, 156, 280, 184, 348, 294},
+        {L"docs",      188, 188, 280, 236, 348, 344},
+        {L"clipboard", 196, 216, 280, 312, 348, 412},
+        {L"calendar",  168, 174, 280, 214, 348, 288},
+        {L"sysmon",    156, 156, 280, 152, 348, 236},
+        {L"note",      156, 156, 280, 174, 348, 296},
+        {L"battery",   156, 156, 280, 118, 348, 196},
+        {L"music",     156, 156, 280, 144, 348, 226},
+        {L"pomodoro",  156, 156, 280, 156, 348, 224},
+        {L"aviation",  252, 236, 348, 366, 436, 428},
+    };
+    for (const auto& r : kRows) {
+        const auto s = widget_layout::DimensionsForType(r.type, L"small");
+        const auto m = widget_layout::DimensionsForType(r.type, L"medium");
+        const auto l = widget_layout::DimensionsForType(r.type, L"large");
+        CHECK(Near(s.width, r.sw) && Near(s.height, r.sh));
+        CHECK(Near(m.width, r.mw) && Near(m.height, r.mh));
+        CHECK(Near(l.width, r.lw) && Near(l.height, r.lh));
+        // 默认参数必须等价于 medium（保持既有调用兼容）
+        const auto d = widget_layout::DimensionsForType(r.type);
+        CHECK(Near(d.width, r.mw) && Near(d.height, r.mh));
+    }
+
+    // 2) 默认/非法 size 一律归一到 medium
+    CHECK(widget_layout::NormalizeWidgetSize(L"") == L"medium");
+    CHECK(widget_layout::NormalizeWidgetSize(L"huge") == L"medium");
+    CHECK(widget_layout::NormalizeWidgetSize(L"SMALL") == L"medium");
+    CHECK(widget_layout::NormalizeWidgetSize(L"small") == L"small");
+    CHECK(widget_layout::NormalizeWidgetSize(L"medium") == L"medium");
+    CHECK(widget_layout::NormalizeWidgetSize(L"large") == L"large");
+    {
+        const auto bad = widget_layout::DimensionsForType(L"clock", L"gigantic");
+        const auto med = widget_layout::DimensionsForType(L"clock", L"medium");
+        CHECK(Near(bad.width, med.width) && Near(bad.height, med.height));
+    }
+
+    // 3) 尺寸变化后吸附/夹紧仍返回合法范围（复用 V350 吸附测试数据，三档宽高都试）
+    {
+        std::vector<widget_layout::WidgetRectDip> siblings = {
+            {L"clock_1", 1600.0f, 48.0f, 252.0f, 134.0f},
+        };
+        const float dims[3][2] = {{156.0f, 156.0f}, {280.0f, 152.0f}, {348.0f, 236.0f}};
+        for (const auto& wh : dims) {
+            const float w = wh[0];
+            const float h = wh[1];
+            const auto s = widget_layout::SnapWidgetDragPosition(
+                2400.0f, -80.0f, w, h, siblings, 0.0f, 28.0f, 1920.0f, 1000.0f);
+            CHECK(s.x >= 0.0f + 16.0f - 0.5f);
+            CHECK(s.x <= 1920.0f - w - 16.0f + 0.5f);
+            CHECK(s.y >= 28.0f + 16.0f - 0.5f);
+            CHECK(s.y <= 1000.0f - h - 16.0f + 0.5f);
+        }
+    }
+}
+
 int main() {
     SandboxGuard sandboxGuard;
     const HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -4877,8 +4939,9 @@ int main() {
     TestV402SuperGrillSlice3PowerTierAndDgpuSleep();
     TestSolarWallpaperFramePicking();
     TestStartMenuSettingsShortcutLogic();
-    TestWallpaperLumaGridAndAdaptiveText();
+TestWallpaperLumaGridAndAdaptiveText();
     TestMenuBarAppearanceKeys();
+    TestBatch3WidgetSizes();
     if (SUCCEEDED(hr)) CoUninitialize();
     std::printf("All LayoutTests passed.\n");
     return 0;
