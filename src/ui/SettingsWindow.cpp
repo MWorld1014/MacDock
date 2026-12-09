@@ -57,6 +57,8 @@ constexpr int kCtrlLaunchpadBlur = 112;
 constexpr int kCtrlMenuBarScale = 113;
 constexpr int kCtrlGenieDuration = 114;
 constexpr int kCtrlWidgetOpacity = 115;
+constexpr int kCtrlMenuBarBlur = 116;
+constexpr int kCtrlMenuBarBorderOpacity = 117;
 
 // Segments
 constexpr int kCtrlDockPosition = 201;
@@ -86,6 +88,8 @@ constexpr int kCtrlMenuBarPosition = 226;
 constexpr int kCtrlBugCategory = 227;
 constexpr int kCtrlHarmonyMode = 228;
 constexpr int kCtrlNotifQuietPreset = 229;
+constexpr int kCtrlMenuBarTextColorMode = 230;
+constexpr int kCtrlMenuBarCustomColor = 231;
 
 // Toggles
 constexpr int kCtrlSmartHide = 302;
@@ -180,7 +184,7 @@ constexpr int kCtrlWidgetAviation = 395;
 constexpr int kCtrlLaunchpadHideNames = 396;
 constexpr int kCtrlMbShowExternalDrive = 397;
 constexpr int kCtrlWidgetTransparent = 398;
-
+constexpr int kCtrlWidgetSizeSpec = 477;  // 批次3：小组件三档尺寸全局规格（小/中/大）
 // Action buttons
 constexpr int kCtrlOpenControlCenter = 401;
 constexpr int kCtrlOpenNotifCenter = 402;
@@ -256,6 +260,9 @@ constexpr int kCtrlAutoWeatherCity = 465;
 constexpr int kCtrlResetQuickSearchDoubleCtrl = 466;
 constexpr int kCtrlClearSettingsSearch = 467;
 constexpr int kCtrlChoosePinIcon = 468;
+// v4.0.5 借鉴：一键恢复默认设置（仅外观/布局/尺寸/快捷键）与重播 5 步新手引导
+constexpr int kCtrlResetAppearanceDefaults = 477;
+constexpr int kCtrlReplayOnboarding = 478;
 
 // 「自定义程序坞模块图标」可选的模块（仅这些模块的图标支持自定义图片；
 // 时钟为实时绘制、音乐为胶囊渲染，不使用静态图标）。
@@ -1389,6 +1396,20 @@ void SettingsWindow::BuildLayout() {
 
         addActionPair(kCtrlImportAppleFont, L"+ 导入苹果字体包 (.ttf/.ttc/.otf)…", true,
                       kCtrlRestoreWinFont, L"↺ 一键还原 Windows 默认字体", false);
+
+        // v4.0.5 借鉴：一键恢复默认设置（外观/布局/尺寸/快捷键）与新手引导重播入口
+        addSection(L"一键恢复与新手引导");
+        float cReset = beginCard();
+        y += 6.0f;
+        m_infoLines.push_back(
+            {L"一键恢复默认设置将重置外观主题、程序坞与顶部栏布局、小组件尺寸与快捷键为初始默认值。", y, true, true});
+        y += 24.0f;
+        m_infoLines.push_back({L"保留：收纳筐内已存放的用户文件、壁纸、用户便签与程序坞固定应用均不丢失。", y, true,
+                               true});
+        y += 26.0f;
+        endCard(cReset);
+        addActionPair(kCtrlResetAppearanceDefaults, L"一键恢复默认设置", false, kCtrlReplayOnboarding,
+                      L"重播交互式新手引导", false);
     } else if (m_activeTab == 1) {
         // ---- Tab 1: 程序坞（停靠位置、尺寸光学、显示模块与音乐胶囊） ----
         addSection(L"停靠位置与自动隐藏");
@@ -1467,6 +1488,17 @@ void SettingsWindow::BuildLayout() {
         addSubLabel(L"菜单栏背景材质");
         addSegments(kCtrlMenuBarStyle, {L"智能跟随页面顶色", L"完全透明无底色", L"经典毛玻璃"});
         addSlider(kCtrlMenuBarOpacity, L"毛玻璃背景浓度", 0.00f, 0.85f, 0.01f);
+        addSlider(kCtrlMenuBarBlur, L"顶部栏背景高斯模糊度", 0.00f, 40.0f, 1.0f);
+        addSlider(kCtrlMenuBarBorderOpacity, L"顶部栏与胶囊描边对比度", 0.00f, 1.00f, 0.01f);
+        addSubLabel(L"顶部栏字体与图标颜色（改善浅色壁纸辨识度）");
+        addSegments(kCtrlMenuBarTextColorMode,
+                    {L"智能对比自适应", L"深色字（浅壁纸）", L"亮白文字", L"自定义颜色"});
+        if (m_config.menuBarTextColorMode == L"custom") {
+            addSubLabel(L"自定义字体颜色");
+            addSegments(kCtrlMenuBarCustomColor, {L"深灰", L"纯黑", L"纯白", L"品牌蓝", L"暖橙", L"玫红"});
+            const std::wstring curColor = L"当前颜色：" + m_config.menuBarCustomTextColor;
+            addSubLabel(curColor.c_str());
+        }
         addToggle(kCtrlMenuBarAutoHide, L"菜单栏自动隐藏（鼠标触碰对应屏幕边缘滑出）");
         addToggle(kCtrlDockHideOnMaximized, L"窗口最大化时仅隐藏 Dock 栏，保留 Finder 菜单栏常驻");
         addToggle(kCtrlHideOnMaximized, L"窗口最大化时同时自动隐藏菜单栏与 Dock 栏（默认关闭）");
@@ -1880,6 +1912,13 @@ void SettingsWindow::BuildLayout() {
         m_infoLines.push_back({L"当前文档映射目录：" + curDocDir, y, true, true});
         y += 22.0f;
         endCard(c0);
+
+        // 批次3：小组件尺寸规格——全局三档规格，切换即同步应用到所有已启用小组件并即时生效
+        addSection(L"小组件尺寸规格");
+        float sizeCard = beginCard();
+        addSegments(kCtrlWidgetSizeSpec, {L"小尺寸（紧凑）", L"中尺寸（标准）", L"大尺寸（详尽）"});
+        addSubLabel(L"全局规格：切换后同步应用到所有已启用小组件，逐个小组件也可在桌面右键单独切换");
+        endCard(sizeCard);
 
         addSingleAction(kCtrlChooseDocFolder, L"选择「文档映射小组件」绑定的目标文件夹…", true);
 
@@ -2651,6 +2690,8 @@ float SettingsWindow::GetSliderValue(int id) const {
         case kCtrlStageMaxGroups: return static_cast<float>(m_config.stageManagerMaxGroups);
         case kCtrlMenuBarOpacity: return m_config.menuBarOpacity;
         case kCtrlMenuBarScale: return m_config.menuBarScale;
+        case kCtrlMenuBarBlur: return m_config.menuBarBlurRadius;
+        case kCtrlMenuBarBorderOpacity: return m_config.menuBarBorderOpacity;
         case kCtrlGenieDuration: return m_config.genieDurationSec;
         case kCtrlAiWarnPct: return m_config.aiLowQuotaWarnPct;
         case kCtrlLaunchpadOpacity: return m_config.launchpadGlassOpacity;
@@ -2677,6 +2718,10 @@ void SettingsWindow::SetSliderValue(int id, float value, bool persist) {
             }
             break;
         case kCtrlMenuBarScale: m_config.menuBarScale = mathx::Clamp(value, 0.80f, 1.45f); break;
+        case kCtrlMenuBarBlur: m_config.menuBarBlurRadius = mathx::Clamp(value, 0.0f, 40.0f); break;
+        case kCtrlMenuBarBorderOpacity:
+            m_config.menuBarBorderOpacity = mathx::Clamp(value, 0.0f, 1.0f);
+            break;
         case kCtrlGenieDuration: m_config.genieDurationSec = mathx::Clamp(value, 0.20f, 1.20f); break;
         case kCtrlAiWarnPct: m_config.aiLowQuotaWarnPct = value; break;
         case kCtrlLaunchpadOpacity:
@@ -2705,6 +2750,7 @@ std::wstring SettingsWindow::FormatSliderValue(int id, float value) const {
         case kCtrlCornerRadius:
         case kCtrlBlurRadius:
         case kCtrlLaunchpadBlur:
+        case kCtrlMenuBarBlur:
             swprintf_s(buf, L"%.0f px", value);
             break;
         case kCtrlMagnification:
@@ -2715,6 +2761,7 @@ std::wstring SettingsWindow::FormatSliderValue(int id, float value) const {
             break;
         case kCtrlGlassOpacity:
         case kCtrlMenuBarOpacity:
+        case kCtrlMenuBarBorderOpacity:
         case kCtrlLaunchpadOpacity:
         case kCtrlWidgetOpacity:
             swprintf_s(buf, L"%.0f%%", value * 100.0f);
@@ -3297,6 +3344,17 @@ int SettingsWindow::GetSegmentSelected(int id) const {
         if (m_config.musicSizeMode == L"wide") return 2;
         return 1;
     }
+    if (id == kCtrlWidgetSizeSpec) {
+        // 以第一个已启用小组件的当前档位作为全局规格的显示值（默认中尺寸）
+        for (const auto& w : m_config.widgets) {
+            if (!w.enabled) continue;
+            const std::wstring s = widget_layout::NormalizeWidgetSize(w.size);
+            if (s == L"small") return 0;
+            if (s == L"large") return 2;
+            return 1;
+        }
+        return 1;
+    }
     if (id == kCtrlEmailAccountSel) return m_selectedEmailIdx;
     if (id == kCtrlAiProviderSel) return m_selectedAiIdx;
     if (id == kCtrlAiUnitSel) {
@@ -3337,6 +3395,20 @@ int SettingsWindow::GetSegmentSelected(int id) const {
         if (m_config.notificationQuietStartMin == 23 * 60 && m_config.notificationQuietEndMin == 7 * 60 + 30) return 1;
         if (m_config.notificationQuietStartMin == 12 * 60 && m_config.notificationQuietEndMin == 14 * 60) return 2;
         if (m_config.notificationQuietStartMin == 0 && m_config.notificationQuietEndMin == 7 * 60) return 3;
+        return -1;
+    }
+    if (id == kCtrlMenuBarTextColorMode) {
+        if (m_config.menuBarTextColorMode == L"dark") return 1;
+        if (m_config.menuBarTextColorMode == L"light") return 2;
+        if (m_config.menuBarTextColorMode == L"custom") return 3;
+        return 0;
+    }
+    if (id == kCtrlMenuBarCustomColor) {
+        static const wchar_t* kCustomHex[] = {L"#1D1D1F", L"#000000", L"#FFFFFF",
+                                              L"#0A84FF", L"#FF9F0A", L"#FF375F"};
+        for (int i = 0; i < 6; ++i) {
+            if (m_config.menuBarCustomTextColor == kCustomHex[i]) return i;
+        }
         return -1;
     }
     return 0;
@@ -3388,6 +3460,13 @@ void SettingsWindow::SelectSegment(int id, int segIndex) {
     } else if (id == kCtrlMusicSize) {
         static const wchar_t* kSz[] = {L"compact", L"standard", L"wide"};
         m_config.musicSizeMode = kSz[std::clamp(segIndex, 0, 2)];
+    } else if (id == kCtrlWidgetSizeSpec) {
+        // 全局规格：把所选档位同步写入所有已启用小组件的 size，触发 onConfigChanged 后即时重排窗口
+        static const wchar_t* kWidgetDims[] = {L"small", L"medium", L"large"};
+        const std::wstring ns = kWidgetDims[std::clamp(segIndex, 0, 2)];
+        for (auto& w : m_config.widgets) {
+            if (w.enabled) w.size = ns;
+        }
     } else if (id == kCtrlDockTheme) {
         static const wchar_t* kThemes[] = {L"sequoia_glass", L"lume_liquid", L"obsidian_noir",
                                            L"pearl_frost", L"aurora_neon", L"minimal_float"};
@@ -3462,6 +3541,16 @@ void SettingsWindow::SelectSegment(int id, int segIndex) {
     } else if (id == kCtrlMenuBarStyle) {
         static const wchar_t* kMs[] = {L"adaptive", L"transparent", L"glass"};
         m_config.menuBarStyle = kMs[std::clamp(segIndex, 0, 2)];
+    } else if (id == kCtrlMenuBarTextColorMode) {
+        static const wchar_t* kModes[] = {L"auto", L"dark", L"light", L"custom"};
+        m_config.menuBarTextColorMode = kModes[std::clamp(segIndex, 0, 3)];
+        // 切到 custom 显示「自定义字体颜色」控件、离开时隐藏，需重建布局
+        BuildLayout();
+    } else if (id == kCtrlMenuBarCustomColor) {
+        static const wchar_t* kCustomHex[] = {L"#1D1D1F", L"#000000", L"#FFFFFF",
+                                              L"#0A84FF", L"#FF9F0A", L"#FF375F"};
+        m_config.menuBarCustomTextColor = kCustomHex[std::clamp(segIndex, 0, 5)];
+        BuildLayout();
     } else if (id == kCtrlPhoneMirrorTab) {
         m_config.phoneMirrorTab = (segIndex == 1) ? L"android" : (segIndex == 2 ? L"harmony" : L"iphone");
     } else if (id == kCtrlAndroidMode) {
@@ -5667,6 +5756,27 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                         break;
                     case kCtrlRestoreDefaults:
                         if (m_callbacks.onRestoreDefaults) m_callbacks.onRestoreDefaults();
+                        break;
+                    case kCtrlResetAppearanceDefaults: {
+                        const std::wstring confirm =
+                            L"确定要「一键恢复默认设置」吗？\n\n"
+                            L"将重置以下内容为初始默认值：\n"
+                            L"• 外观主题（程序坞 / Finder 栏 / 启动台的玻璃与色调）\n"
+                            L"• 程序坞与顶部栏布局（停靠位置、尺寸、间距、工作区预留）\n"
+                            L"• 小组件尺寸与布局\n"
+                            L"• 全局快捷键与触发角\n\n"
+                            L"以下数据将安全保留，不会丢失：\n"
+                            L"• 收纳筐内已存放的用户文件\n"
+                            L"• 壁纸与壁纸目录、用户便签、程序坞固定应用\n\n"
+                            L"操作前会先把当前配置备份到 config-history，可随时找回。";
+                        if (MessageBoxW(m_hwnd, confirm.c_str(), L"确认一键恢复默认设置",
+                                        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
+                            if (m_callbacks.onResetAppearanceDefaults) m_callbacks.onResetAppearanceDefaults();
+                        }
+                        break;
+                    }
+                    case kCtrlReplayOnboarding:
+                        if (m_callbacks.onReplayOnboarding) m_callbacks.onReplayOnboarding();
                         break;
                     case kCtrlRestoreLastBackup:
                         if (m_callbacks.onRestoreLastBackup) m_callbacks.onRestoreLastBackup();

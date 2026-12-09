@@ -317,7 +317,13 @@ void GlassSurfaceWindow::SetMenuBarBackdropState(bool enableBlur, RgbaColor tint
     const float op = mathx::Clamp(m_tintAlphaOverride, 0.0f, 0.85f);
     if (enableBlur && op > 0.001f && m_theme.transparency) {
         if (m_backdropSupported && m_hostBackdrop && m_host) {
-            const float sigmaPx = std::max(3.0f, (5.0f + op * 28.0f) * m_dpiScale);
+            // 既有按透明度推导的模糊基线；若设置了菜单栏模糊半径，则以其为倍率调制（24px = 基准，默认观感不变）。
+            float sigmaBase = 5.0f + op * 28.0f;
+            if (m_menuBarBlurRadiusPx >= 0.0f) {
+                const float blurFactor = mathx::Clamp(m_menuBarBlurRadiusPx / 24.0f, 0.0f, 40.0f / 24.0f);
+                sigmaBase *= blurFactor;
+            }
+            const float sigmaPx = std::max(3.0f, sigmaBase * m_dpiScale);
             const float backdropOp = mathx::Clamp(op / 0.14f, 0.0f, 1.0f);
             const bool needRebuildBrush =
                 !m_lastMbValid || !m_lastMbBlur || std::fabs(m_lastMbSigmaPx - sigmaPx) > 0.35f;
@@ -374,6 +380,20 @@ void GlassSurfaceWindow::SetMenuBarBackdropState(bool enableBlur, RgbaColor tint
 
     if (m_tintBrush) {
         m_tintBrush.Color(tint.ToWinRT());
+    }
+}
+
+void GlassSurfaceWindow::SetMenuBarBlurRadius(float blurRadiusPx) {
+    const float clamped = mathx::Clamp(blurRadiusPx, 0.0f, 40.0f);
+    if (std::fabs(m_menuBarBlurRadiusPx - clamped) < 0.001f) return;
+    m_menuBarBlurRadiusPx = clamped;
+    if (!m_menuBarMode || !m_hwnd) return;
+    // 强制下次重建模糊笔刷，使新半径即时生效
+    m_lastMbValid = false;
+    if (m_menuBarHasCustomState) {
+        SetMenuBarBackdropState(m_menuBarCustomBlur, m_menuBarCustomTint, m_tintAlphaOverride);
+    } else {
+        ReapplyWindowBlurAccent();
     }
 }
 

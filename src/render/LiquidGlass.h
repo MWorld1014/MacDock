@@ -128,8 +128,10 @@ inline void DrawGlassShell(ID2D1DeviceContext* ctx, const D2D1_RECT_F& rect, flo
 }
 
 // 液态玻璃交互胶囊/卡片：无生硬边框线，依靠柔和通透层次 + 顶部光学高光 + 悬停辉光提供触感反馈
+// rimScale：描边（折射光边）透明度缩放，默认 1.0 保持既有观感；菜单栏可传入描边对比度系数（0 = 不可见）。
 inline void DrawGlassPill(ID2D1DeviceContext* ctx, const D2D1_RECT_F& rect, float radius, bool hovered,
-                          bool active, D2D1_COLOR_F accent, bool dark, float dpiScale) {
+                          bool active, D2D1_COLOR_F accent, bool dark, float dpiScale,
+                          float rimScale = 1.0f) {
     if (!ctx) return;
     const float w = rect.right - rect.left;
     const float h = rect.bottom - rect.top;
@@ -173,7 +175,8 @@ inline void DrawGlassPill(ID2D1DeviceContext* ctx, const D2D1_RECT_F& rect, floa
     }
 
     // 悬停或激活时的极细折射光边（非线框，仅呈现玻璃受光反射）
-    const float rimAlpha = active ? 0.44f : (hovered ? (dark ? 0.44f : 0.82f) : (dark ? 0.18f : 0.48f));
+    const float rimBase = active ? 0.44f : (hovered ? (dark ? 0.44f : 0.82f) : (dark ? 0.18f : 0.48f));
+    const float rimAlpha = std::min(1.0f, std::max(0.0f, rimBase * rimScale));
     const D2D1_GRADIENT_STOP rStops[3] = {
         {0.0f, D2D1::ColorF(1.0f, 1.0f, 1.0f, rimAlpha)},
         {0.55f, D2D1::ColorF(1.0f, 1.0f, 1.0f, rimAlpha * 0.22f)},

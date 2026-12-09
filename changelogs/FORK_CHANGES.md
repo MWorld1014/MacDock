@@ -217,8 +217,6 @@
 - **涉及文件**：`src/dock/DockWindow.cpp`、`src/dock/SecondaryDockWindow.cpp`。
 - **验证**：Release 编译通过，LayoutTests 1/1 Passed；普通 Dock 行为复现无回归（1443 悬停 → 1483 空闲，带 noInput）。截图场景需真机用 Win+Shift+S 及第三方截图工具在遮罩中点 Dock 区域各验一次。
 
----
-
 ## 20. 借鉴 4.0.5：QQ/TIM 群人数不当未读 + 开机隐藏桌面图标就绪门控
 
 提交：本提交
@@ -245,6 +243,61 @@
 - **`DesktopBoxesWindow`**：`RefreshBoxAdaptiveContrast` 叠加壁纸区域亮度与框体玻璃着色判色，亮壁纸区域用深色字。
 - **涉及文件**：`src/ui/WallpaperLuma.h`、`src/ui/DesktopWidgetsWindow.{h,cpp}`、`src/ui/DesktopBoxesWindow.{h,cpp}`、`src/shell/WallpaperManager.{h,cpp}`、`src/dock/DockWindow.{h,cpp}`、`tests/LayoutTests.cpp`。
 - **验证**：Release 编译通过，`LayoutTests` 1/1 Passed（新增网格取色、亮/暗判色、深色着色叠亮壁纸、负坐标副屏归一化用例）。真机：临时亮色壁纸下透明航空组件文字自动转深色、可读；恢复暗色壁纸后保持白字；配置与壁纸已还原。
+
+## 22. 借鉴 4.0.5：菜单栏外观 4 键（字色/模糊/描边）+ 设置控件
+
+提交：本提交
+
+- **依据**：4.0.5 仅有安装包无源码，键名/默认值取自二进制宽字符串与隔离运行抓到的默认 `config.json`（`menuBarTextColorMode=auto`、`menuBarCustomTextColor=#1D1D1F`、`menuBarBlurRadius=24`、`menuBarBorderOpacity=0.55`），控件形态参照「菜单栏与通知」设置页截图。沿用 4.0.5 真实键名，便于日后源码对齐。
+- **配置（Config）**：新增 `menuBarTextColorMode`（`auto`/`dark`/`light`/`custom`，非法值回退 `auto`）、`menuBarCustomTextColor`（`#RRGGBB`，默认 `#1D1D1F`）、`menuBarBlurRadius`（0~40，默认 24）、`menuBarBorderOpacity`（0~1，默认 0.55）。加载时缺失键落上述默认值（兼容旧配置），保存时写出。新增两个纯函数 `ParseMenuBarHexColor` / `ResolveMenuBarForeground`（`#RRGGBB` 解析含非法回退；四模式到前景色映射），置于 `Config.h/.cpp` 便于单测。
+- **渲染（MenuBarWindow）**：新增 `SyncAppearance(...)`；`Redraw` 用解析出的前景色生成主文字/图标笔刷——`auto` 沿用 `m_effectiveDark` 自适应，`dark` 强制深色字、`light` 强制亮白、`custom` 用自定义色（非法回退深色）；副栏同用该逻辑。描边/底边线 alpha 以 4.0.5 默认 55% 为基准线性缩放（0% 隐藏、100% 约 1.8 倍，默认观感不变）。**模糊半径与胶囊描边已接入**：`SyncAppearance` 将模糊半径下发 `GlassSurfaceWindow::SetMenuBarBlurRadius`，`SetMenuBarBackdropState` 的 sigma 由 `menuBarBlurRadius`（24px=基准）调制（按 DPI 换算，默认 24 观感与现状一致、0 近无模糊）；hover/托盘收缩胶囊的折射描边 `LiquidGlass::DrawGlassPill` 新增可选 `rimScale` 参数，MenuBarWindow 按 `menuBarBorderOpacity` 系数传入（0% 描边不可见、55% 与现状一致），其它调用点默认 1.0 不受影响。
+- **下发（DockWindow）**：主菜单栏与副菜单栏 `Configure` 后同步 `SyncAppearance`；`ApplyLiveConfig` 增加 4 值变化检测 `menuAppearanceChanged`，设置页改动即时生效（不重建窗口）。
+- **设置页（SettingsWindow「菜单栏与通知」）**：新增「顶部栏背景高斯模糊度」（0–40 px，实时 `xx px`）、「顶部栏与胶囊描边对比度」（0–100%，实时 `xx%`）两条滑杆；「顶部栏字体与图标颜色（改善浅色壁纸辨识度）」四段（智能对比自适应 / 深色字（浅壁纸）/ 亮白文字 / 自定义颜色）；选中「自定义颜色」时展开「自定义字体颜色」预设色板（深灰/纯黑/纯白/品牌蓝/暖橙/玫红，6 色块）并显示当前 `#RRGGBB`，复用现有分段控件模式，不引入新依赖。
+- **涉及文件**：`src/app/Config.{h,cpp}`、`src/ui/MenuBarWindow.{h,cpp}`、`src/render/GlassSurfaceWindow.{h,cpp}`、`src/render/LiquidGlass.h`、`src/dock/DockWindow.cpp`、`src/ui/SettingsWindow.cpp`、`tests/LayoutTests.cpp`。
+- **验证**：`powershell -File .\build.ps1 -Config Release` 编译通过；`ctest`（LayoutTests）1/1 Passed。新增 `TestMenuBarAppearanceKeys` 覆盖：①旧配置缺键加载 4 默认值 + 保存往返；②`#RRGGBB` 解析（含/不含 `#`、非法回退不改输出）；③四模式映射（auto 走自适应、dark/light 强制色、custom 解析与非法回退）。
+- **缺口（需真机复核）**：①模糊半径采用「以 24px 为基准调制既有按透明度 sigma」的换算（24＝现状、0≈无模糊），若需严格按绝对 px 线性还需真机校准；②描边对比度换算基准（55%=现状）与字色/模糊/描边的 4.0.5 精确视觉需真机截图对照微调；③设置页自定义色为文字色名分段 + 当前 #RRGGBB 显示（复用现有分段控件、无新依赖），非图形色块。
+
+---
+
+## 23. 借鉴 4.0.5：桌面小组件三档尺寸（小/中/大）+ 右键切换 + 设置规格
+
+提交：本提交
+
+- **尺寸实测来源**：MacDock 4.0.5 无源码，隔离运行（`MACDOCK_DATA_DIR`）启用全部 12 类组件后 `EnumWindows` 抓取 `MacDockDesktopWidgetItem` 窗口矩形，扣除 12px 四周阴影边距得到的内容尺寸表见 `ai/tmp/batch3_widget_sizes.md`（原始外框：`batch3_widget_sizes_small_medium.txt` / `batch3_widget_sizes_raw.txt`）。medium 一列与原 `DimensionsForType` 完全一致，即现有默认尺寸就是 4.0.5 中尺寸；small/large 按实测表新增。
+- **配置**：`WidgetConfig` 新增 `size`（`small`/`medium`/`large`，默认 `medium`）。加载 `widgets[]` 时读取 `size`，缺失/非法值回退 `medium`，其余字段无损保留；保存时始终写出 `size`。
+- **布局**：`DimensionsForType(type, size = L"medium")` 增加尺寸参数并返回三档实测尺寸（默认 medium 保持既有调用零改动）；新增纯函数 `NormalizeWidgetSize`（非法→medium）便于测试。拖动磁吸/边界夹紧算法不变，尺寸变化后传新 w/h 即可。
+- **窗口与交互**：每个小组件窗口按自身 `size` 创建；桌面右键任意单个小组件弹出原生菜单，新增「小尺寸·紧凑方卡 / 中尺寸·标准宽卡 / 大尺寸·详尽面板」三项，当前档位打勾；选择后更新该组件 `size`、原地以窗口左上角为锚调整窗口尺寸并重绘（不重建、不改位置）。原有右键菜单/拖拽/层级锁定/堆叠等交互全部保留。
+- **自适应渲染**：以「中尺寸设计稿」为基准画布，把各组件前景内容等比缩放到当前窗口并居中绘制（medium 缩放比恒为 1，绘制与原来完全一致），保证 small 紧凑、large 更宽松且不裁切/不溢出；卡片底色、天气天空等整卡背景仍按实际窗口尺寸绘制。
+- **设置页**：「桌面与小组件」新增「小组件尺寸规格」三段（小尺寸(紧凑)/中尺寸(标准)/大尺寸(详尽)，默认中尺寸）；语义为全局规格，切换后把该档同步写入所有已启用 `widgets[].size` 并即时生效，与 4.0.5「规格」文案一致。
+- **跨屏坐标记忆**：保持 config x/y 绝对坐标（含 anchor+margin），未新增 monitorId；尺寸调整只重算宽高，锚点与边距不变，故不会跨屏位置漂移。
+- **DockWindow 接线**：`WidgetsChanged` 字段比较加入 `size`（设置页全局规格切换即可置 kSuiteWidgets 并即时重排窗口）；`m_desktopWidgets.Initialize` 回调列表末尾接入 `onWidgetSizeChanged`（按 id 及其堆叠组写回 `widgets[].size`，SaveConfigSync + SyncConfig，窗口已原地调整故不整体重建），使单组件右键切换即时持久化。
+- **涉及文件**：`src/app/Config.{h,cpp}`、`src/ui/WidgetLayoutLogic.h`、`src/ui/DesktopWidgetsWindow.{h,cpp}`、`src/ui/SettingsWindow.cpp`、`src/dock/DockWindow.cpp`、`tests/LayoutTests.cpp`。
+- **验证**：`build.ps1 -Config Release` 编译通过，`LayoutTests` 全部通过（新增 `TestBatch3WidgetSizes` 覆盖 12 类×3 档逐项比对、非法值归一、三档尺寸下吸附/夹紧合法范围）。视觉与逐档交互命中需真机复核。
+
+## 24. 借鉴 4.0.5：托盘二次点击/失焦关闭/原生右键，程序坞二次点击收起
+
+提交：本提交
+
+- **背景**：对齐上游 4.0.5 文案「程序坞与 Finder 应用点击打开、再点立即收起，托盘面板失焦自动关闭」「右键原生菜单」。原实现已具备关闭能力，但「再点同一托盘图标」会被拆成「先关再开」：Dock 在 `WM_LBUTTONDOWN` 无条件 `m_trayPopup.Hide()`，菜单栏/托盘面板的「外部点击守卫 / 失焦」也会在按下瞬间收起面板，随后同一次点击的抬起又调用 `Toggle` 重新展开，表现为点了不收起（或闪烁）。
+- **托盘面板二次点击收起**：新增 `TrayBridge::ShouldToggleTrayPanel(panelOpenForSameIcon, isRightButton)` 纯判定；Dock 在 `WM_LBUTTONDOWN` 先记录「按下前面板是否正由 Dock 托盘图标打开」(`m_trayPopupOpenDockAtPress`)，`HandleSlotLeftClick` 的 Tray 分支命中该状态时直接视为收起、不再重开。菜单栏/其它入口由 `DockTrayPopupWindow` 记录「外部点击/失焦自动收起的落点与来源」，`Toggle` 用 `ConsumeCollapseForSameTrigger` 结合 `TrayBridge::IsSameTrayTriggerAnchor`（锚点容差，不依赖双击时间阈值）识别为「再点同一图标 -> 收起」。
+- **失焦/点外部自动关闭**：保留并沿用现有 `WM_ACTIVATE(WA_INACTIVE)` 与 25ms 外部点击守卫两条兜底；本次仅在其收起时补充记录自动收起落点/来源，服务上面的二次点击判定。
+- **右键原生菜单**：托盘面板右键继续走 `ShowAppContextMenu`（内部优先 `TrayBridge::TriggerNativeTrayContextMenuAt` 弹原生托盘菜单）；新增 `WM_CONTEXTMENU` 处理，覆盖键盘/合成右键，命中后台托盘卡片时同样优先弹原生菜单，绝不把右键当成左键去激活/开面板。
+- **程序坞二次点击收起**：新增 `TrayBridge::ShouldToggleDockWindow(isActive, isMinimized)` 纯判定；在 `MinimizeHwnd` 分支执行前用实时状态复核，仅「目标确在前台且未最小化」才收起，速度/焦点快照过期时改走 `RestoreOrActivateWindow`，避免已打开应用点击无反应。未重写既有 `SelectAppClickDecision` 窗口激活逻辑，只加一道安全复核。
+- **副屏自动隐藏核对**：`SecondaryDockWindow` 已完整复用 `dock_hide_logic`（`IsPointAtDockWakeEdge` / `StepDockRevealTimers` / `ComputeDockInputBoundsPx` / `ShouldHideDockForState`），未见明显遗漏，本轮不改，仅列入真机复核。
+- **涉及文件**：`src/shell/TrayBridge.h`、`src/dock/DockTrayPopupWindow.{h,cpp}`、`src/dock/DockWindow.{h,cpp}`、`tests/LayoutTests.cpp`。
+- **验证**：worktree 根 `powershell -File .\build.ps1 -Config Release` 编译通过，`ctest` 全绿；新增 `TestTrayAndDockToggleInteraction` 覆盖 `ShouldToggleTrayPanel` / `ShouldToggleDockWindow` / `IsSameTrayTriggerAnchor`。真机需复核：Dock 托盘图标连点两次能收起不闪；菜单栏托盘按钮连点两次能收起；点面板外任意处/切走焦点自动收起；右键托盘应用弹原生菜单且不激活；已打开且在前的应用点 Dock 图标立即收起、未打开应用点开。
+
+## 25. 借鉴 4.0.5：5 步新手引导 + 一键恢复默认设置
+
+提交：本提交
+
+- **改动**：新增 5 步「新手引导」自绘卡片窗口（类名 `MacDockOnboardingWindow`，标题「欢迎使用 MacDock」），文案严格照 4.0.5 实证：①「偏好设置」快捷入口 ②顶部栏字色/模糊度与秒开秒关 ③台前调度编组与 MathType 兼容 ④小组件三尺寸/跨屏/高 DPI ⑤一键恢复默认设置（正文含「重置外观、布局、小组件与快捷键为初始默认值」及收纳筐文件保留说明）。交互与 4.0.5 一致：右上角「跳过 Skip」、底部 5 个进度点、按钮「立即打开偏好设置 / 上一步 / 继续（最后一步为开始使用）」。
+- **触发**：配置新增 `onboardingSeenVersion`；`ShouldShowOnboarding(seen, current)` 判定「从未看过或版本不同」时首启弹出，跳过/完成写回当前版本。设置页「通用外观」新增「重播交互式新手引导」入口。
+- **一键恢复默认设置**：「通用外观」首屏新增按钮（与重播入口并排），重置**外观主题 / 程序坞与顶部栏布局 / 小组件尺寸与快捷键**为默认值；默认值统一复用 `DockConfig` 字段默认构造与 `DockConfig::DefaultWidgets()`，不手写第二套。明确保留 `pinned`（固定应用）、`desktopBoxes`（收纳筐列表及用户文件映射）、`quickNote`（便签）、`wallpaper*`（壁纸目录/选择）等用户数据。
+- **二次确认**：点击按钮弹出 `MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2` 确认框，写明重置范围与保留项；取消不做任何改动。确认后 `DockConfig::ResetToDefault` 的 `config-history` 快照机制仍可找回（走 `SaveConfigSync` 前的现有备份路径）。
+- **引导是否重播**：恢复默认**不强制**重播引导（沿用 4.0.5「设置新增一键恢复默认设置与本交互引导重播入口」语义：恢复默认只重置上述字段，不改 `onboardingSeenVersion`；用户可从设置页主动「重播」）。
+- **涉及文件**：`src/app/Config.h`、`src/app/Config.cpp`（新增字段 + `ShouldShowOnboarding`/`ResetAppearanceDefaults` 纯函数 + 读写持久化）、`src/ui/OnboardingWindow.h`、`src/ui/OnboardingWindow.cpp`（新增）、`src/ui/SettingsWindow.h`、`src/ui/SettingsWindow.cpp`（新增回调、通用外观新区块与按钮、二次确认）、`src/dock/DockWindow.h`、`src/dock/DockWindow.cpp`（初始化/接线 `ShowOnboarding` 与 `ResetAppearanceToDefaults`）、`src/app/App.cpp`（首启接线）、`tests/LayoutTests.cpp`（`TestBatch6OnboardingAndReset`）。
+- **验证**：Release 编译通过，LayoutTests 全绿（新增版本判定、关键字段重置值、用户数据保留三组断言）。
 
 ---
 

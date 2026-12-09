@@ -77,6 +77,10 @@ struct SettingsCallbacks {
     std::function<std::vector<TrayAppEntry>()> onQueryTrayApps;
     std::function<bool(const std::wstring&)> isTrayAppSystem;
     std::function<void(const std::wstring&, bool)> onSetTrayAppSystem;
+
+    // v4.0.5 借鉴：一键恢复默认设置（外观/布局/尺寸/快捷键）与重播交互式新手引导
+    std::function<void()> onResetAppearanceDefaults;
+    std::function<void()> onReplayOnboarding;
 };
 
 // MacDock v3.5.1 旗舰 10 分栏系统偏好设置中心（开发者：爱运动的Cc）：

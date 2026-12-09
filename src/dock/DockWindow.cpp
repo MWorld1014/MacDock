@@ -218,7 +218,8 @@ bool WidgetsChanged(const std::vector<WidgetConfig>& a, const std::vector<Widget
     for (size_t i = 0; i < a.size(); ++i) {
         if (a[i].id != b[i].id || a[i].type != b[i].type || a[i].enabled != b[i].enabled ||
             a[i].transparent != b[i].transparent || a[i].stackId != b[i].stackId ||
-            a[i].stackOrder != b[i].stackOrder || std::fabs(a[i].x - b[i].x) > 1.0f ||
+            a[i].stackOrder != b[i].stackOrder || a[i].size != b[i].size ||
+            std::fabs(a[i].x - b[i].x) > 1.0f ||
             std::fabs(a[i].y - b[i].y) > 1.0f) {
             return true;
         }
@@ -641,6 +642,7 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
     m_stackPopup.Initialize(hInst, m_comp, m_gfx);
     m_calendarPopup.Initialize(hInst, m_comp, m_gfx);
     m_floatingTip.Initialize(hInst, m_gfx);
+    m_onboarding.Initialize(hInst, m_gfx);
 
     m_settings.Initialize(hInst, m_comp, m_gfx, &m_wallpaperMgr, &m_updateChecker, &m_bugService, {
         [this](const DockConfig& updated, bool persist) { ApplyLiveConfig(updated, persist); },
@@ -786,6 +788,8 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
         },
         [this](const std::wstring& pinKey) { return IsTrayAppSystem(pinKey); },
         [this](const std::wstring& pinKey, bool systemGroup) { SetTrayAppSystem(pinKey, systemGroup); },
+        [this]() { ResetAppearanceToDefaults(); },
+        [this]() { ShowOnboarding(); },
     });
 
     m_bugService.Start(
@@ -1255,6 +1259,24 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
             ApplySuiteModules(kSuiteWidgets);
             m_settings.SyncConfig(m_config);
         },
+        // 批次3：桌面右键单组件切换尺寸档位后持久化（按 id 及其堆叠组同步写入 widgets[].size）；
+        // 窗口本身已由 DesktopWidgetsWindow 原地调整并重绘，这里只需保存配置并同步设置页，不整体重建。
+        [this](const std::wstring& id, const std::wstring& size) {
+            std::wstring stackId;
+            for (const auto& w : m_config.widgets) {
+                if (w.id == id) {
+                    stackId = w.stackId;
+                    break;
+                }
+            }
+            for (auto& w : m_config.widgets) {
+                if (w.id == id || (!stackId.empty() && w.stackId == stackId)) {
+                    w.size = size;
+                }
+            }
+            SaveConfigSync(m_config);
+            m_settings.SyncConfig(m_config);
+        },
     }, &m_clipboardService);
 
     m_desktopBoxes.Initialize(hInst, m_comp, m_gfx, m_contextMenu, {
@@ -1405,6 +1427,39 @@ void DockWindow::RestoreLastBackup() {
     ReloadConfig(DockConfig::LoadOrCreateDefault());
     MessageBoxW(m_renderHwnd, (L"已恢复最近一次备份：\n" + latest).c_str(),
                 L"恢复上一次备份的设置", MB_OK | MB_ICONINFORMATION);
+}
+
+// 「一键恢复默认设置」：仅重置外观主题 / 程序坞与顶部栏布局 / 小组件尺寸 / 快捷键，
+// 保留壁纸、收纳筐用户文件、便签与固定应用等数据；写盘后立即刷新所有窗口（不弹二次确认，确认在设置页内完成）。
+void DockWindow::ResetAppearanceToDefaults() {
+    DockConfig next = m_config;
+    ResetAppearanceDefaults(next);
+    SaveConfigSync(next);
+    ReloadConfig(next);            // 同步刷新 Dock / 菜单栏 / 小组件 / 设置页等全部窗口
+    m_settings.SyncConfig(m_config);
+    Wake();
+}
+
+void DockWindow::PersistOnboardingSeen() {
+    if (m_config.onboardingSeenVersion != kMacDockVersionStr) {
+        m_config.onboardingSeenVersion = kMacDockVersionStr;
+        SaveConfigSync(m_config);
+    }
+}
+
+void DockWindow::ShowOnboardingIfNeeded() {
+    if (ShouldShowOnboarding(m_config.onboardingSeenVersion, kMacDockVersionStr)) {
+        ShowOnboarding();
+    }
+}
+
+void DockWindow::ShowOnboarding() {
+    m_onboarding.Show(
+        m_monitor, m_theme, m_dpiScale,
+        OnboardingWindow::Callbacks{
+            [this]() { m_settings.Show(m_config, m_theme, m_dpiScale, settings_tabs::General); },
+            [this]() { PersistOnboardingSeen(); },
+        });
 }
 
 void DockWindow::HandleDeviceLost() {
@@ -1607,6 +1662,8 @@ void DockWindow::ApplySuiteModules(uint32_t mask) {
                             m_monitor, m_dpiScale, m_theme, m_config.menuBarTrayCollapsed, m_config.pinnedTrayApps,
                             m_config.menuBarOpacity, m_config.menuBarAutoHide, m_config.menuBarStyle,
                             m_config.menuBarHiddenItems, m_config.menuBarScale, m_config.menuBarPosition);
+        m_menuBar.SyncAppearance(m_config.menuBarTextColorMode, m_config.menuBarCustomTextColor,
+                                 m_config.menuBarBlurRadius, m_config.menuBarBorderOpacity);
         // 若独立灵动岛位于屏幕顶部居中，向主屏 Finder 栏同步避让半宽，防止窄屏/大缩放下「前往」按钮右侧被灵动岛遮裁！
         // UX-20：不再依赖刚 PostMessage 后的异步窗口位置竞态；若灵动岛已启用且非明确停靠于底栏上方，直接计算避让半宽
         float islandExclDip = 0.0f;
@@ -1810,6 +1867,12 @@ void DockWindow::ApplyLiveConfig(const DockConfig& updated, bool persist) {
                                  (updated.menuBarReserveTop == m_config.menuBarReserveTop) &&
                                  (updated.menuBarPosition == m_config.menuBarPosition) &&
                                  (std::fabs(updated.menuBarScale - m_config.menuBarScale) <= 0.005f);
+    // 借鉴 4.0.5：菜单栏字体/图标颜色、自定义色、模糊度与描边对比度变化（即时刷新，不重建窗口）
+    const bool menuAppearanceChanged =
+        (updated.menuBarTextColorMode != m_config.menuBarTextColorMode) ||
+        (updated.menuBarCustomTextColor != m_config.menuBarCustomTextColor) ||
+        (std::fabs(updated.menuBarBlurRadius - m_config.menuBarBlurRadius) > 0.05f) ||
+        (std::fabs(updated.menuBarBorderOpacity - m_config.menuBarBorderOpacity) > 0.004f);
     uint32_t suiteMask = 0;
     const bool menuBarChanged = (updated.menuBarEnabled != m_config.menuBarEnabled) ||
                                 (updated.menuBarAutoHide != m_config.menuBarAutoHide) ||
@@ -1919,6 +1982,16 @@ void DockWindow::ApplyLiveConfig(const DockConfig& updated, bool persist) {
     }
 
     m_config = updated;
+    if (menuAppearanceChanged && m_config.menuBarEnabled) {
+        m_menuBar.SyncAppearance(m_config.menuBarTextColorMode, m_config.menuBarCustomTextColor,
+                                 m_config.menuBarBlurRadius, m_config.menuBarBorderOpacity);
+        for (auto& sb : m_secondaryMenuBars) {
+            if (sb) {
+                sb->SyncAppearance(m_config.menuBarTextColorMode, m_config.menuBarCustomTextColor,
+                                   m_config.menuBarBlurRadius, m_config.menuBarBorderOpacity);
+            }
+        }
+    }
     if (gameAppsChanged) {
         FullscreenDetector::SetCustomGameExecutables(m_config.gameModeApps);
     }
@@ -5130,6 +5203,8 @@ void DockWindow::SyncMultiMonitorTopology() {
                 m_config.menuBarTrayCollapsed, m_config.pinnedTrayApps, m_config.menuBarOpacity,
                 m_config.menuBarAutoHide, m_config.menuBarStyle, m_config.menuBarHiddenItems,
                 m_config.menuBarScale, m_config.menuBarPosition);
+            m_secondaryMenuBars[i]->SyncAppearance(m_config.menuBarTextColorMode, m_config.menuBarCustomTextColor,
+                                                   m_config.menuBarBlurRadius, m_config.menuBarBorderOpacity);
             m_secondaryMenuBars[i]->SetCenterExclusion(0.0f);
             m_secondaryMenuBars[i]->SetActiveAppName(fgApp);
         }
@@ -7561,6 +7636,12 @@ void DockWindow::HandleSlotLeftClick(size_t hit, int anchorCenterX, int anchorEd
             item.bounceElapsed = 0.0f;
         }
     } else if (item.kind == DockSlotKind::Tray) {
+        // 托盘图标二次点击：按下时面板已由 Dock 托盘图标打开，则本次点击=收起（不再重开，杜绝“先关再开”闪烁）。
+        if (TrayBridge::ShouldToggleTrayPanel(m_trayPopupOpenDockAtPress, false)) {
+            m_trayPopupOpenDockAtPress = false;
+            m_trayPopup.Hide();  // 兜底确保收起（外部点击守卫可能已先收起）
+            return;
+        }
         m_trayPopup.Toggle(anchorCenterX, anchorEdgeY, isTopDock, m_theme, clickDpi,
                            DockTrayPopupWindow::AnchorSource::Dock, sideMode);
     } else if (item.kind == DockSlotKind::Power) {
@@ -7667,6 +7748,15 @@ void DockWindow::HandleSlotLeftClick(size_t hit, int anchorCenterX, int anchorEd
                 // Item 4：全屏应用点击自身 Dock 图标 -> 直接退出全屏并保留在桌面，不最小化！
                 Launcher::ExitWindowFullscreen(targetMin);
                 SetTimer(m_renderHwnd, kTimerWindowSync, 140, nullptr);
+                return;
+            }
+            // 二次点击收起前的真实状态复核：仅当目标此刻确实在前台且未最小化时才收起；
+            // 若选择快照因 Z 序/焦点变化而过期，改为激活/恢复，避免“点已打开的图标反而没反应”。
+            if (!TrayBridge::ShouldToggleDockWindow(targetMin == GetForegroundWindow(),
+                                                    IsIconic(targetMin) != FALSE)) {
+                m_itemLastWakeMs[&item] = nowClickMs;
+                RestoreOrActivateWindow(targetMin, anchorCenterX, genieCenterY, clickMonitor,
+                                        item.identity.canonicalKey);
                 return;
             }
             const HMONITOR genieMon = clickMonitor ? clickMonitor : m_monitor;
@@ -9498,6 +9588,8 @@ LRESULT DockWindow::HandleInputMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             }
             m_contextMenu.Hide();
             DismissPreview(true);
+            // 记录本次按下前托盘面板是否正由 Dock 托盘图标打开：若如此，UP 时的这次点击应识别为“再点收起”。
+            m_trayPopupOpenDockAtPress = m_trayPopup.IsDockAnchored();
             m_trayPopup.Hide();
             m_stackPopup.Hide();
             SetCapture(hwnd);
@@ -9612,6 +9704,7 @@ LRESULT DockWindow::HandleInputMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             m_pressedIndex = -1;
             m_pressedItemPtr = nullptr;
             m_pressStaleSec = 0.0f;
+            m_trayPopupOpenDockAtPress = false;  // 一次点击消费完毕，复位二次点击判定状态
             Wake();
             return 0;
         }

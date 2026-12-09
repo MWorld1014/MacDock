@@ -4666,6 +4666,7 @@ void TestStartMenuSettingsShortcutLogic() {
     CHECK(!IsOpenSettingsCommandLine(L""));
     CHECK(!IsOpenSettingsCommandLine(L"C:\\MacDock.exe"));
 }
+
 void TestWallpaperLumaGridAndAdaptiveText() {
     using namespace wallpaper_luma;
     // 4×4 预乘 BGRA：左两列纯白、右两列纯黑，验证网格左右取色与文字明暗判定
@@ -4708,6 +4709,300 @@ void TestWallpaperLumaGridAndAdaptiveText() {
 
     // 半屏取样（u 0.25..0.75）应落在两列之间，避免越界
     CHECK(SampleRect(g, 0.25f, 0.25f, 0.75f, 0.75f, r, gg, b, &lum));
+}
+
+// 借鉴 4.0.5：菜单栏外观 4 键（字色/模糊/描边）的默认值、十六进制解析与四模式映射
+void TestMenuBarAppearanceKeys() {
+    // 1) 结构默认值（= 缺失键时的回退值）
+    {
+        DockConfig def;
+        CHECK(def.menuBarTextColorMode == L"auto");
+        CHECK(def.menuBarCustomTextColor == L"#1D1D1F");
+        CHECK(Near(def.menuBarBlurRadius, 24.0f));
+        CHECK(Near(def.menuBarBorderOpacity, 0.55f));
+    }
+
+    // 1b) 真实「旧配置缺键」加载：在独立数据目录写入只含 configVersion 的最小 JSON，4 键应落默认
+    {
+        const std::wstring freshDir = g_sandboxDir + L"\\mb_appearance_fresh";
+        std::error_code ec;
+        std::filesystem::create_directories(std::filesystem::path(freshDir), ec);
+        wchar_t oldBuf[32768]{};
+        const DWORD oldLen = GetEnvironmentVariableW(L"MACDOCK_DATA_DIR", oldBuf, ARRAYSIZE(oldBuf));
+        SetEnvironmentVariableW(L"MACDOCK_DATA_DIR", freshDir.c_str());
+        {
+            std::ofstream ofs(std::filesystem::path(freshDir + L"\\config.json"),
+                              std::ios::binary | std::ios::trunc);
+            const std::string minimal = "{\"configVersion\":11}";
+            ofs.write(minimal.data(), static_cast<std::streamsize>(minimal.size()));
+        }
+        const DockConfig loaded = DockConfig::LoadOrCreateDefault();
+        CHECK(loaded.menuBarTextColorMode == L"auto");
+        CHECK(loaded.menuBarCustomTextColor == L"#1D1D1F");
+        CHECK(Near(loaded.menuBarBlurRadius, 24.0f));
+        CHECK(Near(loaded.menuBarBorderOpacity, 0.55f));
+
+        // 保存后往返一致
+        DockConfig w;
+        w.menuBarTextColorMode = L"custom";
+        w.menuBarCustomTextColor = L"#FF375F";
+        w.menuBarBlurRadius = 32.0f;
+        w.menuBarBorderOpacity = 0.8f;
+        CHECK(w.Save());
+        const DockConfig rl = DockConfig::LoadOrCreateDefault();
+        CHECK(rl.menuBarTextColorMode == L"custom");
+        CHECK(rl.menuBarCustomTextColor == L"#FF375F");
+        CHECK(Near(rl.menuBarBlurRadius, 32.0f));
+        CHECK(Near(rl.menuBarBorderOpacity, 0.8f));
+
+        if (oldLen > 0 && oldLen < ARRAYSIZE(oldBuf)) {
+            SetEnvironmentVariableW(L"MACDOCK_DATA_DIR", oldBuf);
+        } else {
+            SetEnvironmentVariableW(L"MACDOCK_DATA_DIR", nullptr);
+        }
+    }
+
+    // 2) 十六进制颜色解析（含 # / 不含 # / 非法回退）
+    {
+        float r = -1.0f, g = -1.0f, b = -1.0f;
+        CHECK(ParseMenuBarHexColor(L"#1D1D1F", r, g, b));
+        CHECK(Near(r, 0x1D / 255.0f));
+        CHECK(Near(g, 0x1D / 255.0f));
+        CHECK(Near(b, 0x1F / 255.0f));
+        CHECK(ParseMenuBarHexColor(L"FF9F0A", r, g, b));
+        CHECK(Near(r, 1.0f));
+        CHECK(Near(g, 0x9F / 255.0f));
+        CHECK(Near(b, 0x0A / 255.0f));
+        // 非法输入：长度错误、含非法字符、空串，均应返回 false 且不改动输出
+        const float guard = 0.4242f;
+        r = guard;
+        g = guard;
+        b = guard;
+        CHECK(!ParseMenuBarHexColor(L"#XYZXYZ", r, g, b));
+        CHECK(!ParseMenuBarHexColor(L"#12345", r, g, b));
+        CHECK(!ParseMenuBarHexColor(L"", r, g, b));
+        CHECK(Near(r, guard));
+        CHECK(Near(g, guard));
+        CHECK(Near(b, guard));
+    }
+
+    // 3) 四模式解析/映射：auto 走自适应；dark/light 强制色；custom 用自定义色（非法回退深色字）
+    {
+        // auto：跟随 adaptiveLightText
+        const auto aLight = ResolveMenuBarForeground(L"auto", L"#1D1D1F", true);
+        CHECK(aLight.lightText);
+        CHECK(Near(aLight.r, 0.98f));
+        CHECK(Near(aLight.g, 0.99f));
+        CHECK(Near(aLight.b, 1.0f));
+        const auto aDark = ResolveMenuBarForeground(L"auto", L"#1D1D1F", false);
+        CHECK(!aDark.lightText);
+        CHECK(Near(aDark.r, 0.08f));
+        CHECK(Near(aDark.g, 0.09f));
+        CHECK(Near(aDark.b, 0.12f));
+        // dark：无论自适应如何，强制深色字
+        const auto d = ResolveMenuBarForeground(L"dark", L"#FFFFFF", true);
+        CHECK(!d.lightText);
+        CHECK(Near(d.r, 0.08f));
+        // light：无论自适应如何，强制亮白文字
+        const auto l = ResolveMenuBarForeground(L"light", L"#000000", false);
+        CHECK(l.lightText);
+        CHECK(Near(l.r, 0.98f));
+        // custom：使用自定义色（玫红 #FF375F，亮度 <0.6 → 深色副刷）
+        const auto c = ResolveMenuBarForeground(L"custom", L"#FF375F", false);
+        CHECK(Near(c.r, 1.0f));
+        CHECK(Near(c.g, 0x37 / 255.0f));
+        CHECK(Near(c.b, 0x5F / 255.0f));
+        CHECK(!c.lightText);
+        // custom：浅色自定义色 → 浅色文字
+        const auto cw = ResolveMenuBarForeground(L"custom", L"#FFFFFF", false);
+        CHECK(cw.lightText);
+        CHECK(Near(cw.r, 1.0f));
+        // custom：非法值回退深色字
+        const auto bad = ResolveMenuBarForeground(L"custom", L"#ZZZ", true);
+        CHECK(!bad.lightText);
+        CHECK(Near(bad.r, 0.08f));
+    }
+}
+
+void TestBatch3WidgetSizes() {
+    // 1) 全部 12 类 × 3 档尺寸与 4.0.5 隔离运行实测表逐项比对（来源 ai/tmp/batch3_widget_sizes.md）
+    struct Row { const wchar_t* type; float sw, sh, mw, mh, lw, lh; };
+    static const Row kRows[] = {
+        {L"clock",     156, 156, 280, 134, 348, 224},
+        {L"weather",   156, 156, 280, 158, 348, 268},
+        {L"ai",        156, 156, 280, 184, 348, 294},
+        {L"docs",      188, 188, 280, 236, 348, 344},
+        {L"clipboard", 196, 216, 280, 312, 348, 412},
+        {L"calendar",  168, 174, 280, 214, 348, 288},
+        {L"sysmon",    156, 156, 280, 152, 348, 236},
+        {L"note",      156, 156, 280, 174, 348, 296},
+        {L"battery",   156, 156, 280, 118, 348, 196},
+        {L"music",     156, 156, 280, 144, 348, 226},
+        {L"pomodoro",  156, 156, 280, 156, 348, 224},
+        {L"aviation",  252, 236, 348, 366, 436, 428},
+    };
+    for (const auto& r : kRows) {
+        const auto s = widget_layout::DimensionsForType(r.type, L"small");
+        const auto m = widget_layout::DimensionsForType(r.type, L"medium");
+        const auto l = widget_layout::DimensionsForType(r.type, L"large");
+        CHECK(Near(s.width, r.sw) && Near(s.height, r.sh));
+        CHECK(Near(m.width, r.mw) && Near(m.height, r.mh));
+        CHECK(Near(l.width, r.lw) && Near(l.height, r.lh));
+        // 默认参数必须等价于 medium（保持既有调用兼容）
+        const auto d = widget_layout::DimensionsForType(r.type);
+        CHECK(Near(d.width, r.mw) && Near(d.height, r.mh));
+    }
+
+    // 2) 默认/非法 size 一律归一到 medium
+    CHECK(widget_layout::NormalizeWidgetSize(L"") == L"medium");
+    CHECK(widget_layout::NormalizeWidgetSize(L"huge") == L"medium");
+    CHECK(widget_layout::NormalizeWidgetSize(L"SMALL") == L"medium");
+    CHECK(widget_layout::NormalizeWidgetSize(L"small") == L"small");
+    CHECK(widget_layout::NormalizeWidgetSize(L"medium") == L"medium");
+    CHECK(widget_layout::NormalizeWidgetSize(L"large") == L"large");
+    {
+        const auto bad = widget_layout::DimensionsForType(L"clock", L"gigantic");
+        const auto med = widget_layout::DimensionsForType(L"clock", L"medium");
+        CHECK(Near(bad.width, med.width) && Near(bad.height, med.height));
+    }
+
+    // 3) 尺寸变化后吸附/夹紧仍返回合法范围（复用 V350 吸附测试数据，三档宽高都试）
+    {
+        std::vector<widget_layout::WidgetRectDip> siblings = {
+            {L"clock_1", 1600.0f, 48.0f, 252.0f, 134.0f},
+        };
+        const float dims[3][2] = {{156.0f, 156.0f}, {280.0f, 152.0f}, {348.0f, 236.0f}};
+        for (const auto& wh : dims) {
+            const float w = wh[0];
+            const float h = wh[1];
+            const auto s = widget_layout::SnapWidgetDragPosition(
+                2400.0f, -80.0f, w, h, siblings, 0.0f, 28.0f, 1920.0f, 1000.0f);
+            CHECK(s.x >= 0.0f + 16.0f - 0.5f);
+            CHECK(s.x <= 1920.0f - w - 16.0f + 0.5f);
+            CHECK(s.y >= 28.0f + 16.0f - 0.5f);
+            CHECK(s.y <= 1000.0f - h - 16.0f + 0.5f);
+        }
+    }
+}
+
+// 批次 4：托盘面板二次点击 / 原生右键，程序坞图标二次点击收起——核心判定纯函数回归。
+void TestTrayAndDockToggleInteraction() {
+    using namespace TrayBridge;
+    // 托盘面板二次点击：仅「同一图标已打开面板 + 左键」才收起；右键不走收起（右键交给原生托盘菜单）。
+    CHECK(ShouldToggleTrayPanel(true, false));
+    CHECK(!ShouldToggleTrayPanel(false, false));
+    CHECK(!ShouldToggleTrayPanel(true, true));
+    CHECK(!ShouldToggleTrayPanel(false, true));
+
+    // 程序坞图标二次点击收起：仅「目标在前台且未最小化」才收起，否则激活/恢复。
+    CHECK(ShouldToggleDockWindow(true, false));
+    CHECK(!ShouldToggleDockWindow(false, false));
+    CHECK(!ShouldToggleDockWindow(true, true));
+    CHECK(!ShouldToggleDockWindow(false, true));
+
+    // 同一托盘图标锚点判定（区分“再点同一图标”与“点了别处后重开”）：含容差内、边界、容差外。
+    CHECK(IsSameTrayTriggerAnchor(100, 200, 100, 200, 16, 16));
+    CHECK(IsSameTrayTriggerAnchor(100, 200, 110, 210, 16, 16));
+    CHECK(IsSameTrayTriggerAnchor(100, 200, 84, 184, 16, 16));   // 恰好等于容差边界
+    CHECK(!IsSameTrayTriggerAnchor(100, 200, 83, 184, 16, 16));  // 越过容差
+    CHECK(!IsSameTrayTriggerAnchor(100, 200, 130, 200, 16, 16));
+}
+
+// 批次 6：5 步新手引导版本判定 + 一键恢复默认设置（外观/布局/尺寸/快捷键）纯函数验证
+void TestBatch6OnboardingAndReset() {
+    // 版本判定：从未看过→弹；已见版本相同→不弹；版本不同（含升级/降级）→弹；空当前版本→不弹。
+    CHECK(ShouldShowOnboarding(L"", L"4.0.2"));
+    CHECK(!ShouldShowOnboarding(L"4.0.2", L"4.0.2"));
+    CHECK(ShouldShowOnboarding(L"4.0.1", L"4.0.2"));
+    CHECK(ShouldShowOnboarding(L"4.0.5", L"4.0.2"));
+    CHECK(!ShouldShowOnboarding(L"", L""));
+
+    // 默认值参照来源（与实现一致：字段默认构造 + DefaultWidgets）
+    DockConfig def{};
+    def.widgets = DockConfig::DefaultWidgets();
+
+    // 构造一份「既有用户数据、又有大量个性化外观/布局/快捷键」的配置
+    DockConfig cfg;
+    cfg.widgets = DockConfig::DefaultWidgets();
+    // —— 用户数据（重置后必须原样保留）——
+    cfg.pinned = {{L"我的应用", L"C:\\Apps\\my.exe", L"", L""}};
+    cfg.quickNote = L"这是用户便签，不能丢";
+    cfg.wallpaperMode = L"rotate";
+    cfg.fixedWallpaperPath = L"C:\\Wallpapers\\mine.heic";
+    cfg.customWallpaperDir = L"C:\\Wallpapers";
+    cfg.wallpaperIndex = 12;
+    DesktopBoxConfig box;
+    box.id = L"box_1";
+    box.title = L"我的收纳筐";
+    cfg.desktopBoxes = {box};
+    // —— 个性化外观 / 布局 / 尺寸 / 快捷键（重置后应回到默认）——
+    cfg.dockTheme = L"aurora_neon";
+    cfg.dockTintStyle = L"rose_quartz";
+    cfg.indicatorStyle = L"pill";
+    cfg.glassOpacity = 0.85f;
+    cfg.blurRadius = 44.0f;
+    cfg.cornerRadius = 30.0f;
+    cfg.dockPosition = L"left";
+    cfg.dockMonitorMode = L"secondary";
+    cfg.iconSize = 90.0f;
+    cfg.magnification = 2.2f;
+    cfg.bottomMargin = 60.0f;
+    cfg.menuBarPosition = L"left";
+    cfg.menuBarEnabled = false;
+    cfg.menuBarOpacity = 0.80f;
+    cfg.menuBarScale = 1.4f;
+    cfg.launchpadGlassStyle = L"frosted_silk";
+    cfg.launchpadGlassOpacity = 0.9f;
+    if (!cfg.widgets.empty()) {
+        cfg.widgets[0].x = 999.0f;
+        cfg.widgets[0].y = 777.0f;
+    }
+    cfg.launchpadHotkey = L"ctrl+alt+1";
+    cfg.quickSearchHotkey = L"alt+space";
+    cfg.enableGlobalHotkeys = true;
+    cfg.hotCornerTopLeft = 1;
+
+    ResetAppearanceDefaults(cfg);
+
+    // —— 外观 / 布局 / 尺寸 / 快捷键 已恢复默认 ——
+    CHECK(cfg.dockTheme == def.dockTheme);
+    CHECK(cfg.dockTintStyle == def.dockTintStyle);
+    CHECK(cfg.indicatorStyle == def.indicatorStyle);
+    CHECK(Near(cfg.glassOpacity, def.glassOpacity));
+    CHECK(Near(cfg.blurRadius, def.blurRadius));
+    CHECK(Near(cfg.cornerRadius, def.cornerRadius));
+    CHECK(cfg.dockPosition == def.dockPosition);
+    CHECK(cfg.dockMonitorMode == def.dockMonitorMode);
+    CHECK(Near(cfg.iconSize, def.iconSize));
+    CHECK(Near(cfg.magnification, def.magnification));
+    CHECK(Near(cfg.bottomMargin, def.bottomMargin));
+    CHECK(cfg.menuBarPosition == def.menuBarPosition);
+    CHECK(cfg.menuBarEnabled == def.menuBarEnabled);
+    CHECK(Near(cfg.menuBarOpacity, def.menuBarOpacity));
+    CHECK(Near(cfg.menuBarScale, def.menuBarScale));
+    CHECK(cfg.launchpadGlassStyle == def.launchpadGlassStyle);
+    CHECK(Near(cfg.launchpadGlassOpacity, def.launchpadGlassOpacity));
+    CHECK(cfg.launchpadHotkey == def.launchpadHotkey);
+    CHECK(cfg.quickSearchHotkey == def.quickSearchHotkey);
+    CHECK(cfg.enableGlobalHotkeys == def.enableGlobalHotkeys);
+    CHECK(cfg.hotCornerTopLeft == def.hotCornerTopLeft);
+    CHECK(cfg.widgets.size() == def.widgets.size());
+    CHECK(!cfg.widgets.empty());
+    if (!cfg.widgets.empty()) {
+        CHECK(Near(cfg.widgets[0].x, def.widgets[0].x));
+        CHECK(Near(cfg.widgets[0].y, def.widgets[0].y));
+    }
+
+    // —— 用户数据原样保留，绝不删除 ——
+    CHECK(cfg.pinned.size() == 1);
+    CHECK(cfg.pinned[0].target == L"C:\\Apps\\my.exe");
+    CHECK(cfg.quickNote == L"这是用户便签，不能丢");
+    CHECK(cfg.wallpaperMode == L"rotate");
+    CHECK(cfg.fixedWallpaperPath == L"C:\\Wallpapers\\mine.heic");
+    CHECK(cfg.customWallpaperDir == L"C:\\Wallpapers");
+    CHECK(cfg.wallpaperIndex == 12);
+    CHECK(cfg.desktopBoxes.size() == 1);
+    CHECK(cfg.desktopBoxes[0].title == L"我的收纳筐");
 }
 
 int main() {
@@ -4764,7 +5059,11 @@ int main() {
     TestV402SuperGrillSlice3PowerTierAndDgpuSleep();
     TestSolarWallpaperFramePicking();
     TestStartMenuSettingsShortcutLogic();
-    TestWallpaperLumaGridAndAdaptiveText();
+TestWallpaperLumaGridAndAdaptiveText();
+    TestMenuBarAppearanceKeys();
+    TestBatch3WidgetSizes();
+    TestTrayAndDockToggleInteraction();
+    TestBatch6OnboardingAndReset();
     if (SUCCEEDED(hr)) CoUninitialize();
     std::printf("All LayoutTests passed.\n");
     return 0;

@@ -27,8 +27,7 @@ std::wstring ProtectSecretForSave(const std::wstring& plain, const std::wstring&
     return DockConfig::ProtectSecret(plain, false);
 }
 
-std::wstring ReadStringOr(const JsonObject& obj, std::wstring_view key, const std::wstring& def) {
-    if (!obj.HasKey(key)) return def;
+std::wstring ReadStringOr(const JsonObject& obj, std::wstring_view key, const std::wstring& def) {    if (!obj.HasKey(key)) return def;
     const auto val = obj.Lookup(key);
     if (val.ValueType() == winrt::Windows::Data::Json::JsonValueType::String) {
         return std::wstring(val.GetString());
@@ -150,6 +149,70 @@ void SnapshotConfigBeforeReset() {
 }
 
 }  // namespace
+
+// ---- 菜单栏字体/图标前景色解析（纯函数，供渲染层与单测复用）----
+bool ParseMenuBarHexColor(const std::wstring& hex, float& r, float& g, float& b) {
+    std::wstring s = hex;
+    if (!s.empty() && s[0] == L'#') s.erase(0, 1);
+    if (s.size() != 6) return false;
+    auto hexVal = [](wchar_t c) -> int {
+        if (c >= L'0' && c <= L'9') return c - L'0';
+        if (c >= L'a' && c <= L'f') return c - L'a' + 10;
+        if (c >= L'A' && c <= L'F') return c - L'A' + 10;
+        return -1;
+    };
+    int v[6]{};
+    for (int i = 0; i < 6; ++i) {
+        v[i] = hexVal(s[static_cast<size_t>(i)]);
+        if (v[i] < 0) return false;
+    }
+    r = static_cast<float>(v[0] * 16 + v[1]) / 255.0f;
+    g = static_cast<float>(v[2] * 16 + v[3]) / 255.0f;
+    b = static_cast<float>(v[4] * 16 + v[5]) / 255.0f;
+    return true;
+}
+
+MenuBarForeground ResolveMenuBarForeground(const std::wstring& mode, const std::wstring& customHex,
+                                           bool adaptiveLightText) {
+    MenuBarForeground out;
+    auto setDarkText = [&out]() {
+        out.r = 0.08f;
+        out.g = 0.09f;
+        out.b = 0.12f;
+        out.a = 0.96f;
+        out.lightText = false;
+    };
+    auto setLightText = [&out]() {
+        out.r = 0.98f;
+        out.g = 0.99f;
+        out.b = 1.0f;
+        out.a = 0.98f;
+        out.lightText = true;
+    };
+    if (mode == L"dark") {
+        setDarkText();
+    } else if (mode == L"light") {
+        setLightText();
+    } else if (mode == L"custom") {
+        float cr = 0.0f, cg = 0.0f, cb = 0.0f;
+        if (ParseMenuBarHexColor(customHex, cr, cg, cb)) {
+            out.r = cr;
+            out.g = cg;
+            out.b = cb;
+            out.a = 0.98f;
+            out.lightText = (0.299f * cr + 0.587f * cg + 0.114f * cb) > 0.6f;
+        } else {
+            setDarkText();
+        }
+    } else {  // auto
+        if (adaptiveLightText) {
+            setLightText();
+        } else {
+            setDarkText();
+        }
+    }
+    return out;
+}
 
 // 使用当前 Windows 用户 DPAPI 加密敏感凭据（API Key / 邮箱授权码），杜绝 config.json 明文落盘（BUG-P0-15）
 std::wstring DockConfig::ProtectSecret(const std::wstring& plain, bool preserveExistingDpapi) {
@@ -347,6 +410,88 @@ DockConfig DockConfig::ResetToDefault() {
         LOG(L"DockConfig::ResetToDefault: Save() failed while overwriting config and backups.");
     }
     return cfg;
+}
+
+bool ShouldShowOnboarding(const std::wstring& seenVersion, const std::wstring& currentVersion) {
+    if (currentVersion.empty()) return false;   // 无当前版本号时不弹，避免异常情况下反复打扰
+    if (seenVersion.empty()) return true;       // 从未看过引导（全新安装/首次升级）
+    return seenVersion != currentVersion;       // 已见版本与当前版本不一致（升级/降级/重装）时重播
+}
+
+void ResetAppearanceDefaults(DockConfig& cfg) {
+    // 唯一默认值来源：DockConfig 的字段内联默认构造 + DefaultWidgets()，不手写第二套默认值。
+    DockConfig def{};
+    def.widgets = DockConfig::DefaultWidgets();
+
+    // ---- 1) 外观主题：程序坞玻璃/色调/图标风格、Finder 栏与启动台光学 ----
+    cfg.dockGlassEnabled = def.dockGlassEnabled;
+    cfg.dockTheme = def.dockTheme;
+    cfg.dockTintStyle = def.dockTintStyle;
+    cfg.indicatorStyle = def.indicatorStyle;
+    cfg.useMacSystemIcons = def.useMacSystemIcons;
+    cfg.enableIconReflections = def.enableIconReflections;
+    cfg.glassOpacity = def.glassOpacity;
+    cfg.blurRadius = def.blurRadius;
+    cfg.cornerRadius = def.cornerRadius;
+    cfg.menuBarStyle = def.menuBarStyle;
+    cfg.menuBarOpacity = def.menuBarOpacity;
+    cfg.menuBarScale = def.menuBarScale;
+    cfg.launchpadGlassStyle = def.launchpadGlassStyle;
+    cfg.launchpadGlassOpacity = def.launchpadGlassOpacity;
+    cfg.launchpadBlurRadius = def.launchpadBlurRadius;
+
+    // ---- 2) 程序坞布局：停靠、尺寸、间距、弹簧与触边参数 ----
+    cfg.dockPosition = def.dockPosition;
+    cfg.dockMonitorMode = def.dockMonitorMode;
+    cfg.taskbarMode = def.taskbarMode;
+    cfg.dockReserveWorkArea = def.dockReserveWorkArea;
+    cfg.iconSize = def.iconSize;
+    cfg.magnification = def.magnification;
+    cfg.sigmaIcons = def.sigmaIcons;
+    cfg.iconSpacing = def.iconSpacing;
+    cfg.paddingX = def.paddingX;
+    cfg.paddingY = def.paddingY;
+    cfg.bottomMargin = def.bottomMargin;
+    cfg.separatorWidth = def.separatorWidth;
+    cfg.springResponse = def.springResponse;
+    cfg.springDamping = def.springDamping;
+    cfg.tooltipDelayMs = def.tooltipDelayMs;
+    cfg.hideRevealDelayMs = def.hideRevealDelayMs;
+
+    // ---- 3) 顶部栏（Finder 菜单栏）布局 ----
+    cfg.menuBarEnabled = def.menuBarEnabled;
+    cfg.menuBarAutoHide = def.menuBarAutoHide;
+    cfg.menuBarReserveTop = def.menuBarReserveTop;
+    cfg.menuBarPosition = def.menuBarPosition;
+
+    // ---- 4) 小组件尺寸/布局与外观（不重置 Master 开关与收纳筐，保护用户文件）----
+    cfg.widgetTransparent = def.widgetTransparent;
+    cfg.widgetOpacity = def.widgetOpacity;
+    cfg.widgets = def.widgets;   // 小组件位置/尺寸/启用态回到默认布局
+
+    // ---- 5) 快捷键：全局钩子开关、热键绑定与触发角 ----
+    cfg.enableGlobalHotkeys = def.enableGlobalHotkeys;
+    cfg.enableWinDigitHotkeys = def.enableWinDigitHotkeys;
+    cfg.enableMouseSideSnap = def.enableMouseSideSnap;
+    cfg.enableSnapHotkeys = def.enableSnapHotkeys;
+    cfg.enableDoubleCtrlSearch = def.enableDoubleCtrlSearch;
+    cfg.quickSearchHotkey = def.quickSearchHotkey;
+    cfg.launchpadHotkey = def.launchpadHotkey;
+    cfg.spotlightHotkey = def.spotlightHotkey;
+    cfg.missionControlHotkey = def.missionControlHotkey;
+    cfg.stageManagerHotkey = def.stageManagerHotkey;
+    cfg.controlCenterHotkey = def.controlCenterHotkey;
+    cfg.notificationCenterHotkey = def.notificationCenterHotkey;
+    cfg.toggleTaskbarHotkey = def.toggleTaskbarHotkey;
+    cfg.enableHotCorners = def.enableHotCorners;
+    cfg.hotCornerTopLeft = def.hotCornerTopLeft;
+    cfg.hotCornerTopRight = def.hotCornerTopRight;
+    cfg.hotCornerBottomLeft = def.hotCornerBottomLeft;
+    cfg.hotCornerBottomRight = def.hotCornerBottomRight;
+
+    // 明确保留（此函数不触碰）：pinned（程序坞固定应用）、desktopBoxes（收纳筐列表及其文件映射）、
+    // quickNote（用户便签）、wallpaper*（壁纸目录与选择）、aiProviders/emailAccounts、launchpadCustomApps、
+    // tray*/pinnedTrayApps 等用户数据与身份信息。
 }
 
 DockConfig DockConfig::LoadOrCreateDefault() {
@@ -648,6 +793,14 @@ DockConfig DockConfig::LoadOrCreateDefault() {
         cfg.menuBarStyle = L"adaptive";
     }
     cfg.menuBarOpacity = ReadFloatOr(root, L"menuBarOpacity", 0.16f, 0.00f, 0.85f);
+    cfg.menuBarTextColorMode = ReadStringOr(root, L"menuBarTextColorMode", L"auto");
+    if (cfg.menuBarTextColorMode != L"auto" && cfg.menuBarTextColorMode != L"dark" &&
+        cfg.menuBarTextColorMode != L"light" && cfg.menuBarTextColorMode != L"custom") {
+        cfg.menuBarTextColorMode = L"auto";
+    }
+    cfg.menuBarCustomTextColor = ReadStringOr(root, L"menuBarCustomTextColor", L"#1D1D1F");
+    cfg.menuBarBlurRadius = ReadFloatOr(root, L"menuBarBlurRadius", 24.0f, 0.0f, 40.0f);
+    cfg.menuBarBorderOpacity = ReadFloatOr(root, L"menuBarBorderOpacity", 0.55f, 0.0f, 1.0f);
     cfg.menuBarScale = ReadFloatOr(root, L"menuBarScale", 1.0f, 0.80f, 1.45f);
     cfg.menuBarPosition = ReadStringOr(root, L"menuBarPosition", L"top");
     if (cfg.menuBarPosition != L"top" && cfg.menuBarPosition != L"left" && cfg.menuBarPosition != L"right") {
@@ -871,6 +1024,10 @@ DockConfig DockConfig::LoadOrCreateDefault() {
                 wc.transparent = ReadBoolOr(w, L"transparent", false);
                 wc.stackId = ReadStringOr(w, L"stackId", L"");
                 wc.stackOrder = static_cast<int>(ReadFloatOr(w, L"stackOrder", 0.0f, 0.0f, 99.0f));
+                wc.size = ReadStringOr(w, L"size", L"medium");
+                if (wc.size != L"small" && wc.size != L"medium" && wc.size != L"large") {
+                    wc.size = L"medium";  // 缺失/非法尺寸值统一回退中尺寸，保证旧配置无损迁移
+                }
                 if (!wc.id.empty()) cfg.widgets.push_back(std::move(wc));
             }
         }
@@ -1014,6 +1171,7 @@ DockConfig DockConfig::LoadOrCreateDefault() {
     cfg.autoCheckUpdates = ReadBoolOr(root, L"autoCheckUpdates", true);
     cfg.ignoredUpdateVersion = ReadStringOr(root, L"ignoredUpdateVersion", L"");
     cfg.lastAppliedAppVersion = ReadStringOr(root, L"lastAppliedAppVersion", L"");
+    cfg.onboardingSeenVersion = ReadStringOr(root, L"onboardingSeenVersion", L"");
 
     const bool versionUpdatedOrFirstApply = (cfg.lastAppliedAppVersion != kMacDockVersionStr);
     if (versionUpdatedOrFirstApply) {
@@ -1212,6 +1370,10 @@ bool DockConfig::Save() const {
     root.Insert(L"menuBarReserveTop", JsonValue::CreateBooleanValue(menuBarReserveTop));
     root.Insert(L"menuBarStyle", JsonValue::CreateStringValue(menuBarStyle));
     root.Insert(L"menuBarOpacity", JsonValue::CreateNumberValue(menuBarOpacity));
+    root.Insert(L"menuBarTextColorMode", JsonValue::CreateStringValue(menuBarTextColorMode));
+    root.Insert(L"menuBarCustomTextColor", JsonValue::CreateStringValue(menuBarCustomTextColor));
+    root.Insert(L"menuBarBlurRadius", JsonValue::CreateNumberValue(menuBarBlurRadius));
+    root.Insert(L"menuBarBorderOpacity", JsonValue::CreateNumberValue(menuBarBorderOpacity));
     root.Insert(L"menuBarScale", JsonValue::CreateNumberValue(menuBarScale));
     root.Insert(L"menuBarPosition", JsonValue::CreateStringValue(menuBarPosition));
     root.Insert(L"menuBarTrayCollapsed", JsonValue::CreateBooleanValue(menuBarTrayCollapsed));
@@ -1346,6 +1508,7 @@ bool DockConfig::Save() const {
             o.Insert(L"stackId", JsonValue::CreateStringValue(w.stackId));
             o.Insert(L"stackOrder", JsonValue::CreateNumberValue(w.stackOrder));
         }
+        o.Insert(L"size", JsonValue::CreateStringValue(w.size.empty() ? std::wstring(L"medium") : w.size));
         wArr.Append(o);
     }
     root.Insert(L"widgets", wArr);
@@ -1422,6 +1585,7 @@ bool DockConfig::Save() const {
 
     root.Insert(L"autoCheckUpdates", JsonValue::CreateBooleanValue(autoCheckUpdates));
     root.Insert(L"ignoredUpdateVersion", JsonValue::CreateStringValue(ignoredUpdateVersion));
+    root.Insert(L"onboardingSeenVersion", JsonValue::CreateStringValue(onboardingSeenVersion));
     root.Insert(L"lastAppliedAppVersion",
                 JsonValue::CreateStringValue(lastAppliedAppVersion.empty() ? std::wstring(kMacDockVersionStr)
                                                                            : lastAppliedAppVersion));
