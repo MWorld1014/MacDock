@@ -287,6 +287,18 @@
 - **涉及文件**：`src/shell/TrayBridge.h`、`src/dock/DockTrayPopupWindow.{h,cpp}`、`src/dock/DockWindow.{h,cpp}`、`tests/LayoutTests.cpp`。
 - **验证**：worktree 根 `powershell -File .\build.ps1 -Config Release` 编译通过，`ctest` 全绿；新增 `TestTrayAndDockToggleInteraction` 覆盖 `ShouldToggleTrayPanel` / `ShouldToggleDockWindow` / `IsSameTrayTriggerAnchor`。真机需复核：Dock 托盘图标连点两次能收起不闪；菜单栏托盘按钮连点两次能收起；点面板外任意处/切走焦点自动收起；右键托盘应用弹原生菜单且不激活；已打开且在前的应用点 Dock 图标立即收起、未打开应用点开。
 
+## 25. 借鉴 4.0.5：5 步新手引导 + 一键恢复默认设置
+
+提交：本提交
+
+- **改动**：新增 5 步「新手引导」自绘卡片窗口（类名 `MacDockOnboardingWindow`，标题「欢迎使用 MacDock」），文案严格照 4.0.5 实证：①「偏好设置」快捷入口 ②顶部栏字色/模糊度与秒开秒关 ③台前调度编组与 MathType 兼容 ④小组件三尺寸/跨屏/高 DPI ⑤一键恢复默认设置（正文含「重置外观、布局、小组件与快捷键为初始默认值」及收纳筐文件保留说明）。交互与 4.0.5 一致：右上角「跳过 Skip」、底部 5 个进度点、按钮「立即打开偏好设置 / 上一步 / 继续（最后一步为开始使用）」。
+- **触发**：配置新增 `onboardingSeenVersion`；`ShouldShowOnboarding(seen, current)` 判定「从未看过或版本不同」时首启弹出，跳过/完成写回当前版本。设置页「通用外观」新增「重播交互式新手引导」入口。
+- **一键恢复默认设置**：「通用外观」首屏新增按钮（与重播入口并排），重置**外观主题 / 程序坞与顶部栏布局 / 小组件尺寸与快捷键**为默认值；默认值统一复用 `DockConfig` 字段默认构造与 `DockConfig::DefaultWidgets()`，不手写第二套。明确保留 `pinned`（固定应用）、`desktopBoxes`（收纳筐列表及用户文件映射）、`quickNote`（便签）、`wallpaper*`（壁纸目录/选择）等用户数据。
+- **二次确认**：点击按钮弹出 `MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2` 确认框，写明重置范围与保留项；取消不做任何改动。确认后 `DockConfig::ResetToDefault` 的 `config-history` 快照机制仍可找回（走 `SaveConfigSync` 前的现有备份路径）。
+- **引导是否重播**：恢复默认**不强制**重播引导（沿用 4.0.5「设置新增一键恢复默认设置与本交互引导重播入口」语义：恢复默认只重置上述字段，不改 `onboardingSeenVersion`；用户可从设置页主动「重播」）。
+- **涉及文件**：`src/app/Config.h`、`src/app/Config.cpp`（新增字段 + `ShouldShowOnboarding`/`ResetAppearanceDefaults` 纯函数 + 读写持久化）、`src/ui/OnboardingWindow.h`、`src/ui/OnboardingWindow.cpp`（新增）、`src/ui/SettingsWindow.h`、`src/ui/SettingsWindow.cpp`（新增回调、通用外观新区块与按钮、二次确认）、`src/dock/DockWindow.h`、`src/dock/DockWindow.cpp`（初始化/接线 `ShowOnboarding` 与 `ResetAppearanceToDefaults`）、`src/app/App.cpp`（首启接线）、`tests/LayoutTests.cpp`（`TestBatch6OnboardingAndReset`）。
+- **验证**：Release 编译通过，LayoutTests 全绿（新增版本判定、关键字段重置值、用户数据保留三组断言）。
+
 ---
 
 ## 验证方式

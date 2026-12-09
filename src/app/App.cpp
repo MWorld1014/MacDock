@@ -15,6 +15,8 @@ int App::Run(HINSTANCE hInst) {
     m_clock.Initialize();
     const DockConfig cfg = DockConfig::LoadOrCreateDefault();
     m_dock.Create(hInst, cfg, [this]() { m_animating = true; });
+    // 首启 / 升级后自动浮现 5 步新手引导（按 onboardingSeenVersion 判定；跳过/完成后写回当前版本）。
+    m_dock.ShowOnboardingIfNeeded();
 
     double lastTime = m_clock.Now();
     MSG msg{};

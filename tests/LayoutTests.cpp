@@ -4908,6 +4908,103 @@ void TestTrayAndDockToggleInteraction() {
     CHECK(!IsSameTrayTriggerAnchor(100, 200, 130, 200, 16, 16));
 }
 
+// 批次 6：5 步新手引导版本判定 + 一键恢复默认设置（外观/布局/尺寸/快捷键）纯函数验证
+void TestBatch6OnboardingAndReset() {
+    // 版本判定：从未看过→弹；已见版本相同→不弹；版本不同（含升级/降级）→弹；空当前版本→不弹。
+    CHECK(ShouldShowOnboarding(L"", L"4.0.2"));
+    CHECK(!ShouldShowOnboarding(L"4.0.2", L"4.0.2"));
+    CHECK(ShouldShowOnboarding(L"4.0.1", L"4.0.2"));
+    CHECK(ShouldShowOnboarding(L"4.0.5", L"4.0.2"));
+    CHECK(!ShouldShowOnboarding(L"", L""));
+
+    // 默认值参照来源（与实现一致：字段默认构造 + DefaultWidgets）
+    DockConfig def{};
+    def.widgets = DockConfig::DefaultWidgets();
+
+    // 构造一份「既有用户数据、又有大量个性化外观/布局/快捷键」的配置
+    DockConfig cfg;
+    cfg.widgets = DockConfig::DefaultWidgets();
+    // —— 用户数据（重置后必须原样保留）——
+    cfg.pinned = {{L"我的应用", L"C:\\Apps\\my.exe", L"", L""}};
+    cfg.quickNote = L"这是用户便签，不能丢";
+    cfg.wallpaperMode = L"rotate";
+    cfg.fixedWallpaperPath = L"C:\\Wallpapers\\mine.heic";
+    cfg.customWallpaperDir = L"C:\\Wallpapers";
+    cfg.wallpaperIndex = 12;
+    DesktopBoxConfig box;
+    box.id = L"box_1";
+    box.title = L"我的收纳筐";
+    cfg.desktopBoxes = {box};
+    // —— 个性化外观 / 布局 / 尺寸 / 快捷键（重置后应回到默认）——
+    cfg.dockTheme = L"aurora_neon";
+    cfg.dockTintStyle = L"rose_quartz";
+    cfg.indicatorStyle = L"pill";
+    cfg.glassOpacity = 0.85f;
+    cfg.blurRadius = 44.0f;
+    cfg.cornerRadius = 30.0f;
+    cfg.dockPosition = L"left";
+    cfg.dockMonitorMode = L"secondary";
+    cfg.iconSize = 90.0f;
+    cfg.magnification = 2.2f;
+    cfg.bottomMargin = 60.0f;
+    cfg.menuBarPosition = L"left";
+    cfg.menuBarEnabled = false;
+    cfg.menuBarOpacity = 0.80f;
+    cfg.menuBarScale = 1.4f;
+    cfg.launchpadGlassStyle = L"frosted_silk";
+    cfg.launchpadGlassOpacity = 0.9f;
+    if (!cfg.widgets.empty()) {
+        cfg.widgets[0].x = 999.0f;
+        cfg.widgets[0].y = 777.0f;
+    }
+    cfg.launchpadHotkey = L"ctrl+alt+1";
+    cfg.quickSearchHotkey = L"alt+space";
+    cfg.enableGlobalHotkeys = true;
+    cfg.hotCornerTopLeft = 1;
+
+    ResetAppearanceDefaults(cfg);
+
+    // —— 外观 / 布局 / 尺寸 / 快捷键 已恢复默认 ——
+    CHECK(cfg.dockTheme == def.dockTheme);
+    CHECK(cfg.dockTintStyle == def.dockTintStyle);
+    CHECK(cfg.indicatorStyle == def.indicatorStyle);
+    CHECK(Near(cfg.glassOpacity, def.glassOpacity));
+    CHECK(Near(cfg.blurRadius, def.blurRadius));
+    CHECK(Near(cfg.cornerRadius, def.cornerRadius));
+    CHECK(cfg.dockPosition == def.dockPosition);
+    CHECK(cfg.dockMonitorMode == def.dockMonitorMode);
+    CHECK(Near(cfg.iconSize, def.iconSize));
+    CHECK(Near(cfg.magnification, def.magnification));
+    CHECK(Near(cfg.bottomMargin, def.bottomMargin));
+    CHECK(cfg.menuBarPosition == def.menuBarPosition);
+    CHECK(cfg.menuBarEnabled == def.menuBarEnabled);
+    CHECK(Near(cfg.menuBarOpacity, def.menuBarOpacity));
+    CHECK(Near(cfg.menuBarScale, def.menuBarScale));
+    CHECK(cfg.launchpadGlassStyle == def.launchpadGlassStyle);
+    CHECK(Near(cfg.launchpadGlassOpacity, def.launchpadGlassOpacity));
+    CHECK(cfg.launchpadHotkey == def.launchpadHotkey);
+    CHECK(cfg.quickSearchHotkey == def.quickSearchHotkey);
+    CHECK(cfg.enableGlobalHotkeys == def.enableGlobalHotkeys);
+    CHECK(cfg.hotCornerTopLeft == def.hotCornerTopLeft);
+    CHECK(cfg.widgets.size() == def.widgets.size());
+    CHECK(!cfg.widgets.empty());
+    if (!cfg.widgets.empty()) {
+        CHECK(Near(cfg.widgets[0].x, def.widgets[0].x));
+        CHECK(Near(cfg.widgets[0].y, def.widgets[0].y));
+    }
+
+    // —— 用户数据原样保留，绝不删除 ——
+    CHECK(cfg.pinned.size() == 1);
+    CHECK(cfg.pinned[0].target == L"C:\\Apps\\my.exe");
+    CHECK(cfg.quickNote == L"这是用户便签，不能丢");
+    CHECK(cfg.wallpaperMode == L"rotate");
+    CHECK(cfg.fixedWallpaperPath == L"C:\\Wallpapers\\mine.heic");
+    CHECK(cfg.customWallpaperDir == L"C:\\Wallpapers");
+    CHECK(cfg.wallpaperIndex == 12);
+    CHECK(cfg.desktopBoxes.size() == 1);
+    CHECK(cfg.desktopBoxes[0].title == L"我的收纳筐");
+}
+
 int main() {
     SandboxGuard sandboxGuard;
     const HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -4966,6 +5063,7 @@ TestWallpaperLumaGridAndAdaptiveText();
     TestMenuBarAppearanceKeys();
     TestBatch3WidgetSizes();
     TestTrayAndDockToggleInteraction();
+    TestBatch6OnboardingAndReset();
     if (SUCCEEDED(hr)) CoUninitialize();
     std::printf("All LayoutTests passed.\n");
     return 0;

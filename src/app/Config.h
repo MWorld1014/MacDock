@@ -299,6 +299,9 @@ struct DockConfig {
     bool autoCheckUpdates = true;
     std::wstring ignoredUpdateVersion;
     std::wstring lastAppliedAppVersion;     // 记录上次应用更新默认策略的版本号，每次下载/更新版本自动开启 Finder 栏、工作区预留与全屏隐藏
+    // 最近一次「跳过 / 开始使用」新手引导时的版本号；为空表示从未看过引导。
+    // 版本号与当前 kMacDockVersionStr 不一致（升级/重装）时，首启会再次弹出 5 步新手引导。
+    std::wstring onboardingSeenVersion;
 
     std::vector<DockItemConfig> pinned;
 
@@ -317,3 +320,12 @@ struct DockConfig {
 };
 
 inline constexpr const wchar_t* kMacDockVersionW = kMacDockVersionStr;
+
+// 是否应在新版本首启时展示「5 步新手引导」：从未看过（seenVersion 为空）或已见版本与当前版本不一致时展示。
+// 纯函数，便于单元测试覆盖版本比较分支。
+bool ShouldShowOnboarding(const std::wstring& seenVersion, const std::wstring& currentVersion);
+
+// 「一键恢复默认设置」：把外观主题、程序坞与顶部栏布局、小组件尺寸与快捷键恢复为初始默认值。
+// 默认值统一复用 DockConfig 的字段默认构造与 DockConfig::DefaultWidgets()，绝不手写第二套默认值；
+// 不删除/重置 wallpapers、收纳筐用户文件（desktopBoxes 列表）、用户便签（quickNote）、固定应用（pinned）等用户数据。
+void ResetAppearanceDefaults(DockConfig& cfg);

@@ -642,6 +642,7 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
     m_stackPopup.Initialize(hInst, m_comp, m_gfx);
     m_calendarPopup.Initialize(hInst, m_comp, m_gfx);
     m_floatingTip.Initialize(hInst, m_gfx);
+    m_onboarding.Initialize(hInst, m_gfx);
 
     m_settings.Initialize(hInst, m_comp, m_gfx, &m_wallpaperMgr, &m_updateChecker, &m_bugService, {
         [this](const DockConfig& updated, bool persist) { ApplyLiveConfig(updated, persist); },
@@ -787,6 +788,8 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
         },
         [this](const std::wstring& pinKey) { return IsTrayAppSystem(pinKey); },
         [this](const std::wstring& pinKey, bool systemGroup) { SetTrayAppSystem(pinKey, systemGroup); },
+        [this]() { ResetAppearanceToDefaults(); },
+        [this]() { ShowOnboarding(); },
     });
 
     m_bugService.Start(
@@ -1424,6 +1427,39 @@ void DockWindow::RestoreLastBackup() {
     ReloadConfig(DockConfig::LoadOrCreateDefault());
     MessageBoxW(m_renderHwnd, (L"已恢复最近一次备份：\n" + latest).c_str(),
                 L"恢复上一次备份的设置", MB_OK | MB_ICONINFORMATION);
+}
+
+// 「一键恢复默认设置」：仅重置外观主题 / 程序坞与顶部栏布局 / 小组件尺寸 / 快捷键，
+// 保留壁纸、收纳筐用户文件、便签与固定应用等数据；写盘后立即刷新所有窗口（不弹二次确认，确认在设置页内完成）。
+void DockWindow::ResetAppearanceToDefaults() {
+    DockConfig next = m_config;
+    ResetAppearanceDefaults(next);
+    SaveConfigSync(next);
+    ReloadConfig(next);            // 同步刷新 Dock / 菜单栏 / 小组件 / 设置页等全部窗口
+    m_settings.SyncConfig(m_config);
+    Wake();
+}
+
+void DockWindow::PersistOnboardingSeen() {
+    if (m_config.onboardingSeenVersion != kMacDockVersionStr) {
+        m_config.onboardingSeenVersion = kMacDockVersionStr;
+        SaveConfigSync(m_config);
+    }
+}
+
+void DockWindow::ShowOnboardingIfNeeded() {
+    if (ShouldShowOnboarding(m_config.onboardingSeenVersion, kMacDockVersionStr)) {
+        ShowOnboarding();
+    }
+}
+
+void DockWindow::ShowOnboarding() {
+    m_onboarding.Show(
+        m_monitor, m_theme, m_dpiScale,
+        OnboardingWindow::Callbacks{
+            [this]() { m_settings.Show(m_config, m_theme, m_dpiScale, settings_tabs::General); },
+            [this]() { PersistOnboardingSeen(); },
+        });
 }
 
 void DockWindow::HandleDeviceLost() {
