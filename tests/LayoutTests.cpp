@@ -4666,7 +4666,7 @@ void TestStartMenuSettingsShortcutLogic() {
     CHECK(!IsOpenSettingsCommandLine(L""));
     CHECK(!IsOpenSettingsCommandLine(L"C:\\MacDock.exe"));
 }
-<<<<<<< HEAD
+
 void TestWallpaperLumaGridAndAdaptiveText() {
     using namespace wallpaper_luma;
     // 4×4 预乘 BGRA：左两列纯白、右两列纯黑，验证网格左右取色与文字明暗判定
