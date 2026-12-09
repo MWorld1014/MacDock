@@ -180,7 +180,7 @@ constexpr int kCtrlWidgetAviation = 395;
 constexpr int kCtrlLaunchpadHideNames = 396;
 constexpr int kCtrlMbShowExternalDrive = 397;
 constexpr int kCtrlWidgetTransparent = 398;
-constexpr int kCtrlWidgetSizeSpec = 430;  // 批次3：小组件三档尺寸全局规格（小/中/大）
+constexpr int kCtrlWidgetSizeSpec = 477;  // 批次3：小组件三档尺寸全局规格（小/中/大）
 // Action buttons
 constexpr int kCtrlOpenControlCenter = 401;
 constexpr int kCtrlOpenNotifCenter = 402;
