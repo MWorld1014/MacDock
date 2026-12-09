@@ -1335,6 +1335,10 @@ void DesktopWidgetsWindow::UpdateAiSnapshot(const IslandHubSnapshot& snap) {
 }
 
 void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
+    w.glass.DrawForeground([&](ID2D1DeviceContext* ctx) { DrawWidgetForeground(ctx, w); });
+}
+
+void DesktopWidgetsWindow::DrawWidgetForeground(ID2D1DeviceContext* ctx, WidgetInstance& w) {
     const float s = m_dpiScale;
     const float wPx = w.glass.CardWidthPx();
     const float hPx = w.glass.CardHeightPx();
@@ -1386,7 +1390,6 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
         }
     }
 
-    w.glass.DrawForeground([&](ID2D1DeviceContext* ctx) {
         ctx->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         // 记录底座变换（CompositionHost 会设置脏矩形偏移），卡片底色/天气天空等整卡背景先用它绘制，
         // 之后再切到「等比缩放 + 居中」的内容变换上绘制各组件前景，最后恢复底座变换画堆叠指示点。
@@ -2819,7 +2822,6 @@ beginContent();
                 dy += dh + 4.5f * s;
             }
         }
-    });
 }
 
 LRESULT CALLBACK DesktopWidgetsWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {

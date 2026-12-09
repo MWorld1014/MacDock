@@ -200,6 +200,8 @@ private:
     void CreateInstance(const std::vector<WidgetConfig>& groupMembers);
     void UpdateAnchorFromPosition(WidgetInstance& w, float xDip, float yDip);
     void RedrawWidget(WidgetInstance& w);
+    // 组件绘制体：可复用的前台绘制（面板内的组件库也走这一入口），调用方需已设好目标变换
+    void DrawWidgetForeground(ID2D1DeviceContext* ctx, WidgetInstance& w);
     // 批次3：原地切换单个小组件尺寸档位（以窗口左上角为锚，仅调整尺寸并重绘，不重建、不改变位置）
     void ApplyWidgetSize(WidgetInstance& w, const std::wstring& size);
     bool IsInstanceTransparent(const WidgetInstance& w) const;

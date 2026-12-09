@@ -314,6 +314,19 @@
 
 ---
 
+## 27. 面板内小组件库（第一步：绘制体抽取）
+
+提交：本提交
+
+目标（按 macOS 摆放模型，分步落地）：12 种组件改为「关闭 / 桌面 / 面板」三态摆放，面板只显示选「面板」的组件；面板去掉分段、改为单列「通知在上、组件在下」滚动；面板内顺序由设置页上下移按钮调整。
+
+- **本步改动**：`DesktopWidgetsWindow::RedrawWidget` 原本把约 1400 行绘制体写在 `w.glass.DrawForeground([&](ctx){...})` 的内联 lambda 里，面板无法复用。现抽成成员函数 `DrawWidgetForeground(ID2D1DeviceContext* ctx, WidgetInstance& w)`，`RedrawWidget` 只负责在组件玻璃层上调用它。坐标基准、变换（含脏矩形偏移的 `baseXf`）、画笔创建、绘制顺序均原样保留，桌面组件行为不变。
+- **涉及文件**：`src/ui/DesktopWidgetsWindow.{h,cpp}`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed；真机启动后航空仪表组件外观、数值与抽取前一致。
+- **后续步骤**：② 摆放模型与设置页三态控件；③ 面板单列改版与组件网格渲染、数据接入；④ 排序与多屏/DPI 验收。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。
