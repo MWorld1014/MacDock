@@ -1108,6 +1108,183 @@ void DesktopWidgetsWindow::ApplyWidgetSize(WidgetInstance& w, const std::wstring
     if (m_callbacks.onWidgetSizeChanged) m_callbacks.onWidgetSizeChanged(w.cfg.id, norm);
 }
 
+void DesktopWidgetsWindow::EnsureInstanceFormats(WidgetInstance& inst) {
+    inst.bigFmt =
+        inst.glass.CreateTextFormat(32.0f, DWRITE_FONT_WEIGHT_LIGHT, DWRITE_TEXT_ALIGNMENT_LEADING, false);
+    inst.titleFmt =
+        inst.glass.CreateTextFormat(13.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+    inst.bodyFmt =
+        inst.glass.CreateTextFormat(11.8f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, false);
+    if (inst.bodyFmt) {
+        inst.bodyFmt->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        inst.bodyFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+    }
+    inst.smallFmt =
+        inst.glass.CreateTextFormat(11.0f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+    inst.tinyFmt =
+        inst.glass.CreateTextFormat(10.0f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+    inst.centerFmt =
+        inst.glass.CreateTextFormat(11.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, false);
+    // 月历格：公历数字 + 农历/节气/节日小字（与 Dock 日历、通知中心月历一致）
+    inst.calDayFmt =
+        inst.glass.CreateTextFormat(9.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, false);
+    inst.lunarFmt =
+        inst.glass.CreateTextFormat(7.5f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
+}
+
+void DesktopWidgetsWindow::ConfigurePanelWidgets(const std::vector<WidgetConfig>& widgets, const Theme& theme,
+                                                 float dpiScale, const std::wstring& weatherCity,
+                                                 const std::wstring& quickNote,
+                                                 const std::wstring& docFolderPath) {
+    m_shelf.clear();
+    if (!m_gfx) return;
+    // 面板库与桌面实例共享主题/透明度/便签/文档目录等控制器级数据（绘制体统一读取这些成员）。
+    m_theme = theme;
+    m_shelfDpi = std::max(1.0f, dpiScale);
+    m_globalTransparent = false;  // 面板内始终以不透明卡片呈现，避免透明组件在面板底上「消失」
+    m_weatherCity = weatherCity;
+    m_quickNote = quickNote;
+    m_docFolderPath = docFolderPath;
+
+    m_metrics = m_sampler.SampleMetrics();
+    m_battery = SystemAudio::QueryBattery();
+    if (m_media) m_mediaSnap = m_media->Snapshot();
+
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    bool hasWeather = false;
+    for (const auto& wc : widgets) {
+        if (!WidgetShownInPanel(wc)) continue;
+        auto inst = std::make_unique<WidgetInstance>();
+        inst->owner = this;
+        inst->members = {wc};
+        inst->activeMember = 0;
+        inst->cfg = wc;
+        inst->cfg.transparent = false;  // 面板卡片恒为不透明底
+        // 面板统一采用小尺寸、2 列网格布局，避免超大组件撑爆 352 DIP 宽面板。
+        WidgetDimensions(wc.type, L"small", inst->widthDip, inst->heightDip);
+        inst->glass.AttachOffscreenFormats(*m_gfx, m_shelfDpi);
+        inst->glass.SetOffscreenCardMetrics(inst->widthDip, inst->heightDip, m_shelfDpi);
+        EnsureInstanceFormats(*inst);
+        inst->calYear = now.wYear;
+        inst->calMonth = now.wMonth;
+        if (wc.type == L"weather") hasWeather = true;
+        if (wc.type == L"pomodoro") {
+            LoadPomodoroState(*inst);
+        } else if (wc.type == L"aviation" && m_aviation.sampleCount == 0) {
+            SampleAndPushAviation();
+        }
+        if (wc.type == L"docs") {
+            RefreshDocsWidgetEntries(*inst, true);
+        }
+        m_shelf.push_back(std::move(inst));
+    }
+    if (hasWeather && m_weather) {
+        m_weather->RequestRefresh(m_weatherCity, false);
+    }
+}
+
+void DesktopWidgetsWindow::RefreshPanelWidgetData() {
+    if (m_shelf.empty()) return;
+    m_metrics = m_sampler.SampleMetrics();
+    m_battery = SystemAudio::QueryBattery();
+    if (m_media) m_mediaSnap = m_media->Snapshot();
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    for (auto& inst : m_shelf) {
+        if (!inst) continue;
+        inst->calYear = now.wYear;
+        inst->calMonth = now.wMonth;
+        if (inst->cfg.type == L"docs") {
+            RefreshDocsWidgetEntries(*inst, true);
+        }
+    }
+}
+
+namespace {
+constexpr float kPanelWidgetGap = 8.0f;
+constexpr int kPanelWidgetCols = 2;
+}  // namespace
+
+float DesktopWidgetsWindow::PanelWidgetsHeightDip(float availWDip) const {
+    if (m_shelf.empty()) return 0.0f;
+    const float gap = kPanelWidgetGap;
+    const float colW = std::max(60.0f, (availWDip - gap * (kPanelWidgetCols - 1)) / kPanelWidgetCols);
+    float contentH = 0.0f;
+    for (size_t i = 0; i < m_shelf.size(); i += kPanelWidgetCols) {
+        float rowH = 0.0f;
+        for (size_t c = 0; c < kPanelWidgetCols && i + c < m_shelf.size(); ++c) {
+            const auto& inst = m_shelf[i + c];
+            // 该列宽度小于组件设计宽度时，按比例缩放高度（与绘制体等比缩放一致），避免行高留白/裁切。
+            const float k = std::min(1.0f, colW / std::max(1.0f, inst->widthDip));
+            rowH = std::max(rowH, inst->heightDip * k);
+        }
+        contentH += rowH;
+        if (i + kPanelWidgetCols < m_shelf.size()) contentH += gap;
+    }
+    return contentH;
+}
+
+void DesktopWidgetsWindow::DrawPanelWidgets(ID2D1DeviceContext* ctx, float originXDip, float originYDip,
+                                            float availWDip, float scrollDip) {
+    if (!ctx || m_shelf.empty()) return;
+    const float s = m_shelfDpi;
+    // 绘制体内部统一读取 m_dpiScale：临时切换为面板 DPI，避免多显示器不同 DPI 时污染桌面实例基准
+    const float savedDpi = m_dpiScale;
+    m_dpiScale = m_shelfDpi;
+    const float gap = kPanelWidgetGap;
+    const float colW = std::max(60.0f, (availWDip - gap * (kPanelWidgetCols - 1)) / kPanelWidgetCols);
+
+    D2D1_MATRIX_3X2_F baseXf{};
+    ctx->GetTransform(&baseXf);
+
+    // 面板内组件统一以不透明卡片呈现：临时覆盖控制器级透明/透明度设定，绘制后恢复。
+    const bool savedGlobalTransparent = m_globalTransparent;
+    const float savedOpacity = m_widgetOpacity;
+    m_globalTransparent = false;
+    m_widgetOpacity = std::max(m_widgetOpacity, 0.36f);
+
+    winrt::com_ptr<ID2D1SolidColorBrush> cardFillB;
+    ctx->CreateSolidColorBrush(m_theme.dark ? D2D1::ColorF(1, 1, 1, 0.055f) : D2D1::ColorF(1, 1, 1, 0.62f),
+                               cardFillB.put());
+    const float rPx = std::round(24.0f * s);
+
+    float yDip = originYDip - scrollDip;
+    for (size_t i = 0; i < m_shelf.size(); i += kPanelWidgetCols) {
+        float rowH = 0.0f;
+        // 先量出整行高度（取该行最高者）
+        for (size_t c = 0; c < kPanelWidgetCols && i + c < m_shelf.size(); ++c) {
+            const auto& inst = m_shelf[i + c];
+            const float k = std::min(1.0f, colW / std::max(1.0f, inst->widthDip));
+            rowH = std::max(rowH, inst->heightDip * k);
+        }
+        for (size_t c = 0; c < kPanelWidgetCols && i + c < m_shelf.size(); ++c) {
+            auto& inst = m_shelf[i + c];
+            const float k = std::min(1.0f, colW / std::max(1.0f, inst->widthDip));
+            const float wDip = inst->widthDip * k;
+            const float hDip = inst->heightDip * k;
+            const float xDip = originXDip + c * (colW + gap) + (colW - wDip) * 0.5f;
+            const float yCard = yDip + (rowH - hDip) * 0.5f;
+            // 卡片底色（DrawGlassShell/液态玻璃仅画高光边框，不含底色填充）
+            if (cardFillB) {
+                ctx->SetTransform(D2D1::Matrix3x2F::Translation(xDip * s, yCard * s) * baseXf);
+                ctx->FillRoundedRectangle(
+                    D2D1::RoundedRect(D2D1::RectF(0, 0, wDip * s, hDip * s), rPx, rPx), cardFillB.get());
+            }
+            // 内容以「缩放 k + 平移到卡片位置」变换后走统一前台绘制入口
+            ctx->SetTransform(D2D1::Matrix3x2F::Scale(k, k) *
+                              D2D1::Matrix3x2F::Translation(xDip * s, yCard * s) * baseXf);
+            DrawWidgetForeground(ctx, *inst);
+        }
+        yDip += rowH + gap;
+    }
+
+    ctx->SetTransform(baseXf);
+    m_globalTransparent = savedGlobalTransparent;
+    m_widgetOpacity = savedOpacity;
+    m_dpiScale = savedDpi;
+}
+
 void DesktopWidgetsWindow::CreateInstance(const std::vector<WidgetConfig>& groupMembers) {
     if (!m_hInst || !m_host || !m_gfx || groupMembers.empty()) return;
     auto inst = std::make_unique<WidgetInstance>();
@@ -1142,27 +1319,7 @@ void DesktopWidgetsWindow::CreateInstance(const std::vector<WidgetConfig>& group
     ComputeCardBlurAndAlpha(*inst, initBlur, initAlpha);
     inst->glass.ConfigureCard(inst->widthDip, inst->heightDip, kShadowPad, 24.0f, m_dpiScale, m_theme, initBlur,
                               initAlpha, true);
-    inst->bigFmt =
-        inst->glass.CreateTextFormat(32.0f, DWRITE_FONT_WEIGHT_LIGHT, DWRITE_TEXT_ALIGNMENT_LEADING, false);
-    inst->titleFmt =
-        inst->glass.CreateTextFormat(13.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, true);
-    inst->bodyFmt =
-        inst->glass.CreateTextFormat(11.8f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, false);
-    if (inst->bodyFmt) {
-        inst->bodyFmt->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
-        inst->bodyFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    }
-    inst->smallFmt =
-        inst->glass.CreateTextFormat(11.0f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_LEADING, true);
-    inst->tinyFmt =
-        inst->glass.CreateTextFormat(10.0f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_LEADING, true);
-    inst->centerFmt =
-        inst->glass.CreateTextFormat(11.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, false);
-    // 月历格：公历数字 + 农历/节气/节日小字（与 Dock 日历、通知中心月历一致）
-    inst->calDayFmt =
-        inst->glass.CreateTextFormat(9.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, false);
-    inst->lunarFmt =
-        inst->glass.CreateTextFormat(7.5f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
+    EnsureInstanceFormats(*inst);
 
     if (inst->cfg.type == L"docs") {
         RefreshDocsWidgetEntries(*inst, true);

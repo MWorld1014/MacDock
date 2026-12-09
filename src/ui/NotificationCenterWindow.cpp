@@ -515,6 +515,31 @@ void NotificationCenterWindow::ClearCardSlotVisuals() {
     m_cardSlots.clear();
 }
 
+void NotificationCenterWindow::SetPanelWidgetSource(PanelWidgetsHeightFn heightFn, PanelWidgetsDrawFn drawFn) {
+    m_panelWidgetsHeight = std::move(heightFn);
+    m_panelWidgetsDraw = std::move(drawFn);
+}
+
+bool NotificationCenterWindow::HasPanelWidgets() const {
+    if (!m_panelWidgetsHeight) return false;
+    return m_panelWidgetsHeight(kPanelW - 28.0f) > 0.5f;
+}
+
+float NotificationCenterWindow::NotifBottomDip() const {
+    const float top = NotifTopDip();
+    const float bottom = m_panelHDip - 14.0f;
+    if (!HasPanelWidgets()) return bottom;
+    // 有面板组件时，通知区占上部约 45%，其余留给组件区
+    return top + (bottom - top) * 0.45f;
+}
+
+float NotificationCenterWindow::WidgetsTopDip() const {
+    if (!HasPanelWidgets()) return m_panelHDip - 14.0f;
+    return NotifBottomDip() + 26.0f;
+}
+
+float NotificationCenterWindow::WidgetsBottomDip() const { return m_panelHDip - 14.0f; }
+
 void NotificationCenterWindow::SyncCardSlots(bool snapPositions) {
     if (!m_host || !m_cardsViewport) return;
     const auto& c = m_host->GetCompositor();
@@ -569,7 +594,8 @@ void NotificationCenterWindow::SyncCardSlots(bool snapPositions) {
     }
 
     const auto layout =
-        notif_layout::ComputeListLayout(inputs, 14.0f, cardWDip, 136.0f, m_panelHDip - 14.0f, m_scrollSpring.target);
+        notif_layout::ComputeListLayout(inputs, 14.0f, cardWDip, NotifTopDip(), NotifBottomDip(),
+                                        m_scrollSpring.target);
     m_maxScrollDip = layout.maxScrollDip;
     if (snapPositions) {
         m_scrollSpring.Snap(layout.clampedScrollDip);
@@ -624,7 +650,7 @@ void NotificationCenterWindow::SyncCardSlots(bool snapPositions) {
         }
     }
 
-    const bool showCards = (m_activeTab == 0 && !m_hasDetail && !m_cardSlots.empty());
+    const bool showCards = (!m_hasDetail && !m_cardSlots.empty());
     m_cardsViewport.IsVisible(showCards);
     if (showCards) {
         ApplyCardSlotTransforms();
@@ -797,10 +823,14 @@ void NotificationCenterWindow::Show(const std::wstring& quickNote, HMONITOR moni
     const float padPx = m_glass.ShadowPadPx();
     if (m_cardsClip) {
         m_cardsClip.LeftInset(padPx + 12.0f * m_dpiScale);
-        m_cardsClip.TopInset(padPx + 132.0f * m_dpiScale);
+        m_cardsClip.TopInset(padPx + NotifTopDip() * m_dpiScale);
         m_cardsClip.RightInset(padPx + 12.0f * m_dpiScale);
-        m_cardsClip.BottomInset(padPx + 14.0f * m_dpiScale);
+        m_cardsClip.BottomInset(padPx + (m_panelHDip - NotifBottomDip()) * m_dpiScale);
     }
+    // 每次打开面板都从顶部开始展示（通知区与组件区各自归零）
+    m_widgetScrollSpring.Snap(0.0f);
+    m_widgetScrollingAnim = false;
+    m_widgetMaxScrollDip = 0.0f;
 
     // 严密夹紧在显示器边界以内（VIS-09）：安全保证 hi >= lo，防止超低分辨率下 std::clamp 断言/溢画
     const int minLeft = static_cast<int>(mi.rcMonitor.left);
@@ -870,7 +900,7 @@ void NotificationCenterWindow::SyncQuickNote(const std::wstring& quickNote) {
     m_note = quickNote;
     m_noteEdit.ResetToEnd(m_note.size());
     m_noteImeComp.clear();
-    if (m_visible && m_activeTab == 1) Redraw();
+    if (m_visible) Redraw();
 }
 
 void NotificationCenterWindow::ShowBanner(const SystemNotificationItem& item, HMONITOR monitor, float dpiScale,
@@ -1058,7 +1088,7 @@ bool NotificationCenterWindow::Step(float dt) {
         }
 
         // 3. 通知中心独立卡片 240Hz 零重绘动画（滚轮惯性 + 单条/瀑布流左滑清除 + 剩余卡片丝滑上移补位）
-        if (m_activeTab == 0 && !m_hasDetail && !m_cardSlots.empty()) {
+        if (!m_hasDetail && !m_cardSlots.empty()) {
             bool cardsMoving = false;
             if (m_scrollingAnim) {
                 const SpringParams scrSp = SpringParams::FromResponse(0.14f, 0.92f);
@@ -1101,6 +1131,18 @@ bool NotificationCenterWindow::Step(float dt) {
                 }
             }
             active |= cardsMoving;
+        }
+
+        // 4. 面板内小组件区滚轮惯性（独立弹簧；滚轮位移后按帧重绘外壳层以重排组件网格）
+        if (m_widgetScrollingAnim) {
+            const SpringParams wSp = SpringParams::FromResponse(0.16f, 0.90f);
+            const bool wMov = m_widgetScrollSpring.Step(clampedDt, wSp, 0.25f);
+            if (!wMov) {
+                m_widgetScrollSpring.Snap(m_widgetScrollSpring.target);
+                m_widgetScrollingAnim = false;
+            }
+            if (HasPanelWidgets()) Redraw();
+            if (wMov) active = true;
         }
     }
 
@@ -1178,21 +1220,34 @@ void NotificationCenterWindow::Redraw() {
     GetLocalTime(&now);
     static const wchar_t* kDays[] = {L"星期日", L"星期一", L"星期二", L"星期三", L"星期四", L"星期五", L"星期六"};
 
-    const bool showCardsLayer = (m_activeTab == 0 && !m_hasDetail && !m_cardSlots.empty());
+    const bool showCardsLayer = (!m_hasDetail && !m_cardSlots.empty());
     if (m_cardsViewport) {
         m_cardsViewport.IsVisible(showCardsLayer);
     }
 
     IconBitmap detailIcon;
-    if (m_activeTab == 0 && m_hasDetail) {
+    if (m_hasDetail) {
         ResolveNotificationIcon(m_detailItem, detailIcon);
+    }
+
+    // 面板内小组件区滚动范围（超出可视高度才可滚动）
+    if (HasPanelWidgets()) {
+        const float availW = kPanelW - 28.0f;
+        const float contentH = m_panelWidgetsHeight ? m_panelWidgetsHeight(availW) : 0.0f;
+        const float viewH = WidgetsBottomDip() - WidgetsTopDip();
+        m_widgetMaxScrollDip = std::max(0.0f, contentH - viewH);
+        if (m_widgetScrollSpring.target > m_widgetMaxScrollDip) m_widgetScrollSpring.target = m_widgetMaxScrollDip;
+        if (m_widgetScrollSpring.value > m_widgetMaxScrollDip) m_widgetScrollSpring.Snap(m_widgetMaxScrollDip);
+    } else {
+        m_widgetMaxScrollDip = 0.0f;
+        m_widgetScrollSpring.Snap(0.0f);
     }
 
     m_glass.DrawForeground([&](ID2D1DeviceContext* ctx) {
         ctx->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
 
         winrt::com_ptr<ID2D1SolidColorBrush> outerB, innerB, cardBg, cardHover, textB, subB, accentB, redB,
-            greenB, whiteB, trackB;
+            whiteB;
         ctx->CreateSolidColorBrush(m_theme.outerBorder.ToD2D(), outerB.put());
         ctx->CreateSolidColorBrush(m_theme.innerTop.ToD2D(), innerB.put());
         ctx->CreateSolidColorBrush(
@@ -1205,10 +1260,9 @@ void NotificationCenterWindow::Redraw() {
         ctx->CreateSolidColorBrush(sc, subB.put());
         ctx->CreateSolidColorBrush(D2D1::ColorF(10 / 255.0f, 132 / 255.0f, 1.0f, 0.94f), accentB.put());
         ctx->CreateSolidColorBrush(D2D1::ColorF(1.0f, 69 / 255.0f, 58 / 255.0f, 0.95f), redB.put());
-        ctx->CreateSolidColorBrush(D2D1::ColorF(48 / 255.0f, 209 / 255.0f, 88 / 255.0f, 0.94f), greenB.put());
         ctx->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), whiteB.put());
-        ctx->CreateSolidColorBrush(
-            m_theme.dark ? D2D1::ColorF(1, 1, 1, 0.14f) : D2D1::ColorF(0, 0, 0, 0.12f), trackB.put());
+
+        // 顶部时间头卡仍使用 m_metrics（CPU/内存）之外的实时时钟
 
         LiquidGlass::DrawGlassShell(ctx, D2D1::RectF(0.0f, 0.0f, wPx, hPx), rPx, m_theme.dark, s);
 
@@ -1255,25 +1309,14 @@ void NotificationCenterWindow::Redraw() {
                            silenceActive ? whiteB.get() : textB.get());
         }
 
-        // 2. 分段切换栏：「通知中心 (N)」 | 「小组件与便签」
-        const D2D1_RECT_F segBar = D2D1::RectF(14.0f * s, 92.0f * s, (kPanelW - 14.0f) * s, 124.0f * s);
-        LiquidGlass::DrawSegmentedTrack(ctx, segBar, 10.0f * s, m_theme.dark, s);
-        const float halfW = (kPanelW - 34.0f) * 0.5f;
-        const D2D1_RECT_F seg0 = D2D1::RectF(17.0f * s, 95.0f * s, (17.0f + halfW) * s, 121.0f * s);
-        const D2D1_RECT_F seg1 =
-            D2D1::RectF((17.0f + halfW) * s, 95.0f * s, (kPanelW - 17.0f) * s, 121.0f * s);
-        LiquidGlass::DrawGlassPill(ctx, m_activeTab == 0 ? seg0 : seg1, 8.0f * s, false, true,
-                                   D2D1::ColorF(10 / 255.0f, 132 / 255.0f, 1.0f, 0.94f), m_theme.dark, s);
-        if (m_centerFmt) {
-            const std::wstring tab0 = L"通知中心 (" + std::to_wstring(m_items.size()) + L")";
-            const wchar_t* tab1 = L"小组件与便签";
-            ctx->DrawTextW(tab0.c_str(), static_cast<UINT32>(tab0.size()), m_centerFmt.get(), seg0,
-                           m_activeTab == 0 ? whiteB.get() : textB.get());
-            ctx->DrawTextW(tab1, static_cast<UINT32>(wcslen(tab1)), m_centerFmt.get(), seg1,
-                           m_activeTab == 1 ? whiteB.get() : textB.get());
+        // 2. 通知区分组标题（原「分段切换栏」已移除——面板改为单列：上方通知、下方小组件）
+        if (m_smallFmt) {
+            const std::wstring notifTitle = L"通知中心 (" + std::to_wstring(m_items.size()) + L")";
+            ctx->DrawTextW(notifTitle.c_str(), static_cast<UINT32>(notifTitle.size()), m_smallFmt.get(),
+                           D2D1::RectF(20.0f * s, 92.0f * s, (kPanelW - 14.0f) * s, 112.0f * s), subB.get());
         }
 
-        if (m_activeTab == 0) {
+        {
             if (m_hasDetail) {
                 const D2D1_RECT_F backBtn = D2D1::RectF(14.0f * s, 134.0f * s, 108.0f * s, 162.0f * s);
                 ctx->FillRoundedRectangle(D2D1::RoundedRect(backBtn, 8.0f * s, 8.0f * s), cardHover.get());
@@ -1342,145 +1385,50 @@ void NotificationCenterWindow::Redraw() {
             } else if (m_cardSlots.empty()) {
                 m_maxScrollDip = 0.0f;
                 m_scrollSpring.Snap(0.0f);
+                const float emptyTop = NotifTopDip();
+                const float emptyBot = std::min(NotifBottomDip(), emptyTop + 184.0f);
                 const D2D1_RECT_F emptyRc =
-                    D2D1::RectF(14.0f * s, 136.0f * s, (kPanelW - 14.0f) * s, 320.0f * s);
+                    D2D1::RectF(14.0f * s, emptyTop * s, (kPanelW - 14.0f) * s, emptyBot * s);
                 ctx->FillRoundedRectangle(D2D1::RoundedRect(emptyRc, 14.0f * s, 14.0f * s), cardBg.get());
                 if (m_centerFmt) {
                     const wchar_t* e1 =
                         (m_dndEnabled || m_quietHoursActive) ? L"已开启通知免打扰 / 静默时段" : L"暂无未读系统通知";
                     ctx->DrawTextW(e1, static_cast<UINT32>(wcslen(e1)), m_centerFmt.get(),
-                                   D2D1::RectF(24.0f * s, 198.0f * s, (kPanelW - 24.0f) * s, 224.0f * s),
+                                   D2D1::RectF(24.0f * s, (emptyTop + 62.0f) * s, (kPanelW - 24.0f) * s,
+                                               (emptyTop + 88.0f) * s),
                                    textB.get());
                 }
                 if (m_smallFmt) {
                     const wchar_t* e2 =
                         (m_dndEnabled || m_quietHoursActive)
-                            ? L"免打扰期间已暂停右上角横幅与图标弹跳提醒\n点击上方「免打扰」按钮可随时恢复，或在设置中调整静默时段与黑名单"
-                            : L"MacDock 会实时接管并展示 Windows 系统通知\n悬停通知卡片可点击「静默应用」，或在偏好设置中管理黑名单与静默时段";
+                            ? L"免打扰期间已暂停右上角横幅与图标弹跳提醒"
+                            : L"MacDock 会实时接管并展示 Windows 系统通知";
                     ctx->DrawTextW(e2, static_cast<UINT32>(wcslen(e2)), m_smallFmt.get(),
-                                   D2D1::RectF(28.0f * s, 230.0f * s, (kPanelW - 28.0f) * s, 290.0f * s),
+                                   D2D1::RectF(28.0f * s, (emptyTop + 94.0f) * s, (kPanelW - 28.0f) * s,
+                                               (emptyTop + 154.0f) * s),
                                    subB.get());
                 }
             }
             // 有通知卡片时全部交由独立 GPU 卡片层 m_cardsViewport 渲染，本外壳层 0 卡片重绘！
-        } else {
-            // ---- 视图 1：月历 + CPU/内存仪表 + 可编辑快捷便签 ----
-            ctx->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(14.0f * s, 134.0f * s, (kPanelW - 14.0f) * s, 340.0f * s),
-                                  12.0f * s, 12.0f * s),
-                cardBg.get());
-            wchar_t ymBuf[32]{};
-            swprintf_s(ymBuf, L"%d年 %d月", m_calYear, m_calMonth);
-            if (m_titleFmt) {
-                ctx->DrawTextW(ymBuf, static_cast<UINT32>(wcslen(ymBuf)), m_titleFmt.get(),
-                               D2D1::RectF(26.0f * s, 144.0f * s, 210.0f * s, 166.0f * s), textB.get());
-            }
-            if (m_centerFmt) {
-                ctx->DrawTextW(L"<", 1, m_centerFmt.get(),
-                               D2D1::RectF(272.0f * s, 142.0f * s, 298.0f * s, 166.0f * s), textB.get());
-                ctx->DrawTextW(L">", 1, m_centerFmt.get(),
-                               D2D1::RectF(302.0f * s, 142.0f * s, 328.0f * s, 166.0f * s), textB.get());
-            }
-            static const wchar_t* kWk[] = {L"日", L"一", L"二", L"三", L"四", L"五", L"六"};
-            const float colW = (kPanelW - 44.0f) / 7.0f;
-            for (int c = 0; c < 7; ++c) {
-                if (m_smallFmt) {
-                    ctx->DrawTextW(kWk[c], 1, m_smallFmt.get(),
-                                   D2D1::RectF((22.0f + c * colW) * s, 170.0f * s,
-                                               (22.0f + (c + 1) * colW) * s, 188.0f * s),
-                                   (c == 0 || c == 6) ? redB.get() : subB.get());
-                }
-            }
-            const int firstWd = FirstWeekdayOfMonth(m_calYear, m_calMonth);
-            const int days = DaysInMonth(m_calYear, m_calMonth);
-            for (int d = 1; d <= days; ++d) {
-                const int cell = firstWd + (d - 1);
-                const int r = cell / 7;
-                const int c = cell % 7;
-                const float x0 = (22.0f + c * colW) * s;
-                const float y0 = (190.0f + r * 24.0f) * s;
-                const bool isToday = (m_calYear == now.wYear && m_calMonth == now.wMonth && d == now.wDay);
-                if (isToday) {
-                    // “今天”统一为 Dock 同款蓝色圆角底 + 白字
-                    const D2D1_RECT_F tr =
-                        D2D1::RectF(x0 + 1.5f * s, y0 - 1.0f * s, x0 + colW * s - 1.5f * s, y0 + 22.0f * s);
-                    ctx->FillRoundedRectangle(D2D1::RoundedRect(tr, 6.0f * s, 6.0f * s), accentB.get());
-                }
-                const std::wstring ds = std::to_wstring(d);
-                if (m_calDayFmt) {
-                    ctx->DrawTextW(ds.c_str(), static_cast<UINT32>(ds.size()), m_calDayFmt.get(),
-                                   D2D1::RectF(x0, y0 - 1.0f * s, x0 + colW * s, y0 + 13.0f * s),
-                                   isToday ? whiteB.get() : textB.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
-                }
-                const auto lunar = lunar_calendar::SolarToLunar(m_calYear, m_calMonth, d);
-                if (m_lunarFmt && !lunar.cellLabel.empty()) {
-                    ID2D1Brush* lb = isToday ? whiteB.get()
-                                             : (!lunar.festival.empty() ? redB.get() : subB.get());
-                    ctx->DrawTextW(lunar.cellLabel.c_str(), static_cast<UINT32>(lunar.cellLabel.size()),
-                                   m_lunarFmt.get(),
-                                   D2D1::RectF(x0, y0 + 12.0f * s, x0 + colW * s, y0 + 24.5f * s), lb,
-                                   D2D1_DRAW_TEXT_OPTIONS_CLIP);
-                }
-            }
-
-            ctx->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(14.0f * s, 350.0f * s, (kPanelW - 14.0f) * s, 462.0f * s),
-                                  12.0f * s, 12.0f * s),
-                cardBg.get());
-            DrawRingGauge(ctx, 96.0f * s, 402.0f * s, 30.0f * s, 5.5f * s, m_metrics.cpuPercent, trackB.get(),
-                          accentB.get());
-            DrawRingGauge(ctx, 256.0f * s, 402.0f * s, 30.0f * s, 5.5f * s, m_metrics.ramPercent, trackB.get(),
-                          greenB.get());
-            wchar_t cpuBuf[32]{}, ramBuf[32]{}, ramSub[48]{};
-            swprintf_s(cpuBuf, L"%.0f%%", m_metrics.cpuPercent);
-            swprintf_s(ramBuf, L"%.0f%%", m_metrics.ramPercent);
-            swprintf_s(ramSub, L"内存 %.1f/%.0fGB", m_metrics.ramUsedGb, m_metrics.ramTotalGb);
-            if (m_centerFmt) {
-                ctx->DrawTextW(cpuBuf, static_cast<UINT32>(wcslen(cpuBuf)), m_centerFmt.get(),
-                               D2D1::RectF(60.0f * s, 390.0f * s, 132.0f * s, 414.0f * s), textB.get());
-                ctx->DrawTextW(ramBuf, static_cast<UINT32>(wcslen(ramBuf)), m_centerFmt.get(),
-                               D2D1::RectF(220.0f * s, 390.0f * s, 292.0f * s, 414.0f * s), textB.get());
-            }
+        }
+        // 3. 面板内小组件网格（仅绘制被配置为「面板」的小组件；通知在组件上方，符合 macOS 通知中心布局）
+        if (HasPanelWidgets() && !m_hasDetail) {
+            const float availW = kPanelW - 28.0f;
+            const float wx = 14.0f;
+            const float wyTop = WidgetsTopDip();
+            const float wyBot = WidgetsBottomDip();
             if (m_smallFmt) {
-                const wchar_t* cpuLbl = L"CPU 处理器";
-                ctx->DrawTextW(cpuLbl, static_cast<UINT32>(wcslen(cpuLbl)), m_smallFmt.get(),
-                               D2D1::RectF(24.0f * s, 438.0f * s, 168.0f * s, 456.0f * s), subB.get());
-                ctx->DrawTextW(ramSub, static_cast<UINT32>(wcslen(ramSub)), m_smallFmt.get(),
-                               D2D1::RectF(180.0f * s, 438.0f * s, 332.0f * s, 456.0f * s), subB.get());
+                const wchar_t* wt = L"小组件";
+                ctx->DrawTextW(wt, static_cast<UINT32>(wcslen(wt)), m_smallFmt.get(),
+                               D2D1::RectF(20.0f * s, (wyTop - 22.0f) * s, (kPanelW - 14.0f) * s, wyTop * s),
+                               subB.get());
             }
-
-            if (m_panelHDip > 504.0f) {
-                const D2D1_RECT_F noteCard =
-                    D2D1::RectF(14.0f * s, 472.0f * s, (kPanelW - 14.0f) * s, (m_panelHDip - 14.0f) * s);
-                ctx->FillRoundedRectangle(D2D1::RoundedRect(noteCard, 12.0f * s, 12.0f * s), cardBg.get());
-                if (m_editingNote) {
-                    ctx->DrawRoundedRectangle(D2D1::RoundedRect(noteCard, 12.0f * s, 12.0f * s), accentB.get(),
-                                              1.5f * s);
-                }
-                if (m_titleFmt) {
-                    const wchar_t* nt =
-                        m_editingNote ? L"快捷便签（正在编辑，按 Esc 完成）" : L"快捷便签（点击编辑）";
-                    ctx->DrawTextW(nt, static_cast<UINT32>(wcslen(nt)), m_titleFmt.get(),
-                                   D2D1::RectF(26.0f * s, 480.0f * s, (kPanelW - 26.0f) * s, 502.0f * s),
-                                   textB.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
-                }
-                if (m_bodyFmt) {
-                    m_noteEdit.Clamp(m_note.size());
-                    std::wstring textToDraw;
-                    if (m_editingNote) {
-                        textToDraw.reserve(m_note.size() + m_noteImeComp.size() + 2);
-                        textToDraw.append(m_note.substr(0, m_noteEdit.caret));
-                        if (!m_noteImeComp.empty()) textToDraw.append(m_noteImeComp);
-                        textToDraw.push_back(L'|');
-                        textToDraw.append(m_note.substr(m_noteEdit.caret));
-                    } else {
-                        textToDraw = m_note;
-                    }
-                    ctx->DrawTextW(textToDraw.c_str(), static_cast<UINT32>(textToDraw.size()), m_bodyFmt.get(),
-                                   D2D1::RectF(26.0f * s, 506.0f * s, (kPanelW - 26.0f) * s,
-                                               (m_panelHDip - 22.0f) * s),
-                                   textB.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
-                }
+            if (m_panelWidgetsDraw && wyBot > wyTop + 4.0f) {
+                ctx->PushAxisAlignedClip(
+                    D2D1::RectF(wx * s, wyTop * s, (wx + availW) * s, wyBot * s),
+                    D2D1_ANTIALIAS_MODE_ALIASED);
+                m_panelWidgetsDraw(ctx, wx, wyTop, availW, m_widgetScrollSpring.value);
+                ctx->PopAxisAlignedClip();
             }
         }
     });
@@ -1612,7 +1560,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
         if (m_visible && !m_panelClosing) {
             if (m_hasDetail) {
                 Redraw();
-            } else if (m_activeTab == 0) {
+            } else {
                 for (auto& sl : m_cardSlots) {
                     if (!sl.dismissing) RedrawSingleCardSlot(sl);
                 }
@@ -1638,7 +1586,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                 // 240Hz 卡片清除/补位动画进行中不打断帧率，等动画静止再刷新秒钟和列表
                 if (IsAnimating()) return 0;
                 m_metrics = m_metricsSampler.SampleMetrics();
-                if (m_activeTab == 0 && !m_hasDetail) {
+                if (!m_hasDetail) {
                     const size_t prevCnt = m_items.size();
                     const uint64_t prevHeadId = m_items.empty() ? 0 : m_items.front().id;
                     RefreshNotifications(false);
@@ -1652,15 +1600,29 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
             }
             return 0;
 
-        case WM_MOUSEWHEEL:
-            if (m_activeTab == 0 && !m_hasDetail && !m_cardSlots.empty()) {
-                const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
-                m_scrollSpring.target = mathx::Clamp(m_scrollSpring.target - (delta > 0 ? 54.0f : -54.0f), 0.0f,
-                                                     std::max(0.0f, m_maxScrollDip));
-                m_scrollingAnim = true;
-                WakeAnimLoop();
+        case WM_MOUSEWHEEL: {
+            const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+            POINT wpt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            ScreenToClient(hwnd, &wpt);
+            const float padDip = m_glass.ShadowPadPx() / m_dpiScale;
+            const float ly = static_cast<float>(wpt.y) / m_dpiScale - padDip;
+            if (!m_hasDetail) {
+                // 光标位于组件区则滚动组件网格；位于通知区则滚动通知列表；两区独立弹簧
+                if (HasPanelWidgets() && ly >= WidgetsTopDip() && ly <= WidgetsBottomDip()) {
+                    m_widgetScrollSpring.target = mathx::Clamp(
+                        m_widgetScrollSpring.target - (delta > 0 ? 54.0f : -54.0f), 0.0f,
+                        std::max(0.0f, m_widgetMaxScrollDip));
+                    m_widgetScrollingAnim = true;
+                    WakeAnimLoop();
+                } else if (!m_cardSlots.empty()) {
+                    m_scrollSpring.target = mathx::Clamp(m_scrollSpring.target - (delta > 0 ? 54.0f : -54.0f), 0.0f,
+                                                         std::max(0.0f, m_maxScrollDip));
+                    m_scrollingAnim = true;
+                    WakeAnimLoop();
+                }
             }
             return 0;
+        }
 
         case WM_MOUSEMOVE: {
             if (!m_panelPointerOver) {
@@ -1671,13 +1633,13 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
             const float padDip = m_glass.ShadowPadPx() / m_dpiScale;
             const float lx = static_cast<float>(GET_X_LPARAM(lParam)) / m_dpiScale - padDip;
             const float ly = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale - padDip;
-            if (m_activeTab == 0 && !m_hasDetail) {
+            if (!m_hasDetail) {
                 const float cardW = kPanelW - 28.0f;
                 const float scrollDip = m_scrollSpring.value;
                 for (auto& sl : m_cardSlots) {
                     if (sl.dismissing) continue;
                     const float topY = sl.yDip.value - scrollDip;
-                    const bool insideClip = (ly >= 132.0f && ly <= m_panelHDip - 14.0f);
+                    const bool insideClip = (ly >= NotifTopDip() && ly <= NotifBottomDip());
                     const bool hov = insideClip && (lx >= 14.0f && lx <= 14.0f + cardW && ly >= topY &&
                                                     ly <= topY + sl.cardHeightDip);
                     const bool hcl = hov && (lx >= 14.0f + cardW - 28.0f && lx <= 14.0f + cardW - 8.0f &&
@@ -1699,7 +1661,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
 
         case WM_MOUSELEAVE:
             m_panelPointerOver = false;
-            if (m_activeTab == 0 && !m_hasDetail) {
+            if (!m_hasDetail) {
                 for (auto& sl : m_cardSlots) {
                     if (!sl.dismissing && (sl.hovered || sl.hoverClose || sl.hoverMute)) {
                         sl.hovered = false;
@@ -1712,11 +1674,11 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
             return 0;
 
         case WM_RBUTTONUP: {
-            if (m_activeTab == 0 && !m_hasDetail) {
+            if (!m_hasDetail) {
                 const float padDip = m_glass.ShadowPadPx() / m_dpiScale;
                 const float lx = static_cast<float>(GET_X_LPARAM(lParam)) / m_dpiScale - padDip;
                 const float ly = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale - padDip;
-                if (ly >= 132.0f && ly <= m_panelHDip - 14.0f) {
+                if (ly >= NotifTopDip() && ly <= NotifBottomDip()) {
                     const float cardW = kPanelW - 28.0f;
                     const float scrollDip = m_scrollSpring.value;
                     for (auto& sl : m_cardSlots) {
@@ -1774,7 +1736,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                 if (m_feed) m_feed->ClearAll();
                 m_items.clear();
                 m_hasDetail = false;
-                if (!m_cardSlots.empty() && m_activeTab == 0) {
+                if (!m_cardSlots.empty()) {
                     int visRank = 0;
                     for (auto& sl : m_cardSlots) {
                         if (!sl.dismissing) {
@@ -1807,17 +1769,8 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                 Redraw();
                 return 0;
             }
-            // 分段切换
-            if (ly >= 92.0f && ly <= 124.0f && lx >= 14.0f && lx <= kPanelW - 14.0f) {
-                m_activeTab = (lx < kPanelW * 0.5f) ? 0 : 1;
-                m_editingNote = false;
-                m_hasDetail = false;
-                if (m_activeTab == 0) SyncCardSlots(true);
-                Redraw();
-                return 0;
-            }
-
-            if (m_activeTab == 0) {
+            // 分段切换栏已移除：面板固定单列（通知在上、组件在下）
+            {
                 if (m_hasDetail) {
                     if (lx >= 14.0f && lx <= 108.0f && ly >= 134.0f && ly <= 162.0f) {
                         m_hasDetail = false;
@@ -1849,7 +1802,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                         Redraw();
                         return 0;
                     }
-                } else if (ly >= 132.0f && ly <= m_panelHDip - 14.0f) {
+                } else if (ly >= NotifTopDip() && ly <= NotifBottomDip()) {
                     const float cardW = kPanelW - 28.0f;
                     const float scrollDip = m_scrollSpring.value;
                     for (auto& sl : m_cardSlots) {
@@ -1905,43 +1858,6 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                 }
                 return 0;
             }
-
-            // Tab 1：月历翻页 & 便签编辑（年份安全夹紧在 [1900, 2100]）
-            if (ly >= 138.0f && ly <= 170.0f && lx >= 270.0f && lx <= 300.0f) {
-                if (m_calYear > 1900 || m_calMonth > 1) {
-                    if (--m_calMonth < 1) {
-                        m_calMonth = 12;
-                        --m_calYear;
-                    }
-                    if (m_calYear < 1900) {
-                        m_calYear = 1900;
-                        m_calMonth = 1;
-                    }
-                    Redraw();
-                }
-                return 0;
-            }
-            if (ly >= 138.0f && ly <= 170.0f && lx >= 301.0f && lx <= 332.0f) {
-                if (m_calYear < 2100 || m_calMonth < 12) {
-                    if (++m_calMonth > 12) {
-                        m_calMonth = 1;
-                        ++m_calYear;
-                    }
-                    if (m_calYear > 2100) {
-                        m_calYear = 2100;
-                        m_calMonth = 12;
-                    }
-                    Redraw();
-                }
-                return 0;
-            }
-            m_editingNote = (m_panelHDip > 504.0f && lx >= 14.0f && lx <= kPanelW - 14.0f && ly >= 472.0f &&
-                             ly <= m_panelHDip - 14.0f);
-            if (m_editingNote) {
-                m_noteEdit.ResetToEnd(m_note.size());
-                m_noteImeComp.clear();
-            }
-            Redraw();
             return 0;
         }
 
@@ -1959,7 +1875,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
             break;
 
         case WM_IME_COMPOSITION:
-            if (m_activeTab == 1 && m_editingNote) {
+            if (m_editingNote) {
                 if (HIMC himc = ImmGetContext(hwnd)) {
                     if ((lParam & GCS_COMPSTR) != 0) {
                         const LONG bytes = ImmGetCompositionStringW(himc, GCS_COMPSTR, nullptr, 0);
@@ -1999,7 +1915,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
             break;
 
         case WM_CHAR:
-            if (m_activeTab == 1 && m_editingNote) {
+            if (m_editingNote) {
                 const wchar_t ch = static_cast<wchar_t>(wParam);
                 bool changed = false;
                 if (ch == L'\r') {
@@ -2035,7 +1951,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                 }
                 return 0;
             }
-            if (m_activeTab == 1 && m_editingNote) {
+            if (m_editingNote) {
                 const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
                 const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
                 if (ctrl && wParam == 'V') {

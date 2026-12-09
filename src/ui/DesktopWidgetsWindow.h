@@ -82,6 +82,17 @@ public:
     void ReleaseSurfaces();
     size_t ActiveWidgetCount() const;
 
+    // 面板内小组件库（离屏渲染，无 HWND）：按 widgets[].place=panel 的单选集合配置，
+    // 供通知中心面板在通知列表下方以 2 列网格绘制。数据与桌面组件同源（m_metrics/m_battery/m_mediaSnap 等）。
+    void ConfigurePanelWidgets(const std::vector<WidgetConfig>& widgets, const Theme& theme, float dpiScale,
+                               const std::wstring& weatherCity, const std::wstring& quickNote,
+                               const std::wstring& docFolderPath);
+    void RefreshPanelWidgetData();
+    float PanelWidgetsHeightDip(float availWDip) const;
+    void DrawPanelWidgets(ID2D1DeviceContext* ctx, float originXDip, float originYDip, float availWDip,
+                          float scrollDip);
+    bool HasPanelWidgets() const { return !m_shelf.empty(); }
+
 private:
     struct PomodoroState {
         bool running = false;
@@ -197,6 +208,8 @@ private:
     void SampleAndPushAviation();
     void PruneClipboardThumbCache(WidgetInstance& w);
     void DestroyAllInstances();
+    // 为实例补齐文本格式（桌面临时实例与面板离屏实例共用）。仅需 glass 已附加 gfx/dpi。
+    void EnsureInstanceFormats(WidgetInstance& inst);
     void CreateInstance(const std::vector<WidgetConfig>& groupMembers);
     void UpdateAnchorFromPosition(WidgetInstance& w, float xDip, float yDip);
     void RedrawWidget(WidgetInstance& w);
@@ -246,4 +259,7 @@ private:
 
     std::shared_ptr<const wallpaper_luma::Grid> m_wallpaperLuma;
     std::vector<std::unique_ptr<WidgetInstance>> m_instances;
+    // 面板内小组件库（离屏，无 HWND）：与桌面实例分开持有，仅用于向通知中心面板绘制。
+    std::vector<std::unique_ptr<WidgetInstance>> m_shelf;
+    float m_shelfDpi = 1.0f;
 };

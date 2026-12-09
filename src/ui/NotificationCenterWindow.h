@@ -33,6 +33,10 @@ public:
     using IconLookupCallback = std::function<IconBitmap(const SystemNotificationItem&)>;
     using ToggleDndCallback = std::function<void()>;
     using MuteAppCallback = std::function<void(const std::wstring&)>;
+    // 面板内小组件数据源：高度测量与绘制均由桌面组件管理器（DesktopWidgetsWindow）离屏提供。
+    using PanelWidgetsHeightFn = std::function<float(float availWDip)>;
+    using PanelWidgetsDrawFn = std::function<void(ID2D1DeviceContext* ctx, float originXDip, float originYDip,
+                                                  float availWDip, float scrollDip)>;
 
     NotificationCenterWindow() = default;
     NotificationCenterWindow(const NotificationCenterWindow&) = delete;
@@ -49,6 +53,8 @@ public:
     void SyncQuickNote(const std::wstring& quickNote);
     void Hide(bool animate = true);
     void InvalidateGpuResources();
+    // 注入面板内小组件数据源（打开面板前由 DockWindow 保证已按当前配置/DPI/主题配置好离屏组件）
+    void SetPanelWidgetSource(PanelWidgetsHeightFn heightFn, PanelWidgetsDrawFn drawFn);
 
     // 接入主循环 240Hz VSync 硬件合成时钟（返回 true 表示仍有通知横幅/面板/卡片动画在进行中）
     bool Step(float dt);
@@ -131,6 +137,12 @@ private:
     void ShowBannerInternal(const SystemNotificationItem& item, HMONITOR monitor, float dpiScale, const Theme& theme);
     void Redraw();
     void RedrawBanner();
+    // 单列面板布局：顶部通知区（NotifTop..NotifBottom）+ 下方面板内小组件区（WidgetsTop..WidgetsBottom）
+    float NotifTopDip() const { return 116.0f; }
+    float NotifBottomDip() const;
+    float WidgetsTopDip() const;
+    float WidgetsBottomDip() const;
+    bool HasPanelWidgets() const;
 
     HWND m_hwnd = nullptr;
     HWND m_bannerHwnd = nullptr;
@@ -196,6 +208,12 @@ private:
     Spring m_scrollSpring{0.0f, 0.0f, 0.0f};
     float m_maxScrollDip = 0.0f;
     bool m_scrollingAnim = false;
+    // 面板内小组件区独立滚动弹簧（通知区与组件区各自滚轮滚动，互不影响）
+    Spring m_widgetScrollSpring{0.0f, 0.0f, 0.0f};
+    float m_widgetMaxScrollDip = 0.0f;
+    bool m_widgetScrollingAnim = false;
+    PanelWidgetsHeightFn m_panelWidgetsHeight;
+    PanelWidgetsDrawFn m_panelWidgetsDraw;
     bool m_hasDetail = false;
     SystemNotificationItem m_detailItem{};
 

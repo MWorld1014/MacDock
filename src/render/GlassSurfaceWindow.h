@@ -54,6 +54,11 @@ public:
     float CardHeightPx() const { return m_cardHeightPx; }
     float DpiScale() const { return m_dpiScale; }
 
+    // 无窗口离屏模式：只挂设备与 DPI，供通知中心面板复用组件文字格式与卡片尺寸，
+    // 不创建任何窗口或合成视觉。
+    void AttachOffscreenFormats(GraphicsDevice& gfx, float dpiScale);
+    void SetOffscreenCardMetrics(float widthDip, float heightDip, float dpiScale);
+
 private:
     void RebuildBackdropBrush();
     void RedrawShadow();

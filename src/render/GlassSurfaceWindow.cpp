@@ -640,3 +640,14 @@ winrt::com_ptr<IDWriteTextFormat> GlassSurfaceWindow::CreateTextFormat(float siz
     }
     return fmt;
 }
+
+void GlassSurfaceWindow::AttachOffscreenFormats(GraphicsDevice& gfx, float dpiScale) {
+    m_gfx = &gfx;
+    m_dpiScale = std::max(1.0f, dpiScale);
+}
+
+void GlassSurfaceWindow::SetOffscreenCardMetrics(float widthDip, float heightDip, float dpiScale) {
+    if (dpiScale > 0.0f) m_dpiScale = std::max(1.0f, dpiScale);
+    m_cardWidthPx = widthDip * m_dpiScale;
+    m_cardHeightPx = heightDip * m_dpiScale;
+}

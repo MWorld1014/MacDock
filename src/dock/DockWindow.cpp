@@ -1294,6 +1294,13 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
         },
     });
 
+    // 通知中心面板内小组件：高度测量与绘制委派给桌面组件管理器（离屏渲染，无 HWND）
+    m_notificationCenter.SetPanelWidgetSource(
+        [this](float availWDip) { return m_desktopWidgets.PanelWidgetsHeightDip(availWDip); },
+        [this](ID2D1DeviceContext* ctx, float ox, float oy, float availW, float scroll) {
+            m_desktopWidgets.DrawPanelWidgets(ctx, ox, oy, availW, scroll);
+        });
+
     m_hotkeys.Initialize(m_renderHwnd, [this](HotkeyAction act) { HandleHotkeyAction(act); });
 
     m_dockStage.Children().InsertAtTop(m_plate.Root());
@@ -1704,6 +1711,9 @@ void DockWindow::ApplySuiteModules(uint32_t mask) {
                                    m_config.quickNote, m_monitor, m_dpiScale, widgetTheme,
                                    m_config.docWidgetFolderPath, m_config.widgetTransparent,
                                    m_config.widgetOpacity, m_config.dockTheme == L"lume_liquid");
+        // 面板内小组件库与桌面配置同步（即使桌面组件总开关关闭，摆放到「面板」的组件仍应显示在通知中心面板）
+        m_desktopWidgets.ConfigurePanelWidgets(m_config.widgets, widgetTheme, m_dpiScale, m_config.weatherCity,
+                                               m_config.quickNote, m_config.docWidgetFolderPath);
         m_desktopWidgets.UpdateAiSnapshot(m_islandHub.Snapshot());
     }
     if ((mask & kSuiteBoxes) != 0) {
@@ -7399,6 +7409,16 @@ void DockWindow::ToggleNotificationCenter() {
     m_quickSearch.Hide();
     float actDpi = m_dpiScale;
     HMONITOR actMon = ResolveActiveCursorMonitor(actDpi);
+    if (!m_notificationCenter.IsVisible()) {
+        // 打开面板前按当前主题/DPI/配置刷新面板内小组件，并拉取最新指标数据，避免首帧空白或数据滞后
+        Theme panelWidgetTheme = m_theme.ResolveDockStyle(m_config.dockTheme, m_config.dockTintStyle,
+                                                          std::max(m_config.glassOpacity, 0.22f));
+        panelWidgetTheme.transparency = m_config.dockGlassEnabled && m_theme.transparency;
+        m_desktopWidgets.ConfigurePanelWidgets(m_config.widgets, panelWidgetTheme, actDpi,
+                                               m_config.weatherCity, m_config.quickNote,
+                                               m_config.docWidgetFolderPath);
+        m_desktopWidgets.RefreshPanelWidgetData();
+    }
     m_notificationCenter.Toggle(m_config.quickNote, actMon, actDpi, m_theme);
 }
 
