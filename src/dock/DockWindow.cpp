@@ -4708,7 +4708,14 @@ void DockWindow::CheckOcclusion() {
                 wchar_t prevCls[64]{};
                 GetClassNameW(prevWnd, prevCls, ARRAYSIZE(prevCls));
                 const bool prevIsGuard = (wcscmp(prevCls, L"MacDockTaskbarEdgeGuard") == 0);
-                if (prevIsGuard || prevPid != GetCurrentProcessId()) {
+                // 关键修复：截图选区遮罩态（上方窗口或当前前台为系统截图遮罩层，另一进程）时，
+                // 绝不把输入窗抬到遮罩之上！否则选区点到 Dock 区域会被输入窗吃掉点击、遮罩收不到
+                // 鼠标抬起而选区退不出。与顶部菜单栏 MenuBarWindow.cpp 的
+                // IsLiveScreenshotOverlayWindow 豁免同一判定。
+                const bool shotOverlayAbove =
+                    workarea_logic::IsLiveScreenshotOverlayWindow(prevWnd) ||
+                    workarea_logic::IsLiveScreenshotOverlayWindow(GetForegroundWindow());
+                if ((prevIsGuard || prevPid != GetCurrentProcessId()) && !shotOverlayAbove) {
                     SetWindowPos(m_inputHwnd, HWND_TOPMOST, 0, 0, 0, 0,
                                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
                     m_taskbar.RefreshEdgeGuardOrder();
@@ -7996,14 +8003,10 @@ bool DockWindow::Step(float dt) {
         const bool inInputHwnd =
             m_inputHwnd && IsWindowVisible(m_inputHwnd) && GetWindowRect(m_inputHwnd, &inputRc) &&
             PtInRect(&inputRc, liveCurPt);
-        const bool inHoverZone =
-            (m_layout.interactiveRight > m_layout.interactiveLeft) &&
-            liveDipX >= m_layout.interactiveLeft - 20.0f && liveDipX <= m_layout.interactiveRight + 20.0f &&
-            liveDipY >= m_layout.interactiveTop - 20.0f && liveDipY <= m_layout.interactiveBottom + 20.0f;
         const bool atWakeEdge =
             m_occludedHide && m_revealState.revealPending &&
             dock_hide_logic::IsPointAtDockWakeEdge(liveCurPt, dockSm);
-        if (!inInputHwnd && !inHoverZone && !atWakeEdge) {
+        if (!inInputHwnd && !atWakeEdge) {
             m_pointerInside = false;
             m_trackingLeave = false;
             m_revealState.revealPending = false;
@@ -8457,10 +8460,12 @@ void DockWindow::SyncInputWindowBounds(const DockLayoutResult& layout) {
                                                 m_windowLeftPx,     m_windowTopPx};
     const bool collapsed = (m_hideProgress.value > 0.80f && !m_revealState.revealActive);
     RECT nextRc = dock_hide_logic::ComputeDockInputBoundsPx(layout, sm, collapsed);
-    const bool activeHoverOrPress = (m_pressedIndex >= 0) || m_pointerInside || m_dockForceLayoutPass;
+    const bool activeHoverOrPress = (m_pressedIndex >= 0) || m_pointerInside;
+    // 注：此处不再包含 m_dockForceLayoutPass。它只是「强制重算布局」的标志，不是用户正在悬停/按压，
+    // 一旦被 latch 成 true 就会让窗口永远走「只扩不缩」早退，钉死在放大态（放大→移走→回来死区复现）。
+    // 真正的按压由 m_pressedIndex>=0 覆盖、悬停由 m_pointerInside 覆盖，dflp 属多余。
     if (!collapsed && activeHoverOrPress) {
         const LONG hystPx = std::max<LONG>(36, static_cast<LONG>(std::lround(48.0f * m_dpiScale)));
-        const LONG perpPadPx = std::max<LONG>(10, static_cast<LONG>(std::lround(16.0f * m_dpiScale)));
         const bool wasCollapsedStrip =
             (m_lastInputRectPx.right <= m_lastInputRectPx.left) ||
             ((m_lastInputRectPx.bottom - m_lastInputRectPx.top) <= std::max<LONG>(16, hystPx / 2)) ||
@@ -8475,19 +8480,15 @@ void DockWindow::SyncInputWindowBounds(const DockLayoutResult& layout) {
         if (layout.orientation == DockOrientation::Bottom) {
             nextRc.left = std::max(sm.monLeftPx, nextRc.left - hystPx);
             nextRc.right = std::min(sm.monRightPx, nextRc.right + hystPx);
-            nextRc.top = std::max(sm.monTopPx, nextRc.top - perpPadPx);
         } else if (layout.orientation == DockOrientation::Top) {
             nextRc.left = std::max(sm.monLeftPx, nextRc.left - hystPx);
             nextRc.right = std::min(sm.monRightPx, nextRc.right + hystPx);
-            nextRc.bottom = std::min(sm.monBottomPx, nextRc.bottom + perpPadPx);
         } else if (layout.orientation == DockOrientation::Left) {
             nextRc.top = std::max(sm.monTopPx, nextRc.top - hystPx);
             nextRc.bottom = std::min(sm.monBottomPx, nextRc.bottom + hystPx);
-            nextRc.right = std::min(sm.monRightPx, nextRc.right + perpPadPx);
         } else {
             nextRc.top = std::max(sm.monTopPx, nextRc.top - hystPx);
             nextRc.bottom = std::min(sm.monBottomPx, nextRc.bottom + hystPx);
-            nextRc.left = std::max(sm.monLeftPx, nextRc.left - perpPadPx);
         }
     }
     if (EqualRect(&nextRc, &m_lastInputRectPx)) {
@@ -9341,7 +9342,13 @@ LRESULT DockWindow::HandleInputMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
                     const DockOrientation ori = DockLayout::ParseOrientation(m_config.dockPosition);
                     const float minX = (ori == DockOrientation::Left) ? 0.0f : (m_layout.interactiveLeft - pad);
                     const float maxX = (ori == DockOrientation::Right) ? m_containerDipW : (m_layout.interactiveRight + pad);
-                    const float minY = (ori == DockOrientation::Top) ? 0.0f : (m_layout.interactiveTop - pad);
+                    // 最窄版 3：Bottom 方向的上界钉在可见玻璃板顶（plateY），而不是放大后图标的
+                    // 顶（interactiveTop）。悬停放大时 interactiveTop 会升到玻璃板之上，导致输入窗
+                    // 长高、把玻璃板以上那条非图标玻璃也吞掉点击。钉 plateY 后，玻璃板以上一律穿透，
+                    // 图标带（玻璃板以内）及图标之间保持命中，图标点击与鱼眼放大判定不动。
+                    const float minY = (ori == DockOrientation::Top) ? 0.0f
+                                     : (ori == DockOrientation::Bottom) ? m_layout.plateY
+                                     : (m_layout.interactiveTop - pad);
                     const float maxY = (ori == DockOrientation::Bottom) ? m_containerDipH : (m_layout.interactiveBottom + pad);
                     if (dipX < minX || dipX > maxX || dipY < minY || dipY > maxY) {
                         return HTTRANSPARENT;

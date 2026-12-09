@@ -174,6 +174,49 @@
 - **涉及文件**：src/shell/TrayBridge.cpp、src/ui/MenuBarWindow.cpp、src/dock/DockTrayPopupWindow.cpp。
 - **验证**：Release 编译通过，LayoutTests 全部通过；真机需点验 OneNote 能打开、Tailscale 能弹出原生托盘菜单。
 
+## 16. Dock 上方点击死带收窄（C 方案）
+
+提交：本提交
+
+- **问题**：鼠标靠近 dock 时，dock 上沿约 24px 的输入捕获带 + 20dip（30px）悬停保持环，会把紧贴 dock 的按钮点击一并吞掉（实测：浏览器贴底按钮点不到）。
+- **修复**：`SyncInputWindowBounds` / `SyncInputBounds` 删除悬停态的沿厚度方向膨胀（`perpPadPx`，主屏 16dip、副屏 8dip）；同时移除定时自愈中的 `inHoverZone`（交互区 ±20dip 的悬停保持环），只保留“光标仍在输入窗内或触边唤出”两种保活条件。左右方向 `hystPx`（主屏 48dip、副屏 28dip）保留，用于悬停 dock 两端图标时不掉状态。
+- **影响面**：只收窄 dock 输入窗口在悬停时的上/下沿外扩；空闲态输入窗口不变，图标放大（鱼眼）判定内环不变，自动隐藏的触边唤出不变。
+- **涉及文件**：`src/dock/DockWindow.cpp`、`src/dock/SecondaryDockWindow.cpp`。
+- **验证**：Release 增量编译通过，LayoutTests 1/1 Passed。真机实测（物理像素，150%）：空闲输入窗 `711,1444,1849,1600`，悬停时 `637,1443,1923,1600`——上沿只差 1px（取整），左右各扩约 74px；悬停不再向上撑开。`WindowFromPoint` 扫描 x=1280：≤1440 已落回浏览器/桌面，≥1450 才命中 `MacDockInputWindow`，dock 上方不再有 24+30px 的吞点击带。仍需真机人工复验“贴 dock 顶的按钮可点”。
+
+## 17. Dock 上方「非图标玻璃」穿透（最窄版 3）
+
+提交：本提交
+
+- **问题**：C 方案（第 16 条）去掉悬停向上膨胀后，鼠标贴 dock 顶点的按钮仍点不到。实测红框带（屏幕 y≈1443–1495）里，可见玻璃板本身上沿在 y≈1495，但输入窗一直顶到 y=1443，这一条看不见的输入窗玻璃压在浏览器底边上，悬停态下吞掉点击，光标还没到 dock 就从 resize 变成箭头。
+- **根因（实测）**：`DockWindow::HandleInputMessage` 的 `WM_NCHITTEST` 里上边界曾用 `minY = m_layout.interactiveTop - pad(8dip)`；`interactiveTop` 即 `DockLayout` 的 `minTop`＝放大后图标的顶边（`DockLayout.cpp:201/224` 取 `min(plateY, 图标顶)`），悬停放大时它升到可见玻璃板上方 40px，输入窗随之长高、整条吞点击。可见玻璃板上沿是 `plateY`。
+- **修复（最窄版 3）**：Bottom 方向把上边界钉在 `minY = m_layout.plateY`（可见玻璃板顶），不再用放大后的 `interactiveTop`。使「图标上方那条非图标玻璃」一律返回 `HTTRANSPARENT` 穿透；玻璃板以内（`dipY ≥ plateY`）保持 `HTCLIENT`，图标点击与鱼眼放大判定不动。Top / Left / Right 三向维持原状，左右 `pad` 亦不变。
+- **影响面**：只调整 Bottom dock 输入窗在 `WM_NCHITTEST` 中的上边界判定；输入窗几何位置、左右扩充、图标带命中、自动隐藏唤出均不变。代价：放大图标顶出玻璃板的那一小截（非图标带）不再可点，换取玻璃板以上彻底穿透。
+- **涉及文件**：`src/dock/DockWindow.cpp`。
+- **验证**：Release 编译通过，LayoutTests 1/1 Passed。真机 NCHITTEST 实测（x=1280，物理像素 150%）：空闲态与悬停态边界都落在 y≈1491——y≤1490 返回 -1（HTTRANSPARENT，穿透），y≥1492 返回 1（HTCLIENT，图标带命中）；悬停不再把 1443–1491 抬成吞掉区。仍需真机人工复验「贴 dock 顶的按钮可点、dock 图标及间隙仍可点」。
+
+## 18. Dock 放大→移走→回来 死区复位（悬停态 latch 修复）
+
+提交：本提交
+
+- **问题**：第 17 条修好后，dock 触发放大一次，鼠标移走再回来，dock 上方那条带又变成无法点击。即「放大→移走→回来」死区复现。
+- **根因（带日志实测）**：`DockWindow::SyncInputWindowBounds` 的 `activeHoverOrPress = (m_pressedIndex >= 0) || m_pointerInside || m_dockForceLayoutPass` 把 `m_dockForceLayoutPass`（强制重算布局标志）也算作「用户正在悬停/按压」。该标志在一次悬停循环后被 latch 成 true，令早退「只扩不缩」条件恒真 → 输入窗永远停在放大态 rect 顶 1443（基础态应为 1483），盖住玻璃板上方那条带。带日志复现实锤：`SYNC early-return(no shrink) nextTop=1483 lastTop=1443 active=1 ptrIn=0 dflp=1`——光标已不在（ptrIn=0）、dflp 仍 1、active 恒 1。
+- **修复**：把 `m_dockForceLayoutPass` 从 `activeHoverOrPress` 中剔除（真正的按压由 `m_pressedIndex >= 0` 覆盖、悬停由 `m_pointerInside` 覆盖；dflp 只是布局重算标志，不该阻止收缩）。
+- **影响面**：只改 Dock 输入窗在「是否阻止收缩」上的判定；悬停放大、图标点击、拖拽（由 pressedIndex/dragPhase 覆盖）不受影响。
+- **涉及文件**：`src/dock/DockWindow.cpp`。
+- **验证**：Release 编译通过，LayoutTests 1/1 Passed。带 `MACDOCK_DIAG=1` 复现日志确认早退消失、`SYNC set nextTop=1483` 缩回；连续复现（放大→移走→回来）rect 顶稳定在 1483（不再钉死 1443），带上方 y1450/1470 为 noInput（点击天然穿透到 Chrome），图标带 y1505 仍命中。仍需真机人工复验「放大后移走再回来，贴 dock 顶的按钮与图标间隙均照常」。
+
+## 19. 截图选区遮罩 Z 序豁免（主 + 副屏）
+
+提交：本提交
+
+- **问题**：系统截图（Win+Shift+S / Snipaste 等）选定后，若不慎点到 Dock 区域，因 Dock 输入窗无 `WS_EX_TRANSPARENT` 且自愈抬升到截图遮罩之上，点击被 Dock 吃掉，遮罩收不到鼠标抬起 → 选区退不出、卡死。
+- **根因（已核对代码确认）**：① `DockWindow.cpp:4699-4716` 非全屏自愈分支在 `prevPid != 本进程` 时 `SetWindowPos(HWND_TOPMOST)` 把输入窗压回最顶，无截图遮罩豁免；② `FullscreenDetector.cpp:308-313` 前台为截图遮罩时返回非全屏，故 Dock 走进上面分支；③ `MenuBarWindow.cpp:585` 菜单栏有 `IsScreenshotWindowClass` 豁免，Dock 没有——不对称点；④ 副屏 `SecondaryDockWindow.cpp:654-673` 同样缺豁免。
+- **修复**：主屏在自愈抬升判定加入 `workarea_logic::IsLiveScreenshotOverlayWindow(prevWnd) || IsLiveScreenshotOverlayWindow(GetForegroundWindow())` 豁免（遮罩在时绝不抬到其上）；副屏同样加入截图遮罩检测（任一上方为遮罩或前台为遮罩则不自愈抬升）。
+- **影响范围**：仅调 Dock 的 Z 序/点击命中；普通使用、非截图场景不变。跨屏/副屏、多显示器一并处理。
+- **涉及文件**：`src/dock/DockWindow.cpp`、`src/dock/SecondaryDockWindow.cpp`。
+- **验证**：Release 编译通过，LayoutTests 1/1 Passed；普通 Dock 行为复现无回归（1443 悬停 → 1483 空闲，带 noInput）。截图场景需真机用 Win+Shift+S 及第三方截图工具在遮罩中点 Dock 区域各验一次。
+
 ---
 
 ## 验证方式

@@ -4,6 +4,7 @@
 #include "dock/SecondaryDockWindow.h"
 #include "shell/FullscreenDetector.h"
 #include "shell/TaskbarController.h"
+#include "shell/WorkAreaLogic.h"
 
 #ifndef DWMWA_USE_HOSTBACKDROPBRUSH
 #define DWMWA_USE_HOSTBACKDROPBRUSH 17
@@ -654,15 +655,25 @@ void SecondaryDockWindow::CheckOcclusion(bool globalGameMode) {
     // 副屏 Z 序自愈：防止 Windows 副屏原生任务栏 (Shell_SecondaryTrayWnd) 在焦点切换后压到副屏程序坞上方导致看不见或点不到！
     if (!m_fullscreenActive && m_renderHwnd && m_hideProgress.value < 0.95f) {
         bool buriedBySecondaryTray = false;
+        bool shotOverlayAbove = false;
         for (HWND prev = GetWindow(m_renderHwnd, GW_HWNDPREV); prev != nullptr; prev = GetWindow(prev, GW_HWNDPREV)) {
             if (!IsWindowVisible(prev)) continue;
+            // 截图选区遮罩态：任一上方为系统截图遮罩层（另一进程）时，副屏坞绝不抬到遮罩之上，
+            // 否则选区点到副屏 Dock 区域会被 Input 窗吃掉点击、选区无法退出。
+            if (workarea_logic::IsLiveScreenshotOverlayWindow(prev)) {
+                shotOverlayAbove = true;
+                continue;
+            }
             wchar_t cls[64]{};
             if (GetClassNameW(prev, cls, ARRAYSIZE(cls)) > 0 && wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0) {
                 buriedBySecondaryTray = true;
                 break;
             }
         }
-        if (buriedBySecondaryTray || !IsWindowVisible(m_renderHwnd)) {
+        if (workarea_logic::IsLiveScreenshotOverlayWindow(GetForegroundWindow())) {
+            shotOverlayAbove = true;
+        }
+        if (!shotOverlayAbove && (buriedBySecondaryTray || !IsWindowVisible(m_renderHwnd))) {
             SetWindowPos(m_renderHwnd, HWND_TOPMOST, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             if (m_inputHwnd) {
@@ -730,14 +741,10 @@ bool SecondaryDockWindow::Step(float dt, bool anyPopupVisible) {
         const bool inInputHwnd =
             m_inputHwnd && IsWindowVisible(m_inputHwnd) && GetWindowRect(m_inputHwnd, &inputRc) &&
             PtInRect(&inputRc, liveCurPt);
-        const bool inHoverZone =
-            (m_layout.interactiveRight > m_layout.interactiveLeft) &&
-            liveDipX >= m_layout.interactiveLeft - 20.0f && liveDipX <= m_layout.interactiveRight + 20.0f &&
-            liveDipY >= m_layout.interactiveTop - 20.0f && liveDipY <= m_layout.interactiveBottom + 20.0f;
         const bool atWakeEdge =
             m_occludedHide && m_revealState.revealPending &&
             dock_hide_logic::IsPointAtDockWakeEdge(liveCurPt, sm);
-        if (!inInputHwnd && !inHoverZone && !atWakeEdge) {
+        if (!inInputHwnd && !atWakeEdge) {
             m_pointerInside = false;
             m_trackingLeave = false;
             m_revealState.revealPending = false;
@@ -951,7 +958,6 @@ void SecondaryDockWindow::SyncInputBounds(const DockLayoutResult& layout) {
     const bool activeHoverOrPress = (m_pressedIndex >= 0) || m_pointerInside || m_forceLayoutPass;
     if (!collapsed && activeHoverOrPress) {
         const LONG hystPx = std::max<LONG>(24, static_cast<LONG>(std::lround(28.0f * m_dpiScale)));
-        const LONG perpPadPx = std::max<LONG>(6, static_cast<LONG>(std::lround(8.0f * m_dpiScale)));
         const bool wasStrip =
             (m_lastInputRectPx.right <= m_lastInputRectPx.left) ||
             ((m_lastInputRectPx.bottom - m_lastInputRectPx.top) <= std::max<LONG>(16, hystPx / 2)) ||
@@ -963,19 +969,15 @@ void SecondaryDockWindow::SyncInputBounds(const DockLayoutResult& layout) {
         if (layout.orientation == DockOrientation::Bottom) {
             rc.left = std::max(sm.monLeftPx, rc.left - hystPx);
             rc.right = std::min(sm.monRightPx, rc.right + hystPx);
-            rc.top = std::max(sm.monTopPx, rc.top - perpPadPx);
         } else if (layout.orientation == DockOrientation::Top) {
             rc.left = std::max(sm.monLeftPx, rc.left - hystPx);
             rc.right = std::min(sm.monRightPx, rc.right + hystPx);
-            rc.bottom = std::min(sm.monBottomPx, rc.bottom + perpPadPx);
         } else if (layout.orientation == DockOrientation::Left) {
             rc.top = std::max(sm.monTopPx, rc.top - hystPx);
             rc.bottom = std::min(sm.monBottomPx, rc.bottom + hystPx);
-            rc.right = std::min(sm.monRightPx, rc.right + perpPadPx);
         } else {
             rc.top = std::max(sm.monTopPx, rc.top - hystPx);
             rc.bottom = std::min(sm.monBottomPx, rc.bottom + hystPx);
-            rc.left = std::max(sm.monLeftPx, rc.left - perpPadPx);
         }
     }
     if (EqualRect(&rc, &m_lastInputRectPx)) return;
