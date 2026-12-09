@@ -390,6 +390,8 @@ private:
     bool m_pointerInside = false;
     bool m_trackingLeave = false;
     bool m_releasingCapture = false;
+    // 托盘面板二次点击：本次按下 Dock 前，托盘面板是否正由 Dock 托盘图标打开（用于“再点收起”判定）。
+    bool m_trayPopupOpenDockAtPress = false;
     float m_pointerDipX = 0.0f;
     float m_pointerDipY = 0.0f;
     int m_pressedIndex = -1;

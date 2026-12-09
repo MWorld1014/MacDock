@@ -4657,6 +4657,30 @@ void TestStartMenuSettingsShortcutLogic() {
     CHECK(!IsOpenSettingsCommandLine(L""));
     CHECK(!IsOpenSettingsCommandLine(L"C:\\MacDock.exe"));
 }
+
+// 批次 4：托盘面板二次点击 / 原生右键，程序坞图标二次点击收起——核心判定纯函数回归。
+void TestTrayAndDockToggleInteraction() {
+    using namespace TrayBridge;
+    // 托盘面板二次点击：仅「同一图标已打开面板 + 左键」才收起；右键不走收起（右键交给原生托盘菜单）。
+    CHECK(ShouldToggleTrayPanel(true, false));
+    CHECK(!ShouldToggleTrayPanel(false, false));
+    CHECK(!ShouldToggleTrayPanel(true, true));
+    CHECK(!ShouldToggleTrayPanel(false, true));
+
+    // 程序坞图标二次点击收起：仅「目标在前台且未最小化」才收起，否则激活/恢复。
+    CHECK(ShouldToggleDockWindow(true, false));
+    CHECK(!ShouldToggleDockWindow(false, false));
+    CHECK(!ShouldToggleDockWindow(true, true));
+    CHECK(!ShouldToggleDockWindow(false, true));
+
+    // 同一托盘图标锚点判定（区分“再点同一图标”与“点了别处后重开”）：含容差内、边界、容差外。
+    CHECK(IsSameTrayTriggerAnchor(100, 200, 100, 200, 16, 16));
+    CHECK(IsSameTrayTriggerAnchor(100, 200, 110, 210, 16, 16));
+    CHECK(IsSameTrayTriggerAnchor(100, 200, 84, 184, 16, 16));   // 恰好等于容差边界
+    CHECK(!IsSameTrayTriggerAnchor(100, 200, 83, 184, 16, 16));  // 越过容差
+    CHECK(!IsSameTrayTriggerAnchor(100, 200, 130, 200, 16, 16));
+}
+
 int main() {
     SandboxGuard sandboxGuard;
     const HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -4711,6 +4735,7 @@ int main() {
     TestV402SuperGrillSlice3PowerTierAndDgpuSleep();
     TestSolarWallpaperFramePicking();
     TestStartMenuSettingsShortcutLogic();
+    TestTrayAndDockToggleInteraction();
     if (SUCCEEDED(hr)) CoUninitialize();
     std::printf("All LayoutTests passed.\n");
     return 0;
