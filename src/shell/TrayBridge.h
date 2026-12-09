@@ -35,6 +35,28 @@ struct BackgroundTrayApp {
 
 namespace TrayBridge {
 
+// 托盘面板二次点击判定（纯函数，便于单测）：
+// 仅当「面板当前正由同一个托盘图标打开」(panelOpenForSameIcon) 且按下的是左键时才应收起；
+// 右键一律不收起（右键交给原生托盘菜单处理），其余情况交给正常打开流程。
+inline bool ShouldToggleTrayPanel(bool panelOpenForSameIcon, bool isRightButton) {
+    return panelOpenForSameIcon && !isRightButton;
+}
+
+// 程序坞图标二次点击判定（纯函数，便于单测）：
+// 目标应用窗口当前就在前台且未最小化时，点击其程序坞图标 = 立即收起（最小化）；
+// 其它情况（未在前台 / 已最小化）点击 = 激活/恢复窗口。
+inline bool ShouldToggleDockWindow(bool isActive, bool isMinimized) {
+    return isActive && !isMinimized;
+}
+
+// 判定一次点击落点是否仍属于「同一个托盘图标」锚点（含容差，纯函数，便于单测）。
+// 用于区分「再点同一托盘图标收起」与「点了别处后重新打开」，不依赖脆弱的双击时间阈值。
+inline bool IsSameTrayTriggerAnchor(int anchorX, int anchorY, int pointX, int pointY, int tolX, int tolY) {
+    const int dx = (pointX > anchorX) ? (pointX - anchorX) : (anchorX - pointX);
+    const int dy = (pointY > anchorY) ? (pointY - anchorY) : (anchorY - pointY);
+    return dx <= tolX && dy <= tolY;
+}
+
 // 通过 Windows UI Automation 安全枚举系统托盘图标（零 Explorer 进程注入，兼容 Win10/11）。
 std::vector<TrayIconEntry> EnumerateTrayIcons();
 

@@ -274,6 +274,19 @@
 - **涉及文件**：`src/app/Config.{h,cpp}`、`src/ui/WidgetLayoutLogic.h`、`src/ui/DesktopWidgetsWindow.{h,cpp}`、`src/ui/SettingsWindow.cpp`、`src/dock/DockWindow.cpp`、`tests/LayoutTests.cpp`。
 - **验证**：`build.ps1 -Config Release` 编译通过，`LayoutTests` 全部通过（新增 `TestBatch3WidgetSizes` 覆盖 12 类×3 档逐项比对、非法值归一、三档尺寸下吸附/夹紧合法范围）。视觉与逐档交互命中需真机复核。
 
+## 24. 借鉴 4.0.5：托盘二次点击/失焦关闭/原生右键，程序坞二次点击收起
+
+提交：本提交
+
+- **背景**：对齐上游 4.0.5 文案「程序坞与 Finder 应用点击打开、再点立即收起，托盘面板失焦自动关闭」「右键原生菜单」。原实现已具备关闭能力，但「再点同一托盘图标」会被拆成「先关再开」：Dock 在 `WM_LBUTTONDOWN` 无条件 `m_trayPopup.Hide()`，菜单栏/托盘面板的「外部点击守卫 / 失焦」也会在按下瞬间收起面板，随后同一次点击的抬起又调用 `Toggle` 重新展开，表现为点了不收起（或闪烁）。
+- **托盘面板二次点击收起**：新增 `TrayBridge::ShouldToggleTrayPanel(panelOpenForSameIcon, isRightButton)` 纯判定；Dock 在 `WM_LBUTTONDOWN` 先记录「按下前面板是否正由 Dock 托盘图标打开」(`m_trayPopupOpenDockAtPress`)，`HandleSlotLeftClick` 的 Tray 分支命中该状态时直接视为收起、不再重开。菜单栏/其它入口由 `DockTrayPopupWindow` 记录「外部点击/失焦自动收起的落点与来源」，`Toggle` 用 `ConsumeCollapseForSameTrigger` 结合 `TrayBridge::IsSameTrayTriggerAnchor`（锚点容差，不依赖双击时间阈值）识别为「再点同一图标 -> 收起」。
+- **失焦/点外部自动关闭**：保留并沿用现有 `WM_ACTIVATE(WA_INACTIVE)` 与 25ms 外部点击守卫两条兜底；本次仅在其收起时补充记录自动收起落点/来源，服务上面的二次点击判定。
+- **右键原生菜单**：托盘面板右键继续走 `ShowAppContextMenu`（内部优先 `TrayBridge::TriggerNativeTrayContextMenuAt` 弹原生托盘菜单）；新增 `WM_CONTEXTMENU` 处理，覆盖键盘/合成右键，命中后台托盘卡片时同样优先弹原生菜单，绝不把右键当成左键去激活/开面板。
+- **程序坞二次点击收起**：新增 `TrayBridge::ShouldToggleDockWindow(isActive, isMinimized)` 纯判定；在 `MinimizeHwnd` 分支执行前用实时状态复核，仅「目标确在前台且未最小化」才收起，速度/焦点快照过期时改走 `RestoreOrActivateWindow`，避免已打开应用点击无反应。未重写既有 `SelectAppClickDecision` 窗口激活逻辑，只加一道安全复核。
+- **副屏自动隐藏核对**：`SecondaryDockWindow` 已完整复用 `dock_hide_logic`（`IsPointAtDockWakeEdge` / `StepDockRevealTimers` / `ComputeDockInputBoundsPx` / `ShouldHideDockForState`），未见明显遗漏，本轮不改，仅列入真机复核。
+- **涉及文件**：`src/shell/TrayBridge.h`、`src/dock/DockTrayPopupWindow.{h,cpp}`、`src/dock/DockWindow.{h,cpp}`、`tests/LayoutTests.cpp`。
+- **验证**：worktree 根 `powershell -File .\build.ps1 -Config Release` 编译通过，`ctest` 全绿；新增 `TestTrayAndDockToggleInteraction` 覆盖 `ShouldToggleTrayPanel` / `ShouldToggleDockWindow` / `IsSameTrayTriggerAnchor`。真机需复核：Dock 托盘图标连点两次能收起不闪；菜单栏托盘按钮连点两次能收起；点面板外任意处/切走焦点自动收起；右键托盘应用弹原生菜单且不激活；已打开且在前的应用点 Dock 图标立即收起、未打开应用点开。
+
 ---
 
 ## 验证方式

@@ -7600,6 +7600,12 @@ void DockWindow::HandleSlotLeftClick(size_t hit, int anchorCenterX, int anchorEd
             item.bounceElapsed = 0.0f;
         }
     } else if (item.kind == DockSlotKind::Tray) {
+        // 托盘图标二次点击：按下时面板已由 Dock 托盘图标打开，则本次点击=收起（不再重开，杜绝“先关再开”闪烁）。
+        if (TrayBridge::ShouldToggleTrayPanel(m_trayPopupOpenDockAtPress, false)) {
+            m_trayPopupOpenDockAtPress = false;
+            m_trayPopup.Hide();  // 兜底确保收起（外部点击守卫可能已先收起）
+            return;
+        }
         m_trayPopup.Toggle(anchorCenterX, anchorEdgeY, isTopDock, m_theme, clickDpi,
                            DockTrayPopupWindow::AnchorSource::Dock, sideMode);
     } else if (item.kind == DockSlotKind::Power) {
@@ -7706,6 +7712,15 @@ void DockWindow::HandleSlotLeftClick(size_t hit, int anchorCenterX, int anchorEd
                 // Item 4：全屏应用点击自身 Dock 图标 -> 直接退出全屏并保留在桌面，不最小化！
                 Launcher::ExitWindowFullscreen(targetMin);
                 SetTimer(m_renderHwnd, kTimerWindowSync, 140, nullptr);
+                return;
+            }
+            // 二次点击收起前的真实状态复核：仅当目标此刻确实在前台且未最小化时才收起；
+            // 若选择快照因 Z 序/焦点变化而过期，改为激活/恢复，避免“点已打开的图标反而没反应”。
+            if (!TrayBridge::ShouldToggleDockWindow(targetMin == GetForegroundWindow(),
+                                                    IsIconic(targetMin) != FALSE)) {
+                m_itemLastWakeMs[&item] = nowClickMs;
+                RestoreOrActivateWindow(targetMin, anchorCenterX, genieCenterY, clickMonitor,
+                                        item.identity.canonicalKey);
                 return;
             }
             const HMONITOR genieMon = clickMonitor ? clickMonitor : m_monitor;
@@ -9537,6 +9552,8 @@ LRESULT DockWindow::HandleInputMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             }
             m_contextMenu.Hide();
             DismissPreview(true);
+            // 记录本次按下前托盘面板是否正由 Dock 托盘图标打开：若如此，UP 时的这次点击应识别为“再点收起”。
+            m_trayPopupOpenDockAtPress = m_trayPopup.IsDockAnchored();
             m_trayPopup.Hide();
             m_stackPopup.Hide();
             SetCapture(hwnd);
@@ -9651,6 +9668,7 @@ LRESULT DockWindow::HandleInputMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             m_pressedIndex = -1;
             m_pressedItemPtr = nullptr;
             m_pressStaleSec = 0.0f;
+            m_trayPopupOpenDockAtPress = false;  // 一次点击消费完毕，复位二次点击判定状态
             Wake();
             return 0;
         }

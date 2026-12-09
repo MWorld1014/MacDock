@@ -238,10 +238,35 @@ void DockTrayPopupWindow::RefreshIcons(bool useCacheFirst) {
     }
 }
 
+bool DockTrayPopupWindow::ConsumeCollapseForSameTrigger(int anchorScreenX, int anchorScreenY,
+                                                        AnchorSource anchorSource) {
+    if (m_visible) return false;
+    if (m_lastOutsideHideTick == 0) return false;
+    if (m_lastOutsideHideSource != anchorSource) return false;
+    // 只认同一次物理点击（按下 -> 松开）内触发的自动收起；超出该窗口视为别处的历史收起，直接弃用。
+    if (GetTickCount64() - m_lastOutsideHideTick > 700) {
+        m_lastOutsideHideTick = 0;
+        return false;
+    }
+    const int tolX = static_cast<int>(std::lround(30.0f * m_dpiScale));
+    const int tolY = static_cast<int>(std::lround(28.0f * m_dpiScale));
+    if (!TrayBridge::IsSameTrayTriggerAnchor(anchorScreenX, anchorScreenY, m_lastOutsideHidePt.x,
+                                             m_lastOutsideHidePt.y, tolX, tolY)) {
+        return false;
+    }
+    m_lastOutsideHideTick = 0;  // 已消费，避免影响下一次打开
+    return true;
+}
+
 void DockTrayPopupWindow::Toggle(int anchorScreenX, int anchorScreenY, bool dropFromTop, const Theme& theme,
                                  float dpiScale, AnchorSource anchorSource, int sideMode) {
     if (m_visible) {
         Hide();
+        return;
+    }
+    // 二次点击同一托盘图标：本次按压的瞬间，面板已被「外部点击守卫 / 失焦」收起，
+    // 这里识别为「再点同一图标 -> 收起」，不再重新展开，彻底消除「先关再开」的闪烁。
+    if (ConsumeCollapseForSameTrigger(anchorScreenX, anchorScreenY, anchorSource)) {
         return;
     }
     if (!m_hwnd) return;
@@ -249,6 +274,9 @@ void DockTrayPopupWindow::Toggle(int anchorScreenX, int anchorScreenY, bool drop
     m_theme = theme;
     m_dpiScale = std::max(1.0f, dpiScale);
     m_anchorSource = anchorSource;
+    m_anchorScreenX = anchorScreenX;
+    m_anchorScreenY = anchorScreenY;
+    m_lastOutsideHideTick = 0;  // 全新打开：清掉历史自动收起记录
     m_scrollDip = 0.0f;
     m_hoverTray = -1;
     m_hoverPin = false;
@@ -725,6 +753,11 @@ LRESULT DockTrayPopupWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, L
             const bool rightButtonDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
             if (LOWORD(wParam) == WA_INACTIVE && m_visible && GetTickCount64() >= m_autoHideSuppressUntil && !rightButtonDown && !m_dragActive &&
                 !m_dragCandidate && !(m_contextMenu && m_contextMenu->IsVisible())) {
+                // 记录自动收起落点/来源，供「再点同一托盘图标」判定为收起而非重新打开。
+                if (GetCursorPos(&m_lastOutsideHidePt)) {
+                    m_lastOutsideHideTick = GetTickCount64();
+                    m_lastOutsideHideSource = m_anchorSource;
+                }
                 Hide();
             }
             return 0;
@@ -786,6 +819,10 @@ LRESULT DockTrayPopupWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, L
                     POINT pt{};
                     RECT rc{};
                     if (GetCursorPos(&pt) && GetWindowRect(hwnd, &rc) && !PtInRect(&rc, pt)) {
+                        // 记录自动收起落点/来源，供「再点同一托盘图标」判定为收起而非重新打开。
+                        m_lastOutsideHidePt = pt;
+                        m_lastOutsideHideTick = GetTickCount64();
+                        m_lastOutsideHideSource = m_anchorSource;
                         Hide();
                     }
                 }
@@ -794,6 +831,7 @@ LRESULT DockTrayPopupWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, L
 
         case WM_KEYDOWN:
             if (wParam == VK_ESCAPE) {
+                m_lastOutsideHideTick = 0;  // 主动关闭：作废旧的外部收起记录
                 Hide();
                 return 0;
             }
@@ -958,6 +996,28 @@ LRESULT DockTrayPopupWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, L
             return 0;
         }
 
+        case WM_CONTEXTMENU: {
+            // 键盘/合成右键也会走 WM_CONTEXTMENU：命中后台托盘应用卡片时，优先弹出该应用的原生托盘右键菜单
+            // （复用 TrayBridge::TriggerNativeTrayContextMenuAt），绝不把它当成左键去激活/打开应用。
+            POINT spt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            if (spt.x == -1 && spt.y == -1) {
+                if (!GetCursorPos(&spt)) return 0;  // 键盘触发时 lParam 为 (-1,-1)，退化到当前光标
+            }
+            POINT cpt = spt;
+            ScreenToClient(hwnd, &cpt);
+            const float padDip = m_glass.ShadowPadPx() / m_dpiScale;
+            const float lx = static_cast<float>(cpt.x) / m_dpiScale - padDip;
+            const float ly = static_cast<float>(cpt.y) / m_dpiScale - padDip;
+            if (m_rcListViewport.Contains(lx, ly)) {
+                for (const auto& hit : m_trayHits) {
+                    if (!hit.cardRc.Contains(lx, ly) || hit.appIndex >= m_bgApps.size()) continue;
+                    ShowAppContextMenu(m_bgApps[hit.appIndex], spt.x, spt.y);
+                    return 0;
+                }
+            }
+            return 0;
+        }
+
         case WM_LBUTTONUP: {
             if (m_dragActive) {
                 bool groupChanged = false;
@@ -997,6 +1057,7 @@ LRESULT DockTrayPopupWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, L
             const float ly = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale - padDip;
 
             if (m_rcClose.Contains(lx, ly)) {
+                m_lastOutsideHideTick = 0;  // 主动关闭（×）：作废旧的外部收起记录
                 Hide();
                 return 0;
             }

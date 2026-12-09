@@ -89,6 +89,8 @@ private:
 
     void RefreshIcons(bool useCacheFirst = false);
     bool IsSystemApp(const std::wstring& pinKey) const;
+    // 二次点击同一托盘图标收起：若面板刚因「点在触发图标上的外部点击/失焦」被收起，则吞掉本次重开请求。
+    bool ConsumeCollapseForSameTrigger(int anchorScreenX, int anchorScreenY, AnchorSource anchorSource);
     void ShowAppContextMenu(const BackgroundTrayApp& app, int screenX, int screenY);
     void ShowGroupActionMenu(const BackgroundTrayApp& app, int screenX, int screenY);
     void RebuildVisibleTrayRects();
@@ -115,6 +117,14 @@ private:
     int m_targetTopPx = 0;
     bool m_popFromTop = false;
     Spring m_animProgress{0.0f, 0.0f, 1.0f};
+
+    // 二次点击同一托盘图标状态：本次打开时的锚点，以及最近一次「外部点击/失焦」自动收起的落点与来源。
+    // 仅当「再次点击落点仍在该触发图标锚点附近且来源一致」时判为收起，避免先关再开，也避免误吞别处的重新打开。
+    int m_anchorScreenX = 0;
+    int m_anchorScreenY = 0;
+    POINT m_lastOutsideHidePt{};
+    ULONGLONG m_lastOutsideHideTick = 0;
+    AnchorSource m_lastOutsideHideSource = AnchorSource::Dock;
 
     float m_scrollDip = 0.0f;
     int m_hoverTray = -1;
