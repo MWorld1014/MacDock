@@ -15,6 +15,7 @@
 #include "shell/SystemAudio.h"
 #include "shell/WeatherService.h"
 #include "ui/TextEditLogic.h"
+#include "ui/WallpaperLuma.h"
 
 class CompositionHost;
 class ContextMenuWindow;
@@ -67,6 +68,8 @@ public:
                    float widgetOpacity = 0.36f, bool pureLiquidStyle = false);
     void ApplyTheme(const Theme& theme, bool globalTransparent = false, float widgetOpacity = 0.36f,
                     bool pureLiquidStyle = false);
+    // 壁纸亮度网格（64×36）：透明的桌面小组件按自身所在屏幕矩形取背景亮度，决定文字用白字还是深色字。
+    void SetWallpaperLuma(std::shared_ptr<const wallpaper_luma::Grid> grid);
     void SyncQuickNote(const std::wstring& quickNote);
     void SetDocFolderPath(const std::wstring& docFolderPath);
     void ChooseDocsMappedFolder(HWND ownerHwnd);
@@ -233,5 +236,6 @@ private:
     std::wstring m_docFolderPath;
     std::unordered_map<std::wstring, PomodoroState> m_pomoStates;
 
+    std::shared_ptr<const wallpaper_luma::Grid> m_wallpaperLuma;
     std::vector<std::unique_ptr<WidgetInstance>> m_instances;
 };

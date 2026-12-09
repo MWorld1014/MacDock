@@ -1594,6 +1594,10 @@ IconBitmap WallpaperManager::DecodeThumbWic(const std::wstring& imagePath, int d
     return out;
 }
 
+IconBitmap WallpaperManager::DecodeWallpaperSample(const std::wstring& imagePath, int dstW, int dstH) {
+    return DecodeThumbWic(imagePath, dstW, dstH);
+}
+
 void WallpaperManager::TrimDecodedThumbnails() {
     if (!m_state) return;
     std::lock_guard<std::mutex> lk(m_state->mutex);

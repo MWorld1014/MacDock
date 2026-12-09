@@ -78,6 +78,10 @@ public:
 
     // 支持一键导入 wallpapers.zip 压缩包或单张/多张壁纸图片到 %APPDATA%\MacDock\wallpapers
     static bool ImportArchiveOrImage(const std::wstring& filePath, int& outImportedCount);
+
+    // 壁纸亮度网格采样入口：把壁纸降采样为 64×36 预乘 BGRA，供 ui/WallpaperLuma 构建线性光域网格。
+    // 解码失败（文件缺失/非图片）返回空位图，调用方应回退到系统主题明暗。
+    static IconBitmap DecodeWallpaperSample(const std::wstring& imagePath, int dstW = 64, int dstH = 36);
     static std::wstring UserWallpaperDir();
     static std::wstring CloudCacheDir();
     static std::wstring BuiltInThumbsDir();

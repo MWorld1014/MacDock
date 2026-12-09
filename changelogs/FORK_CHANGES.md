@@ -232,6 +232,20 @@
 - **涉及文件**：`src/ui/NotificationLayout.h`、`src/dock/DockWindow.cpp`、`src/shell/SystemControl.h`、`src/shell/SystemControl.cpp`、`tests/LayoutTests.cpp`。
 - **验证**：Release 编译通过，`LayoutTests` 1/1 Passed（新增 `IsQqOrTimMessagingKey` 与「QQ 群(8)=0 / 微信(12)=12」解析用例）；`dist\MacDock.exe` 拷贝因主程序正在运行占用而跳过，构建产物在 `build/Release/`。真机需验：① 开启「隐藏桌面图标」+开机自启，冷启动无黑屏、桌面右键正常；② QQ 群聊窗口不再出现把群人数当未读的假角标。
 
+## 21. 借鉴 4.0.5：壁纸亮度 64×36 自适应文字/描边对比度
+
+提交：本提交
+
+4.0.5 仅提供安装包，其「壁纸局部亮度采样自适应高对比文字」通过设置页截图与二进制键名确认；本地按纯计算模块自行实现，未搬码。
+
+- **新增 `src/ui/WallpaperLuma.h`**：把壁纸降采样为 64×36 线性光域网格（`BuildFromBgra`），按归一化矩形取区域平均色（`SampleRect`，支持负坐标副屏 `NormalizeScreenRect`），复用 `LaunchpadLogic.h` 的 `SrgbChannelToLinear` / `CompositeTintOverBackground` / `ShouldUseWhiteMenuBarForeground` 做判色（纯透桌面阈值 0.62，叠玻璃着色后 0.50）。
+- **`WallpaperManager`**：新增 `DecodeWallpaperSample()`（复用现有 WIC 缩略图解码，输出 64×36 预乘 BGRA）。
+- **`DockWindow`**：新增 `UpdateWallpaperLuma()`，壁纸路径变化时构建网格并推送给小组件/收纳筐；接入壁纸 Configure、轮换、导入与低频兜底（路径字符串比较，变化才解码）。
+- **`DesktopWidgetsWindow`**：透明小组件按自身窗口所在屏幕区域的壁纸亮度选择白字/显式深色字；不透明卡片保持主题字色。修正深色主题下 `tooltipText` 本身为白色导致「自适应深色」仍显示白字的问题。
+- **`DesktopBoxesWindow`**：`RefreshBoxAdaptiveContrast` 叠加壁纸区域亮度与框体玻璃着色判色，亮壁纸区域用深色字。
+- **涉及文件**：`src/ui/WallpaperLuma.h`、`src/ui/DesktopWidgetsWindow.{h,cpp}`、`src/ui/DesktopBoxesWindow.{h,cpp}`、`src/shell/WallpaperManager.{h,cpp}`、`src/dock/DockWindow.{h,cpp}`、`tests/LayoutTests.cpp`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed（新增网格取色、亮/暗判色、深色着色叠亮壁纸、负坐标副屏归一化用例）。真机：临时亮色壁纸下透明航空组件文字自动转深色、可读；恢复暗色壁纸后保持白字；配置与壁纸已还原。
+
 ---
 
 ## 验证方式

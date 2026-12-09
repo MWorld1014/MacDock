@@ -13,6 +13,7 @@
 #include "shell/IconExtractor.h"
 #include "ui/DesktopBoxLogic.h"
 #include "ui/TextEditLogic.h"
+#include "ui/WallpaperLuma.h"
 
 class CompositionHost;
 class ContextMenuWindow;
@@ -41,6 +42,8 @@ public:
     void Configure(bool enabled, DockConfig& config, HMONITOR monitor, float dpiScale,
                    const Theme& sysTheme);
     void ApplyTheme(const DockConfig& config, const Theme& sysTheme);
+    // 壁纸亮度网格（64×36）：每个收纳框按自身所在屏幕矩形取背景亮度，自适应文字与描边明暗。
+    void SetWallpaperLuma(std::shared_ptr<const wallpaper_luma::Grid> grid);
     void CreateNewBox(DockConfig& config);
     void DissolveAllBoxesToDesktop();
     size_t AutoOrganizeDesktopFiles(DockConfig& config);
@@ -155,6 +158,7 @@ private:
     bool m_enabled = false;
     bool m_useAppleFont = true;
     bool m_sysThemeDark = true;
+    std::shared_ptr<const wallpaper_luma::Grid> m_wallpaperLuma;
     HMONITOR m_monitor = nullptr;
     float m_dpiScale = 1.0f;
     int m_monLeftPx = 0;

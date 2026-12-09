@@ -587,11 +587,40 @@ void DesktopBoxesWindow::SyncDockGlassStyle(const DockConfig& config, const Them
                              m_resolvedTheme.transparency ? 0.16f : 0.24f, 0.72f);
 }
 
+void DesktopBoxesWindow::SetWallpaperLuma(std::shared_ptr<const wallpaper_luma::Grid> grid) {
+    m_wallpaperLuma = std::move(grid);
+    for (auto& box : m_boxes) {
+        if (box) RefreshBoxAdaptiveContrast(*box, true);
+    }
+}
+
 bool DesktopBoxesWindow::RefreshBoxAdaptiveContrast(BoxInstance& box, bool allowRedraw) {
     if (!box.hwnd || !IsWindow(box.hwnd)) return false;
 
-    // 统一跟随已解析的 Dock/小组件毛玻璃主题明暗，不再在浅色毛玻璃下被系统深色模式强行反转为暗灰底
-    const bool nextDark = m_resolvedTheme.dark;
+    // 统一跟随已解析的 Dock/小组件毛玻璃主题明暗，不再在浅色毛玻璃下被系统深色模式强行反转为暗灰底；
+    // 有壁纸亮度网格时，再按框体所在屏幕区域的壁纸亮度 + 玻璃着色做自适应（亮壁纸用深色字）。
+    bool nextDark = m_resolvedTheme.dark;
+    if (m_wallpaperLuma && m_wallpaperLuma->Valid()) {
+        RECT wr{};
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        const HMONITOR mon = m_monitor ? m_monitor : MonitorFromWindow(box.hwnd, MONITOR_DEFAULTTONEAREST);
+        if (GetWindowRect(box.hwnd, &wr) && GetMonitorInfoW(mon, &mi)) {
+            float u0 = 0.0f, v0 = 0.0f, u1 = 0.0f, v1 = 0.0f;
+            if (wallpaper_luma::NormalizeScreenRect(wr.left, wr.top, wr.right, wr.bottom,
+                                                    mi.rcMonitor.left, mi.rcMonitor.top,
+                                                    mi.rcMonitor.right, mi.rcMonitor.bottom,
+                                                    u0, v0, u1, v1)) {
+                uint8_t br = 0, bg = 0, bb = 0;
+                if (wallpaper_luma::SampleRect(*m_wallpaperLuma, u0, v0, u1, v1, br, bg, bb)) {
+                    const bool pureBackdrop = m_tintAlpha <= 0.05f;
+                    nextDark = wallpaper_luma::ShouldUseLightText(
+                        br, bg, bb, m_resolvedTheme.tint.r, m_resolvedTheme.tint.g, m_resolvedTheme.tint.b,
+                        pureBackdrop ? 0.0f : m_tintAlpha, pureBackdrop);
+                }
+            }
+        }
+    }
     if (nextDark == box.effectiveDark) return false;
 
     box.effectiveDark = nextDark;

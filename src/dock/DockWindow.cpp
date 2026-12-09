@@ -1572,6 +1572,27 @@ void DockWindow::ApplyTaskbarMode() {
     }
 }
 
+void DockWindow::UpdateWallpaperLuma() {
+    std::wstring path = m_wallpaperMgr.CurrentWallpaperPath();
+    if (path.empty()) path = m_config.fixedWallpaperPath;
+    if (path == m_lastLumaPath && (m_wallpaperLuma || path.empty())) return;
+    m_lastLumaPath = path;
+
+    std::shared_ptr<const wallpaper_luma::Grid> grid;
+    IconBitmap sample;
+    if (!path.empty()) {
+        sample = WallpaperManager::DecodeWallpaperSample(path, wallpaper_luma::kCols, wallpaper_luma::kRows);
+        if (!sample.Empty() && sample.width > 0 && sample.height > 0) {
+            auto built = std::make_shared<wallpaper_luma::Grid>(wallpaper_luma::BuildFromBgra(
+                sample.bgra.data(), sample.width, sample.height, sample.width * 4));
+            if (built->Valid()) grid = built;
+        }
+    }
+    m_wallpaperLuma = grid;
+    m_desktopWidgets.SetWallpaperLuma(grid);
+    m_desktopBoxes.SetWallpaperLuma(grid);
+}
+
 void DockWindow::ApplySuiteModules(uint32_t mask) {
     const bool effMenuReserveTop = dock_hide_logic::EffectiveMenuBarReserveOnMaximized(
         m_config.menuBarReserveTop, m_config.hideOnMaximized, m_config.dockHideOnMaximized);
@@ -1645,6 +1666,7 @@ void DockWindow::ApplySuiteModules(uint32_t mask) {
                                             m_config.wallpaperRotateSelectedIds);
         m_wallpaperMgr.Configure(m_config.wallpaperMode, m_config.wallpaperIndex, m_config.fixedWallpaperPath,
                                  m_config.wallpaperRotateMinutes, m_config.customWallpaperDir);
+        UpdateWallpaperLuma();
     }
     if ((mask & kSuiteHotkeys) != 0) {
         m_hotkeys.ConfigureActionHotkey(HotkeyAction::Launchpad, m_config.launchpadHotkey);
@@ -4521,6 +4543,8 @@ void DockWindow::PollBackgroundFeeds() {
     if (m_config.wallpaperMode != L"off" && (m_bgPollTick % 8 == 0)) {
         m_wallpaperMgr.TickDynamicLiveFrame();
     }
+    // 壁纸路径变化兜底同步（路径字符串比较，开销可忽略；仅在真正变化时解码 64×36）
+    if (m_bgPollTick % 30 == 0) UpdateWallpaperLuma();
     if (m_bgPollTick % 12 == 0 && !pauseDistractions && !genieActive && !dockAnimBusy) {
         if (m_config.wallpaperMode == L"rotate") {
             int newWpIdx = -1;
@@ -4528,6 +4552,7 @@ void DockWindow::PollBackgroundFeeds() {
                 m_config.wallpaperIndex = newWpIdx;
                 m_config.fixedWallpaperPath = m_wallpaperMgr.CurrentWallpaperPath();
                 SaveConfigSync(m_config);
+                UpdateWallpaperLuma();
                 if (m_settings.IsVisible()) m_settings.SyncConfig(m_config);
             }
         }
@@ -5966,6 +5991,7 @@ void DockWindow::ImportWallpapersInteractive() {
             m_config.fixedWallpaperPath = m_wallpaperMgr.CurrentWallpaperPath();
             if (m_config.wallpaperMode == L"off") m_config.wallpaperMode = L"fixed";
             SaveConfigSync(m_config);
+            UpdateWallpaperLuma();
         }
         m_settings.SyncConfig(m_config);
         m_settings.RefreshDynamicPanels();

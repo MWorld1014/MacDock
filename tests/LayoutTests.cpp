@@ -50,6 +50,7 @@
 #include "ui/MacAppIcons.h"
 #include "ui/MissionControlLayout.h"
 #include "ui/NotificationLayout.h"
+#include "ui/WallpaperLuma.h"
 #include "ui/SearchMatchLogic.h"
 #include "ui/TextEditLogic.h"
 #include "ui/DockFloatingTipWindow.h"
@@ -4665,6 +4666,50 @@ void TestStartMenuSettingsShortcutLogic() {
     CHECK(!IsOpenSettingsCommandLine(L""));
     CHECK(!IsOpenSettingsCommandLine(L"C:\\MacDock.exe"));
 }
+void TestWallpaperLumaGridAndAdaptiveText() {
+    using namespace wallpaper_luma;
+    // 4×4 预乘 BGRA：左两列纯白、右两列纯黑，验证网格左右取色与文字明暗判定
+    std::vector<uint8_t> bgra(4 * 4 * 4, 0);
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 4; ++x) {
+            const int i = (y * 4 + x) * 4;
+            const uint8_t v = (x < 2) ? 255 : 0;
+            bgra[i + 0] = v;  // B
+            bgra[i + 1] = v;  // G
+            bgra[i + 2] = v;  // R
+            bgra[i + 3] = 255;
+        }
+    }
+    const Grid g = BuildFromBgra(bgra.data(), 4, 4, 4 * 4, 2, 2);
+    CHECK(g.Valid());
+    CHECK(g.cols == 2 && g.rows == 2);
+
+    uint8_t r = 0, gg = 0, b = 0, lum = 0;
+    CHECK(SampleRect(g, 0.0f, 0.0f, 0.5f, 1.0f, r, gg, b, &lum));
+    CHECK(r >= 250 && gg >= 250 && b >= 250);
+    CHECK(lum >= 250);
+    CHECK(SampleRect(g, 0.5f, 0.0f, 1.0f, 1.0f, r, gg, b, &lum));
+    CHECK(r <= 5 && gg <= 5 && b <= 5);
+    CHECK(lum <= 5);
+
+    // 亮壁纸 → 深色字（不启用白字）；暗壁纸 → 白字
+    CHECK(!ShouldUseLightText(255, 255, 255, 0, 0, 0, 0.0f, true));
+    CHECK(ShouldUseLightText(0, 0, 0, 0, 0, 0, 0.0f, true));
+    // 深色玻璃着色（0.9）叠在亮壁纸上 → 仍应白字
+    CHECK(ShouldUseLightText(255, 255, 255, 16, 16, 16, 0.9f, false));
+
+    // 负坐标副屏归一化：该屏左半区应映射为 u=0..0.25
+    float u0 = 0.0f, v0 = 0.0f, u1 = 0.0f, v1 = 0.0f;
+    CHECK(NormalizeScreenRect(-1920, 0, -1440, 1080, -1920, 0, 0, 1080, u0, v0, u1, v1));
+    CHECK(Near(u0, 0.0f, 1e-5f));
+    CHECK(Near(u1, 0.25f, 1e-5f));
+    CHECK(Near(v0, 0.0f, 1e-5f));
+    CHECK(Near(v1, 1.0f, 1e-5f));
+
+    // 半屏取样（u 0.25..0.75）应落在两列之间，避免越界
+    CHECK(SampleRect(g, 0.25f, 0.25f, 0.75f, 0.75f, r, gg, b, &lum));
+}
+
 int main() {
     SandboxGuard sandboxGuard;
     const HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -4719,6 +4764,7 @@ int main() {
     TestV402SuperGrillSlice3PowerTierAndDgpuSleep();
     TestSolarWallpaperFramePicking();
     TestStartMenuSettingsShortcutLogic();
+    TestWallpaperLumaGridAndAdaptiveText();
     if (SUCCEEDED(hr)) CoUninitialize();
     std::printf("All LayoutTests passed.\n");
     return 0;

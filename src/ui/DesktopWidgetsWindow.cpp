@@ -959,6 +959,13 @@ bool DesktopWidgetsWindow::IsInstanceTransparent(const WidgetInstance& w) const 
     return m_globalTransparent || w.cfg.transparent || (m_widgetOpacity < 0.012f);
 }
 
+void DesktopWidgetsWindow::SetWallpaperLuma(std::shared_ptr<const wallpaper_luma::Grid> grid) {
+    m_wallpaperLuma = std::move(grid);
+    for (auto& inst : m_instances) {
+        if (inst && inst->hwnd) RedrawWidget(*inst);
+    }
+}
+
 void DesktopWidgetsWindow::ComputeCardBlurAndAlpha(const WidgetInstance& w, float& outBlurDip,
                                                    float& outCardAlpha) const {
     if (IsInstanceTransparent(w)) {
@@ -1295,6 +1302,37 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
     GetLocalTime(&now);
     static const wchar_t* kDays[] = {L"周日", L"周一", L"周二", L"周三", L"周四", L"周五", L"周六"};
 
+    // 壁纸亮度自适应文字色：仅透明卡片按本体所在屏幕区域的壁纸亮度选白字/显式深色字；
+    // 不透明卡片保持主题字色（深色主题白字、浅色主题深字）。
+    D2D1_COLOR_F adaptiveTextFg = m_theme.tooltipText.ToD2D();
+    {
+        bool sampled = false;
+        bool light = m_theme.dark;
+        if (IsInstanceTransparent(w) && m_wallpaperLuma && m_wallpaperLuma->Valid() && w.hwnd) {
+            RECT wr{};
+            MONITORINFO mi{};
+            mi.cbSize = sizeof(mi);
+            const HMONITOR mon = m_monitor ? m_monitor : MonitorFromWindow(w.hwnd, MONITOR_DEFAULTTONEAREST);
+            if (GetWindowRect(w.hwnd, &wr) && GetMonitorInfoW(mon, &mi)) {
+                float u0 = 0.0f, v0 = 0.0f, u1 = 0.0f, v1 = 0.0f;
+                if (wallpaper_luma::NormalizeScreenRect(wr.left, wr.top, wr.right, wr.bottom,
+                                                        mi.rcMonitor.left, mi.rcMonitor.top,
+                                                        mi.rcMonitor.right, mi.rcMonitor.bottom,
+                                                        u0, v0, u1, v1)) {
+                    uint8_t br = 0, bg = 0, bb = 0;
+                    if (wallpaper_luma::SampleRect(*m_wallpaperLuma, u0, v0, u1, v1, br, bg, bb)) {
+                        light = wallpaper_luma::ShouldUseLightText(br, bg, bb, 0, 0, 0, 0.0f, true);
+                        sampled = true;
+                    }
+                }
+            }
+        }
+        if (sampled) {
+            adaptiveTextFg = light ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.99f)
+                                   : D2D1::ColorF(0.08f, 0.09f, 0.12f, 0.99f);
+        }
+    }
+
     w.glass.DrawForeground([&](ID2D1DeviceContext* ctx) {
         ctx->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
 
@@ -1302,8 +1340,8 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
             amberTextB, cloudB, rainB, redB, pinkB, whiteB, warmTint, pillBg;
         ctx->CreateSolidColorBrush(m_theme.outerBorder.ToD2D(), outerB.put());
         ctx->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, m_theme.dark ? 0.28f : 0.56f), innerB.put());
-        ctx->CreateSolidColorBrush(m_theme.tooltipText.ToD2D(), textB.put());
-        D2D1_COLOR_F sc = m_theme.tooltipText.ToD2D();
+        ctx->CreateSolidColorBrush(adaptiveTextFg, textB.put());
+        D2D1_COLOR_F sc = adaptiveTextFg;
         sc.a *= 0.65f;
         ctx->CreateSolidColorBrush(sc, subB.put());
         ctx->CreateSolidColorBrush(
@@ -1526,8 +1564,36 @@ void DesktopWidgetsWindow::RedrawWidget(WidgetInstance& w) {
                 }
             }
 
-            const bool useLightText = !isTrans || m_theme.dark;
-            const D2D1_COLOR_F baseFg = useLightText ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.99f) : m_theme.tooltipText.ToD2D();
+            // 透明（纯壁纸底）小组件按自身所在屏幕区域的壁纸亮度决定文字明暗；不透明卡片维持白字。
+            bool adaptiveLightText = m_theme.dark;
+            bool adaptiveSampled = false;
+            if (m_wallpaperLuma && m_wallpaperLuma->Valid() && w.hwnd) {
+                RECT wr{};
+                MONITORINFO mi{};
+                mi.cbSize = sizeof(mi);
+                const HMONITOR mon = m_monitor ? m_monitor
+                                               : MonitorFromWindow(w.hwnd, MONITOR_DEFAULTTONEAREST);
+                if (GetWindowRect(w.hwnd, &wr) && GetMonitorInfoW(mon, &mi)) {
+                    float u0 = 0.0f, v0 = 0.0f, u1 = 0.0f, v1 = 0.0f;
+                    if (wallpaper_luma::NormalizeScreenRect(wr.left, wr.top, wr.right, wr.bottom,
+                                                            mi.rcMonitor.left, mi.rcMonitor.top,
+                                                            mi.rcMonitor.right, mi.rcMonitor.bottom,
+                                                            u0, v0, u1, v1)) {
+                        uint8_t br = 0, bg = 0, bb = 0;
+                        if (wallpaper_luma::SampleRect(*m_wallpaperLuma, u0, v0, u1, v1, br, bg, bb)) {
+                            adaptiveLightText = wallpaper_luma::ShouldUseLightText(br, bg, bb, 0, 0, 0, 0.0f, true);
+                            adaptiveSampled = true;
+                        }
+                    }
+                }
+            }
+            const bool useLightText = !isTrans || adaptiveLightText;
+            // 深色主题下 m_theme.tooltipText 本身是白色；自适应判定为深色字时必须用显式深色，不能回落到主题色。
+            const D2D1_COLOR_F adaptiveDarkFg = D2D1::ColorF(0.08f, 0.09f, 0.12f, 0.99f);
+            const D2D1_COLOR_F baseFg = (!useLightText && adaptiveSampled)
+                                            ? adaptiveDarkFg
+                                            : (useLightText ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.99f)
+                                                            : m_theme.tooltipText.ToD2D());
             D2D1_COLOR_F subFg = baseFg;
             subFg.a *= 0.82f;
             D2D1_COLOR_F dimFg = baseFg;

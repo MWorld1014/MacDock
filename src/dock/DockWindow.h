@@ -54,6 +54,7 @@
 #include "ui/ControlCenterWindow.h"
 #include "ui/DesktopBoxesWindow.h"
 #include "ui/DesktopWidgetsWindow.h"
+#include "ui/WallpaperLuma.h"
 #include "ui/GenieMinimizeOverlay.h"
 #include "ui/IPhoneMirrorWindow.h"
 #include "ui/LaunchpadWindow.h"
@@ -148,6 +149,8 @@ private:
     void UpdateMonitorMetrics(HMONITOR preferredMonitor = nullptr);
     void ApplyTaskbarMode();
     void ApplySuiteModules(uint32_t mask = 0xFFFFFFFFu);
+    // 壁纸亮度网格同步：壁纸路径变化时降采样 64×36 并推送给小组件/收纳筐（纯计算，见 ui/WallpaperLuma.h）
+    void UpdateWallpaperLuma();
     void ApplyLiveConfig(const DockConfig& updated, bool persist);
     void SyncStartMenuSettingsShortcut();
     void RebuildPlate();
@@ -363,6 +366,8 @@ private:
     uint32_t m_lastMusicArtRev = 0;
     int m_lastClockMinuteKey = -1;
     int m_bgPollTick = 0;
+    std::shared_ptr<const wallpaper_luma::Grid> m_wallpaperLuma;
+    std::wstring m_lastLumaPath;
     uint64_t m_lastMonitorTopologySig = 0;
 
     wuc::ContainerVisual m_dockStage{nullptr};
