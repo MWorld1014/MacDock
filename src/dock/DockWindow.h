@@ -61,6 +61,7 @@
 #include "ui/MissionControlWindow.h"
 #include "ui/NotificationCenterWindow.h"
 #include "ui/NotificationLayout.h"
+#include "ui/OnboardingWindow.h"
 #include "ui/QuickSearchWindow.h"
 #include "ui/SettingsWindow.h"
 #include "ui/SnapPopupWindow.h"
@@ -78,6 +79,10 @@ public:
     void Create(HINSTANCE hInst, const DockConfig& config, WakeCallback onWake);
     void ReloadConfig(const DockConfig& config);
     void HandleDeviceLost();
+
+    // 首启 / 升级后自动弹出 5 步新手引导（按 onboardingSeenVersion 判定）；ShowOnboarding 供设置页手动重播。
+    void ShowOnboardingIfNeeded();
+    void ShowOnboarding();
 
     // 推进一帧动画并应用到 Composition 视觉树（含 Dock、120Hz 灵动岛、120Hz 3D 台前调度），返回是否仍有动画在运行。
     bool Step(float dt);
@@ -260,6 +265,8 @@ private:
     void ExitShowDesktop(HWND preferredForeHwnd = nullptr);
     std::vector<HWND> CollectShowDesktopWindows();
     void RestoreLastBackup();
+    void ResetAppearanceToDefaults();
+    void PersistOnboardingSeen();
     void HandleWallpaperClick(bool blankWallpaper);
     void ToggleDesktopBoxes();
     void RefreshAllTypography();
@@ -354,6 +361,7 @@ private:
     DesktopBoxesWindow m_desktopBoxes;
     SnapPopupWindow m_snapPopup;
     DockFloatingTipWindow m_floatingTip;
+    OnboardingWindow m_onboarding;
     HotkeyManager m_hotkeys;
     DockDropTarget* m_dropTarget = nullptr;
 

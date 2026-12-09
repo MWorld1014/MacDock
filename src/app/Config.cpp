@@ -349,6 +349,88 @@ DockConfig DockConfig::ResetToDefault() {
     return cfg;
 }
 
+bool ShouldShowOnboarding(const std::wstring& seenVersion, const std::wstring& currentVersion) {
+    if (currentVersion.empty()) return false;   // 无当前版本号时不弹，避免异常情况下反复打扰
+    if (seenVersion.empty()) return true;       // 从未看过引导（全新安装/首次升级）
+    return seenVersion != currentVersion;       // 已见版本与当前版本不一致（升级/降级/重装）时重播
+}
+
+void ResetAppearanceDefaults(DockConfig& cfg) {
+    // 唯一默认值来源：DockConfig 的字段内联默认构造 + DefaultWidgets()，不手写第二套默认值。
+    DockConfig def{};
+    def.widgets = DockConfig::DefaultWidgets();
+
+    // ---- 1) 外观主题：程序坞玻璃/色调/图标风格、Finder 栏与启动台光学 ----
+    cfg.dockGlassEnabled = def.dockGlassEnabled;
+    cfg.dockTheme = def.dockTheme;
+    cfg.dockTintStyle = def.dockTintStyle;
+    cfg.indicatorStyle = def.indicatorStyle;
+    cfg.useMacSystemIcons = def.useMacSystemIcons;
+    cfg.enableIconReflections = def.enableIconReflections;
+    cfg.glassOpacity = def.glassOpacity;
+    cfg.blurRadius = def.blurRadius;
+    cfg.cornerRadius = def.cornerRadius;
+    cfg.menuBarStyle = def.menuBarStyle;
+    cfg.menuBarOpacity = def.menuBarOpacity;
+    cfg.menuBarScale = def.menuBarScale;
+    cfg.launchpadGlassStyle = def.launchpadGlassStyle;
+    cfg.launchpadGlassOpacity = def.launchpadGlassOpacity;
+    cfg.launchpadBlurRadius = def.launchpadBlurRadius;
+
+    // ---- 2) 程序坞布局：停靠、尺寸、间距、弹簧与触边参数 ----
+    cfg.dockPosition = def.dockPosition;
+    cfg.dockMonitorMode = def.dockMonitorMode;
+    cfg.taskbarMode = def.taskbarMode;
+    cfg.dockReserveWorkArea = def.dockReserveWorkArea;
+    cfg.iconSize = def.iconSize;
+    cfg.magnification = def.magnification;
+    cfg.sigmaIcons = def.sigmaIcons;
+    cfg.iconSpacing = def.iconSpacing;
+    cfg.paddingX = def.paddingX;
+    cfg.paddingY = def.paddingY;
+    cfg.bottomMargin = def.bottomMargin;
+    cfg.separatorWidth = def.separatorWidth;
+    cfg.springResponse = def.springResponse;
+    cfg.springDamping = def.springDamping;
+    cfg.tooltipDelayMs = def.tooltipDelayMs;
+    cfg.hideRevealDelayMs = def.hideRevealDelayMs;
+
+    // ---- 3) 顶部栏（Finder 菜单栏）布局 ----
+    cfg.menuBarEnabled = def.menuBarEnabled;
+    cfg.menuBarAutoHide = def.menuBarAutoHide;
+    cfg.menuBarReserveTop = def.menuBarReserveTop;
+    cfg.menuBarPosition = def.menuBarPosition;
+
+    // ---- 4) 小组件尺寸/布局与外观（不重置 Master 开关与收纳筐，保护用户文件）----
+    cfg.widgetTransparent = def.widgetTransparent;
+    cfg.widgetOpacity = def.widgetOpacity;
+    cfg.widgets = def.widgets;   // 小组件位置/尺寸/启用态回到默认布局
+
+    // ---- 5) 快捷键：全局钩子开关、热键绑定与触发角 ----
+    cfg.enableGlobalHotkeys = def.enableGlobalHotkeys;
+    cfg.enableWinDigitHotkeys = def.enableWinDigitHotkeys;
+    cfg.enableMouseSideSnap = def.enableMouseSideSnap;
+    cfg.enableSnapHotkeys = def.enableSnapHotkeys;
+    cfg.enableDoubleCtrlSearch = def.enableDoubleCtrlSearch;
+    cfg.quickSearchHotkey = def.quickSearchHotkey;
+    cfg.launchpadHotkey = def.launchpadHotkey;
+    cfg.spotlightHotkey = def.spotlightHotkey;
+    cfg.missionControlHotkey = def.missionControlHotkey;
+    cfg.stageManagerHotkey = def.stageManagerHotkey;
+    cfg.controlCenterHotkey = def.controlCenterHotkey;
+    cfg.notificationCenterHotkey = def.notificationCenterHotkey;
+    cfg.toggleTaskbarHotkey = def.toggleTaskbarHotkey;
+    cfg.enableHotCorners = def.enableHotCorners;
+    cfg.hotCornerTopLeft = def.hotCornerTopLeft;
+    cfg.hotCornerTopRight = def.hotCornerTopRight;
+    cfg.hotCornerBottomLeft = def.hotCornerBottomLeft;
+    cfg.hotCornerBottomRight = def.hotCornerBottomRight;
+
+    // 明确保留（此函数不触碰）：pinned（程序坞固定应用）、desktopBoxes（收纳筐列表及其文件映射）、
+    // quickNote（用户便签）、wallpaper*（壁纸目录与选择）、aiProviders/emailAccounts、launchpadCustomApps、
+    // tray*/pinnedTrayApps 等用户数据与身份信息。
+}
+
 DockConfig DockConfig::LoadOrCreateDefault() {
     const std::wstring path = ConfigPath();
     const std::wstring bakPath = path + L".bak";
@@ -1014,6 +1096,7 @@ DockConfig DockConfig::LoadOrCreateDefault() {
     cfg.autoCheckUpdates = ReadBoolOr(root, L"autoCheckUpdates", true);
     cfg.ignoredUpdateVersion = ReadStringOr(root, L"ignoredUpdateVersion", L"");
     cfg.lastAppliedAppVersion = ReadStringOr(root, L"lastAppliedAppVersion", L"");
+    cfg.onboardingSeenVersion = ReadStringOr(root, L"onboardingSeenVersion", L"");
 
     const bool versionUpdatedOrFirstApply = (cfg.lastAppliedAppVersion != kMacDockVersionStr);
     if (versionUpdatedOrFirstApply) {
@@ -1422,6 +1505,7 @@ bool DockConfig::Save() const {
 
     root.Insert(L"autoCheckUpdates", JsonValue::CreateBooleanValue(autoCheckUpdates));
     root.Insert(L"ignoredUpdateVersion", JsonValue::CreateStringValue(ignoredUpdateVersion));
+    root.Insert(L"onboardingSeenVersion", JsonValue::CreateStringValue(onboardingSeenVersion));
     root.Insert(L"lastAppliedAppVersion",
                 JsonValue::CreateStringValue(lastAppliedAppVersion.empty() ? std::wstring(kMacDockVersionStr)
                                                                            : lastAppliedAppVersion));

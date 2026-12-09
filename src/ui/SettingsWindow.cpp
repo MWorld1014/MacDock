@@ -256,6 +256,9 @@ constexpr int kCtrlAutoWeatherCity = 465;
 constexpr int kCtrlResetQuickSearchDoubleCtrl = 466;
 constexpr int kCtrlClearSettingsSearch = 467;
 constexpr int kCtrlChoosePinIcon = 468;
+// v4.0.5 借鉴：一键恢复默认设置（仅外观/布局/尺寸/快捷键）与重播 5 步新手引导
+constexpr int kCtrlResetAppearanceDefaults = 477;
+constexpr int kCtrlReplayOnboarding = 478;
 
 // 「自定义程序坞模块图标」可选的模块（仅这些模块的图标支持自定义图片；
 // 时钟为实时绘制、音乐为胶囊渲染，不使用静态图标）。
@@ -1389,6 +1392,20 @@ void SettingsWindow::BuildLayout() {
 
         addActionPair(kCtrlImportAppleFont, L"+ 导入苹果字体包 (.ttf/.ttc/.otf)…", true,
                       kCtrlRestoreWinFont, L"↺ 一键还原 Windows 默认字体", false);
+
+        // v4.0.5 借鉴：一键恢复默认设置（外观/布局/尺寸/快捷键）与新手引导重播入口
+        addSection(L"一键恢复与新手引导");
+        float cReset = beginCard();
+        y += 6.0f;
+        m_infoLines.push_back(
+            {L"一键恢复默认设置将重置外观主题、程序坞与顶部栏布局、小组件尺寸与快捷键为初始默认值。", y, true, true});
+        y += 24.0f;
+        m_infoLines.push_back({L"保留：收纳筐内已存放的用户文件、壁纸、用户便签与程序坞固定应用均不丢失。", y, true,
+                               true});
+        y += 26.0f;
+        endCard(cReset);
+        addActionPair(kCtrlResetAppearanceDefaults, L"一键恢复默认设置", false, kCtrlReplayOnboarding,
+                      L"重播交互式新手引导", false);
     } else if (m_activeTab == 1) {
         // ---- Tab 1: 程序坞（停靠位置、尺寸光学、显示模块与音乐胶囊） ----
         addSection(L"停靠位置与自动隐藏");
@@ -5667,6 +5684,27 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                         break;
                     case kCtrlRestoreDefaults:
                         if (m_callbacks.onRestoreDefaults) m_callbacks.onRestoreDefaults();
+                        break;
+                    case kCtrlResetAppearanceDefaults: {
+                        const std::wstring confirm =
+                            L"确定要「一键恢复默认设置」吗？\n\n"
+                            L"将重置以下内容为初始默认值：\n"
+                            L"• 外观主题（程序坞 / Finder 栏 / 启动台的玻璃与色调）\n"
+                            L"• 程序坞与顶部栏布局（停靠位置、尺寸、间距、工作区预留）\n"
+                            L"• 小组件尺寸与布局\n"
+                            L"• 全局快捷键与触发角\n\n"
+                            L"以下数据将安全保留，不会丢失：\n"
+                            L"• 收纳筐内已存放的用户文件\n"
+                            L"• 壁纸与壁纸目录、用户便签、程序坞固定应用\n\n"
+                            L"操作前会先把当前配置备份到 config-history，可随时找回。";
+                        if (MessageBoxW(m_hwnd, confirm.c_str(), L"确认一键恢复默认设置",
+                                        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
+                            if (m_callbacks.onResetAppearanceDefaults) m_callbacks.onResetAppearanceDefaults();
+                        }
+                        break;
+                    }
+                    case kCtrlReplayOnboarding:
+                        if (m_callbacks.onReplayOnboarding) m_callbacks.onReplayOnboarding();
                         break;
                     case kCtrlRestoreLastBackup:
                         if (m_callbacks.onRestoreLastBackup) m_callbacks.onRestoreLastBackup();
