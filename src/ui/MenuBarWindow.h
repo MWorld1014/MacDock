@@ -41,6 +41,7 @@ public:
         std::function<void(int anchorScreenX, int anchorScreenY)> onOpenTrayDrawer;
         std::function<void(bool collapsed)> onSetTrayCollapsed;
         std::function<void(const std::wstring& pinKey)> onTogglePinTrayApp;
+        std::function<bool(const std::wstring& pinKey)> isTrayAppSystem;
         std::function<void(bool autoHide)> onSetAutoHide;
         std::function<void(const std::wstring& style)> onSetBarStyle;
         std::function<void(float scale)> onSetScale;

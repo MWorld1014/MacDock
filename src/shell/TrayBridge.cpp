@@ -2704,6 +2704,17 @@ bool TrayBridge::ActivateOrLaunchBackgroundApp(const BackgroundTrayApp& app) {
         AppResolver::NormalizeLower(std::filesystem::path(app.exePath).filename().wstring());
     if (fnLow == L"qqsclauncher.exe" || fnLow == L"qqlauncher.exe") fnLow = L"qq.exe";
     else if (fnLow == L"timsclauncher.exe") fnLow = L"tim.exe";
+    // OneNote 任务栏托盘进程（ONENOTEM.EXE 的托盘助手）自身没有主界面窗口：
+    // 其“打开”动作应启动同目录下的主程序 ONENOTE.EXE，避免在 MacDock 顶部菜单栏点击后毫无反应。
+    if (fnLow == L"onenotem.exe") {
+        const std::filesystem::path oneNoteK = std::filesystem::path(app.exePath).parent_path() / L"ONENOTE.EXE";
+        std::error_code ec;
+        if (std::filesystem::exists(oneNoteK, ec)) {
+            Launcher::Launch(oneNoteK.wstring());
+            return true;
+        }
+    }
+    const bool preferNativeRelaunch = tray_wake::PrefersAppNativeRelaunchWake(fnLow, app.pinKey);
 
     const bool isWeChatFamily =
         (app.pinKey == L"weixin" || app.pinKey.rfind(L"weixin#", 0) == 0 ||
@@ -2778,7 +2789,8 @@ bool TrayBridge::ActivateOrLaunchBackgroundApp(const BackgroundTrayApp& app) {
             }
         }
     }
-    if (visibleMain && IsWindow(visibleMain) && IsWindowVisible(visibleMain) && !IsHungAppWindow(visibleMain)) {
+    if (visibleMain && IsWindow(visibleMain) && IsWindowVisible(visibleMain) && !IsHungAppWindow(visibleMain) &&
+        !(preferNativeRelaunch && IsIconic(visibleMain))) {
         LOG(L"TrayBridge::ActivateOrLaunchBackgroundApp [VisibleMain]: %s hwnd=0x%p", app.name.c_str(),
             visibleMain);
         return Launcher::ActivateWindow(visibleMain);
@@ -2799,7 +2811,8 @@ bool TrayBridge::ActivateOrLaunchBackgroundApp(const BackgroundTrayApp& app) {
     }
     const BackgroundTrayApp copy = app;
 
-    std::thread([copy, fnLow, isWeChatFamily, isQqFamily, isQianniuFamily, isSpecificMultiAccountSlot]() {
+    std::thread([copy, fnLow, isWeChatFamily, isQqFamily, isQianniuFamily, isSpecificMultiAccountSlot,
+                 preferNativeRelaunch]() {
         try {
             AllowSetForegroundWindow(ASFW_ANY);
             const std::unordered_set<DWORD> familyPids =
@@ -2808,17 +2821,25 @@ bool TrayBridge::ActivateOrLaunchBackgroundApp(const BackgroundTrayApp& app) {
                     : CollectAppFamilyPids(copy.exePath, copy.pid, copy.pids);
 
             auto checkWokenWindow = [&]() -> HWND {
+                HWND found = nullptr;
                 if (isSpecificMultiAccountSlot) {
                     if (copy.mainHwnd && IsWindow(copy.mainHwnd) && IsWindowVisible(copy.mainHwnd)) {
-                        return copy.mainHwnd;
+                        found = copy.mainHwnd;
+                    } else {
+                        found = FindBestAppMainWindow(copy.exePath, copy.pid, copy.name,
+                                                      /*allowHidden=*/false, /*strictPidOnly=*/true);
                     }
-                    return FindBestAppMainWindow(copy.exePath, copy.pid, copy.name,
-                                                 /*allowHidden=*/false, /*strictPidOnly=*/true);
+                } else {
+                    const std::wstring prefTitle = isQqFamily
+                                                       ? ((fnLow == L"tim.exe") ? L"TIM" : L"QQ")
+                                                       : ((fnLow == L"cloudmusic.exe") ? L"网易云音乐" : copy.name);
+                    found = FindBestAppMainWindow(copy.exePath, copy.pid, prefTitle, /*allowHidden=*/false);
                 }
-                const std::wstring prefTitle = isQqFamily
-                                                   ? ((fnLow == L"tim.exe") ? L"TIM" : L"QQ")
-                                                   : ((fnLow == L"cloudmusic.exe") ? L"网易云音乐" : copy.name);
-                return FindBestAppMainWindow(copy.exePath, copy.pid, prefTitle, /*allowHidden=*/false);
+                if (!found || !IsWindow(found) || !IsWindowVisible(found)) return nullptr;
+                // v2rayN：托盘点击可能只是把已关闭的窗口留在 iconic，不能当作唤醒成功去外部恢复，
+                // 必须等应用自己的单实例入口把它真正显示出来（非最小化）。
+                if (preferNativeRelaunch && IsIconic(found)) return nullptr;
+                return found;
             };
 
             auto hasWebViewOrCefChild = [](HWND parent) -> bool {
@@ -2910,6 +2931,7 @@ bool TrayBridge::ActivateOrLaunchBackgroundApp(const BackgroundTrayApp& app) {
             const bool isMsixApp =
                 tray_wake::IsMsixProtectedExePath(exePathLow) || fnLow == L"chatgpt.exe";
             const bool skipDirectHiddenWake =
+                preferNativeRelaunch ||
                 tray_wake::ShouldSkipDirectHiddenWindowShow(fnLow, pinKeyLow, exePathLow);
 
             // 需求 4 核心防线（ChatGPT 等 MSIX/WindowsApps 应用）：
@@ -3051,6 +3073,62 @@ bool TrayBridge::ActivateOrLaunchBackgroundApp(const BackgroundTrayApp& app) {
             }
         } catch (...) {
         }
+    }).detach();
+    return true;
+}
+
+bool TrayBridge::TryWakeAppByNativeRelaunch(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == 0 || pid == GetCurrentProcessId()) return false;
+
+    std::wstring exePath;
+    if (HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        wchar_t buf[32768]{};
+        DWORD len = ARRAYSIZE(buf);
+        if (QueryFullProcessImageNameW(hp, 0, buf, &len) && len > 0) {
+            exePath.assign(buf, len);
+        }
+        CloseHandle(hp);
+    }
+    if (exePath.empty()) return false;
+
+    const std::wstring fnLow =
+        AppResolver::NormalizeLower(std::filesystem::path(exePath).filename().wstring());
+    if (!tray_wake::PrefersAppNativeRelaunchWake(fnLow, L"")) return false;
+
+    const DWORD pidCopy = pid;
+    std::thread([exePath, pidCopy, hwnd]() {
+        AllowSetForegroundWindow(ASFW_ANY);
+        AllowSetForegroundWindow(pidCopy);
+        bool launched = LaunchDeElevatedViaExplorerToken(exePath);
+        if (!launched) {
+            ScopedComInit comInit(COINIT_APARTMENTTHREADED);
+            const std::wstring workDir = std::filesystem::path(exePath).parent_path().wstring();
+            SHELLEXECUTEINFOW sei{sizeof(sei)};
+            sei.lpFile = exePath.c_str();
+            sei.lpDirectory = workDir.empty() ? nullptr : workDir.c_str();
+            sei.nShow = SW_SHOWNORMAL;
+            launched = (ShellExecuteExW(&sei) != FALSE);
+        }
+        if (!launched) {
+            LOG(L"TrayBridge::TryWakeAppByNativeRelaunch [LaunchFailed]: %s", exePath.c_str());
+            return;
+        }
+        for (int attempt = 0; attempt < 26; ++attempt) {
+            Sleep(65);
+            HWND woken = (hwnd && IsWindow(hwnd) && IsWindowVisible(hwnd) && !IsIconic(hwnd))
+                             ? hwnd
+                             : FindBestAppMainWindow(exePath, pidCopy, L"v2rayN", /*allowHidden=*/false);
+            if (woken && IsWindow(woken) && IsWindowVisible(woken) && !IsIconic(woken)) {
+                Launcher::ActivateWindow(woken);
+                LOG(L"TrayBridge::TryWakeAppByNativeRelaunch [Woken]: %s hwnd=0x%p",
+                    exePath.c_str(), woken);
+                return;
+            }
+        }
+        LOG(L"TrayBridge::TryWakeAppByNativeRelaunch [Timeout]: %s", exePath.c_str());
     }).detach();
     return true;
 }
@@ -3237,6 +3315,7 @@ struct TrayRightClickTarget {
     WPARAM uid = 0;
     bool supportsWin32HMenu = false;
     bool usesContextMenuLParam = false;
+    bool postsWalkContextMenuEvent = false;
 };
 
 TrayRightClickTarget FindTrayRightClickTarget(const BackgroundTrayApp& app) {
@@ -3322,6 +3401,13 @@ TrayRightClickTarget FindTrayRightClickTarget(const BackgroundTrayApp& app) {
         // 9. .NET WinForms NotifyIcon ("WindowsForms10.Window.*") -> 微软官方固定常量 WM_USER + 1024 (0x0800)
         if (wcsncmp(cls, L"WindowsForms10.", 15) == 0 && !IsWindowVisible(hwnd)) {
             found = {hwnd, pid, WM_USER + 1024 /*0x0800*/, (app.notifyUid != 0) ? app.notifyUid : 1, false, true};
+            return true;
+        }
+        // 10. Walk（Go lxn/walk 框架，如 Tailscale VPN 的 tailscale-ipn.exe）：托盘图标窗 cls="WalkNotifyIconSink"，
+        //     回调消息为 lxn/walk 的 notifyIconMessageID = WM_USER+3(0x0403)，首个图标 uID=0；
+        //     该窗口收到 WM_CONTEXTMENU 时弹出原生托盘菜单，故只送这一条（绝不能先送 RBUTTONDOWN/UP，会置 disableShowContextMenu 挡住菜单）。
+        if (wcscmp(cls, L"WalkNotifyIconSink") == 0) {
+            found = {hwnd, pid, 0x0403 /*WM_USER+3*/, 0, false, false, true};
             return true;
         }
         return false;
@@ -4445,6 +4531,11 @@ bool TrayBridge::TriggerNativeTrayContextMenuAt(const BackgroundTrayApp& app, in
             PostMessageW(target.hwnd, target.callbackMsg, wpPt,
                          MAKELPARAM(WM_CONTEXTMENU /*0x007B*/, static_cast<WORD>(target.uid)));
             PostMessageW(target.hwnd, target.callbackMsg, target.uid, WM_RBUTTONUP);
+        } else if (target.postsWalkContextMenuEvent) {
+            // Go walk 托盘图标（如 Tailscale）：只送这一条：msg=WM_USER+3，lParam 低字=WM_CONTEXTMENU、高字=图标 id，wParam=屏幕坐标。
+            // 绝不能先送 RBUTTONDOWN/UP —— 会置 disableShowContextMenu 把菜单挡住。
+            PostMessageW(target.hwnd, target.callbackMsg, wpPt,
+                         MAKELPARAM(WM_CONTEXTMENU /*0x007B*/, static_cast<WORD>(target.uid)));
         } else if (target.usesContextMenuLParam) {
             PostMessageW(target.hwnd, target.callbackMsg, target.uid, WM_RBUTTONDOWN /*0x0204*/);
             PostMessageW(target.hwnd, target.callbackMsg, target.uid, WM_RBUTTONUP /*0x0205*/);

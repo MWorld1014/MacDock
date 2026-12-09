@@ -24,11 +24,15 @@ public:
         std::function<void()> onOpenWifiPanel;
         std::function<void()> onOpenBluetoothPanel;
         std::function<void()> onOpenControlCenter;
+        std::function<void()> onOpenPreferences;
         std::function<void()> onOpenNotificationCenter;
         std::function<void()> onToggleNativeTaskbar;
         std::function<bool()> isNativeTaskbarHidden;
         std::function<bool(const std::wstring& pinKey)> isTrayAppPinned;
         std::function<void(const std::wstring& pinKey)> onTogglePinTrayApp;
+        // 系统应用分组：is 判断归属，onSet 归组（true=系统应用，false=我的应用）
+        std::function<bool(const std::wstring& pinKey)> isTrayAppSystem;
+        std::function<void(const std::wstring& pinKey, bool)> onSetTrayAppSystem;
         std::function<bool()> isTrayCollapsed;
         std::function<void()> onToggleTrayCollapsed;
         std::function<void()> onBgAppQuit;
@@ -72,14 +76,21 @@ private:
         size_t appIndex = 0;
         RectF cardRc{};
         RectF pinRc{};
-        RectF quitRc{};
+        RectF groupRc{};
+    };
+
+    struct GroupHeaderHit {
+        bool system = false;
+        RectF rc{};
     };
 
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
     void RefreshIcons(bool useCacheFirst = false);
+    bool IsSystemApp(const std::wstring& pinKey) const;
     void ShowAppContextMenu(const BackgroundTrayApp& app, int screenX, int screenY);
+    void ShowGroupActionMenu(const BackgroundTrayApp& app, int screenX, int screenY);
     void RebuildVisibleTrayRects();
     float MaxListScrollDip() const;
     void StepPopAnim();
@@ -108,16 +119,16 @@ private:
     float m_scrollDip = 0.0f;
     int m_hoverTray = -1;
     bool m_hoverPin = false;
-    bool m_hoverQuit = false;
+    bool m_hoverGroup = false;
     int m_hoverTile = -1;
     bool m_hoverFooter = false;
     bool m_hoverRefresh = false;
     bool m_hoverCollapse = false;
     bool m_hoverClose = false;
-
-    // 关闭按钮二次确认：第一次点击只标记待确认，第二次点击才真正退出
-    std::wstring m_quitArmedPinKey;
-    ULONGLONG m_quitArmedTick = 0;
+    bool m_systemExpanded = false;      // 「系统应用」分组默认收起
+    // 悬停自动弹出的分组菜单：同一应用短时间不重复弹，避免操作后鼠标一动又出现
+    std::wstring m_lastGroupMenuPin;
+    ULONGLONG m_lastGroupMenuTick = 0;
     // 右键菜单弹出瞬间会抢走激活，这段时间内禁止面板自动收起（毫秒时间戳）
     ULONGLONG m_autoHideSuppressUntil = 0;
 
@@ -126,10 +137,12 @@ private:
     bool m_dragActive = false;      // 已进入拖拽排序
     size_t m_dragIndex = 0;         // 被拖拽项在 m_bgApps 中的当前索引
     POINT m_dragDownClient{};       // 按下点（客户区像素）
+    int m_dragOverGroup = -1;       // 拖拽悬停的分组标题：0=我的应用，1=系统应用，-1=无
 
     std::shared_ptr<std::atomic<bool>> m_asyncBusy = std::make_shared<std::atomic<bool>>(false);
     std::vector<BackgroundTrayApp> m_bgApps;
     std::vector<VisibleTrayHit> m_trayHits;
+    std::vector<GroupHeaderHit> m_groupHits;
     std::vector<QuickTile> m_tiles;
     RectF m_rcCollapse{};
     RectF m_rcRefresh{};

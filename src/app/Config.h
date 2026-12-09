@@ -175,6 +175,7 @@ struct DockConfig {
     bool menuBarTrayCollapsed = false;      // 菜单栏后台应用收缩状态
     std::vector<std::wstring> pinnedTrayApps;
     std::vector<std::wstring> trayAppOrder;  // 「全部后台应用」面板手动拖拽排序（按 pinKey 的顺序，未列入的按名称排在后面）
+    std::vector<std::wstring> traySystemApps;  // 归入「系统应用」分组的后台应用（pinKey），顶部菜单栏不显示
     std::vector<std::wstring> menuBarHiddenItems;  // 用户选择隐藏的 Finder 菜单栏右侧系统图标键（如 wifi/bluetooth/display/volume/battery/search/control_center/tray_quick/clock）
     bool showNotificationBanners = true;    // MacDock 右上角液态玻璃通知横幅弹窗
     bool suppressNativeToast = true;        // 拦截隐藏 Windows 原生右下角通知弹窗
@@ -230,6 +231,9 @@ struct DockConfig {
     // #1：启动台窗口模式左上角的 macOS 红绿灯按钮（红/黄关闭、绿切换全屏）。
     // 关闭后不再绘制，点击热区也一并失效，避免与 Windows 软件界面的窗口按钮割裂。
     bool launchpadTrafficLights = true;
+    // 开始菜单「MacDock 偏好设置」快捷方式：不依赖 Dock / 菜单栏也能找到偏好设置。
+    // 启动台会扫描开始菜单 .lnk，因此也会自动出现在启动台列表里；默认开启。
+    bool startMenuSettingsShortcut = true;
     bool launchpadDualPane = false;         // 默认关闭：开启后左侧展示常用应用，右侧展示全部应用
     bool launchpadHideAppNames = false;     // 默认关闭：开启后启动台仅显示应用图标、隐藏下方文字名称
     std::wstring launchpadGlassStyle = L"ios26_clear"; // "ios26_clear" | "zero_pure" | "aurora_prism" | "frosted_silk" | "sync_dock"

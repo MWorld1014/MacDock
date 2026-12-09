@@ -1110,6 +1110,13 @@ IconBitmap IconExtractor::ExtractForWindow(HWND hwnd, const std::wstring& exePat
         if (IconBitmap bmp = tryClassHIcon(); !bmp.Empty()) return bmp;
     }
     if (!exePath.empty() && !AppResolver::IsBrowserProxyExe(exePath)) {
+        // 信任 exe 自身 PE 资源的直提结果：正规黑白/白底图标（如 Magpie 的黑色喜鹊）
+        // 会被「白纸」启发式误判并丢弃，随后窗口类图标又缺失（WPF/WebView 只用 WM_SETICON），
+        // 最终退化成系统默认应用图标。直提来源是文件本体，不需要该启发式兜底。
+        if (IconBitmap bmp = ExtractViaPrivateExe(exePath, desiredSizePx);
+            !bmp.Empty() && (allowStockFallback || !IsDefaultStockApplicationIcon(bmp))) {
+            return FinalizeAndCache(L"", std::move(bmp), desiredSizePx, false);
+        }
         if (IconBitmap bmp = ExtractCore(exePath, desiredSizePx, false);
             !bmp.Empty() && !IsSuspiciousBlankWhiteIcon(bmp) &&
             (allowStockFallback || !IsDefaultStockApplicationIcon(bmp))) {

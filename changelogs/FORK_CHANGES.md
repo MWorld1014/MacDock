@@ -107,6 +107,75 @@
 
 ---
 
+## 10. 开始菜单「MacDock 偏好设置」快捷方式
+
+提交：本提交
+
+- **目的**：顶部菜单栏与底部程序坞都隐藏时，偏好设置仍有一个不依赖 MacDock 界面的系统级入口；开始菜单能搜到，启动台扫描开始菜单 .lnk 后也会自动出现。
+- **快捷方式**：默认在 `%APPDATA%\Microsoft\Windows\Start Menu\Programs` 创建 `MacDock 偏好设置.lnk`，目标为当前 `MacDock.exe`，参数 `--settings`，图标取主程序。每次启动自动创建/修正，便携版移动目录后也能自愈；只覆盖「参数为 --settings 且描述或目标程序名匹配」的本程序快捷方式，不覆盖用户自建的同名项。
+- **运行中再次点击**：`main.cpp` 的单实例分支不再静默退出，而是找到 `MacDockRenderWindow` 并发送注册消息 `MacDockOpenSettingsMessage`，主实例收到后直接打开偏好设置。
+- **未运行时点击**：带 `--settings` 正常启动，通过环境变量 `MACDOCK_OPEN_SETTINGS` 在启动完成后自动打开偏好设置。
+- **关闭方式**：设置页「启动台」新增「在开始菜单创建『MacDock 偏好设置』快捷方式」开关（默认开启）；关闭即删除本程序创建的那一个。安装器卸载清理同步删除。
+- **涉及文件**：`src/main.cpp`、`src/dock/DockWindow.{h,cpp}`、`src/shell/StartMenuShortcut.{h,cpp}`、`src/app/Config.{h,cpp}`、`src/ui/SettingsWindow.cpp`、`installer/setup_main.cpp`、`tests/LayoutTests.cpp`。
+
+---
+
+## 11. 后台应用分组、托盘磁贴与顶部菜单精简
+
+提交：本提交
+
+- **托盘磁贴**：「液态控制中心」改为「偏好设置」，点击直接打开 MacDock 偏好设置；新增 `onOpenPreferences` 回调，原控制中心入口不再占用该磁贴。
+- **后台应用分组**：`Config` 新增 `traySystemApps`（按 pinKey 存储）。归入「系统应用」的应用不再进入顶部菜单栏，且归组时自动取消固定；未归组的应用行为不变。
+- **抽屉两组**：全部后台应用按「我的应用 / 系统应用」分段显示，系统组默认收起、点标题展开；归组后可在两组标题之间拖拽，拖到标题上松手即可换组。
+- **卡片操作**：移除卡片上的 × 退出按钮；鼠标悬停卡片时，图钉右侧出现「⋯」分组按钮，点击弹出「移到系统应用分组 / 移回我的应用 / 退出应用」三项（不随悬停自动弹出），菜单锚定在「⋯」右边缘正上方；右键仍保留应用原生托盘菜单。
+- **设置管理**：设置 → 菜单栏的「后台应用分组」改为 macOS 观感的左右穿梭列表——一块内嵌圆角容器中间一条发丝分隔线，左栏「我的应用」、右栏「系统应用」，两栏标题右侧显示各自数量；每行带应用真实彩色图标（端侧缓存的 `colorIcon`，按 22dip 高质量降采样），按系统/非系统分区后各自按名称排序；列表固定六行高、每列滚轮独立滚动并有列内滚动条，应用再多也不会把设置页拉长。悬停整行浮起、右端出现 ‹/› 圆形箭头提示「点击换组」，点击任一应用即移到另一组；容器下方只保留一句说明。
+- **顶部菜单**：Logo 菜单把「偏好设置 / iPhone 屏幕镜像」移到第二组并移除「超清壁纸中心」快捷入口；应用菜单移除「MacDock 偏好设置」；窗口菜单移除「关闭当前窗口」（应用菜单与 Alt+F4 仍可关闭）。
+- **涉及文件**：`src/app/Config.{h,cpp}`、`src/dock/DockTrayPopupWindow.{h,cpp}`、`src/dock/DockWindow.{h,cpp}`、`src/ui/MenuBarWindow.{h,cpp}`、`src/ui/SettingsWindow.{h,cpp}`。
+
+## 12. 运行中应用图标：信任 exe 自身图标资源
+
+提交：本提交
+
+- **问题**：程序坞里运行中且未固定的应用（如 Magpie）显示系统默认「应用」图标，而启动台同一应用图标正常。原因是 `ExtractForWindow` 的白纸启发式会过滤「彩色占比 < 2.5% 且近白占比 > 72%」的图标：Magpie 白底黑色喜鹊图标实测近白 77.3%、彩色 0%，被误判为空白图丢弃；Magpie 是 Wails/WebView 窗口（`GCLP_HICON` 为空，且代码不跨进程发 `WM_GETICON`），窗口类图标也取不到，最终回退到 `SIID_APPLICATION`。
+- **修复**：`ExtractForWindow` 在走 shell 启发式之前，先用 `ExtractViaPrivateExe` 从 exe 的 PE 资源直提图标；该来源是文件本体，直提成功即采用（只排除与系统默认应用图标相同的图），不再受白纸启发式影响。`ExtractCore` 及其它路径保持不变。
+- **影响面**：只改变运行中未固定应用的图标选择；固定项、启动台与图标缓存逻辑不受影响。
+- **涉及文件**：`src/shell/IconExtractor.cpp`。
+- **验证**：`build.ps1` Release 编译通过，LayoutTests 全部通过；Magpie.exe 的 PE 图标直提（96px）确认能取到正确图标。界面显示需重启 MacDock 后在真机确认。
+
+## 13. v2rayN 托盘/Dock 唤醒适配（Avalonia 窗口状态机）
+
+提交：本提交
+
+- **问题**：v2rayN 从托盘关闭后，经顶部菜单栏/系统托盘/Dock 唤醒时，Stage B2 会用跨进程 ShowWindow(SW_SHOW/SW_RESTORE) 强行显示隐藏主窗。v2rayN（Avalonia）内部仍认为窗口已关闭，导致关闭按钮随后失效；再次最小化/恢复后 ANGLE 渲染表面失效，客户区变透明（只剩标题栏），只能重启进程。
+- **修复**：v2rayn.exe 不再走 Stage B2 强显；窗口处于 iconic/隐藏态时统一交给应用自身单实例入口（再次运行 exe）恢复（真机实测同 PID、无新进程、画面正常）。Stage C 放开 v2rayN 的存活进程重启限制，唤醒轮询要求窗口非最小化；Dock 恢复路径对 iconic v2rayN 同样改走原生再启动。
+- **影响面**：仅 v2rayn.exe / pin=v2rayn 的唤醒路径；其它应用与普通窗口恢复不变。
+- **涉及文件**：src/shell/TrayWakeLogic.h、src/shell/TrayBridge.{h,cpp}、src/dock/DockWindow.cpp、tests/LayoutTests.cpp。
+- **验证**：已复现「关闭 -> 外部 ShowWindow -> 关闭失效 -> 最小化/恢复后客户区透明」；再次运行 exe 可同 PID 恢复。Release 编译通过，LayoutTests 全部通过；菜单栏/托盘/Dock 三条入口需真机点验。
+
+## 14. 豆包（Doubao/Doubao.exe）托盘/Dock 唤醒适配（Chromium/Electron 窗口状态机）
+
+提交：本提交
+
+- **问题**：豆包（Doubao.exe，窗口类 `Chrome_WidgetWin_1`）从托盘/Dock 唤醒时，Stage B2 用跨进程 ShowWindow 强行显示隐藏主窗口，破坏了 Electron/Chromium 内部窗口状态，导致窗口能显示但网页内容已死：无法输入、无法最大化，只能重启进程。实测日志反复出现 `TrayBridge::ActivateOrLaunchBackgroundApp [StageB2 DirectMainWake]: 打开豆包窗口`，对应窗口 hwnd 正是被最小化到屏幕外的那一个。
+- **修复**：把 doubao.exe / pin=doubao 纳入原生单实例唤醒白名单（与 v2rayN/飞书同一判定）：不再 Stage B2 强显示，窗口 iconic 时交给应用自身单实例入口（再次运行 exe）恢复。Dock 恢复路径沿用已有的原生再启动唤醒。
+- **影响面**：仅 doubao.exe / pin=doubao 的唤醒路径；其它应用不变。
+- **涉及文件**：src/shell/TrayWakeLogic.h、src/dock/DockWindow.cpp、tests/LayoutTests.cpp。
+- **验证**：Release 编译通过，LayoutTests 全部通过；真机需重启豆包后从顶部菜单/Dock 唤醒，验证内容可输入、可最大化。
+
+## 15. OneNote / Tailscale 顶部菜单栏托盘唤醒
+
+提交：本提交
+
+- **问题**：OneNote（Microsoft OneNote 托盘助手 `ONENOTEM.EXE`，主程序 `ONENOTE.EXE`）与 Tailscale（Go walk 托盘程序 `tailscale-ipn.exe`）从 MacDock 顶部菜单栏点击时打不开。两者都是托盘程序、没有可见主窗口；顶部菜单栏左键走 `ActivateOrLaunchBackgroundApp`（找主窗口激活），找不到窗口就重拉 exe，仍无界面；右键走「触发原生托盘菜单」也取不到它们的托盘回调窗口（日志 `target=0x0`）。
+- **修复**：① 托盘协议表 `FindTrayRightClickTarget` 补上 Go walk 框架的 `WalkNotifyIconSink` 窗口类，回调消息取 lxn/walk 的 `notifyIconMessageID = WM_USER+3 (0x0403)`（首个图标 uID=0），且**只送一条** `WM_CONTEXTMENU` 事件（lParam 低字=0x7B、高字=图标 id，wParam=屏幕坐标）触发原生托盘菜单——绝不能先送 `RBUTTONDOWN/UP`，否则会置 `disableShowContextMenu` 把菜单挡住；② 顶部菜单栏左键对「无可见主窗口」的托盘应用，优先触发原生托盘菜单，失败才回退常规激活；③ OneNote 托盘回调消息无法安全逆向，改为直接启动同目录主程序 `ONENOTE.EXE`，即「点击 OneNote 托盘图标打开 OneNote」。
+- **真机首轮**：OneNote 打开正常；Tailscale（`tailscale-ipn.exe`）经两轮误判后，本轮用一次性探测脚本实证：msg=`0x0403` + iconId=0 + `WM_CONTEXTMENU` 能弹出 `#32768` 原生菜单，现改代码于此，需复验。
+- **真机次轮**：顶部菜单栏已通过；底部 dock 区域「系统托盘」弹窗里点击 Tailscale 仍闪。根因：`DockTrayPopupWindow.cpp` 左键直接 `ActivateOrLaunchBackgroundApp`，没有顶部菜单栏那条「无可见主窗口 → 先触发原生托盘菜单」。已按同一逻辑补齐。
+- **影响面**：影响「无可见主窗口」的托盘应用在顶部菜单栏和底部 dock 托盘弹窗的左键行为；有主窗口的应用维持原样。
+- **涉及文件**：src/shell/TrayBridge.cpp、src/ui/MenuBarWindow.cpp、src/dock/DockTrayPopupWindow.cpp。
+- **验证**：Release 编译通过，LayoutTests 全部通过；真机需点验 OneNote 能打开、Tailscale 能弹出原生托盘菜单。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。

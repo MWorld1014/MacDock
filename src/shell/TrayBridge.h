@@ -47,6 +47,10 @@ std::vector<BackgroundTrayApp> GetCachedBackgroundApps();
 // 点击后台应用图标：优先唤起/切换到其主窗口，或重新拉起单实例托盘主界面（如 WorkBuddy / KeyBuddy）。
 bool ActivateOrLaunchBackgroundApp(const BackgroundTrayApp& app);
 
+// v2rayN 等 Avalonia 应用不适合跨进程 ShowWindow 强显（会破坏其窗口状态机，导致关闭失效、恢复后客户区透明）。
+// 改用应用自身的单实例入口（再次运行 exe）恢复窗口；异步执行，返回 true 表示已接管本次唤醒。
+bool TryWakeAppByNativeRelaunch(HWND hwnd);
+
 // 捕获后台托盘应用的原生右键 HMENU 菜单树（含多级子菜单、勾选状态与命令 ID），供 MacDock 液态玻璃菜单直接渲染。
 std::vector<ContextMenuItem> CaptureNativeTrayMenu(const BackgroundTrayApp& app, HWND& outCallbackHwnd);
 

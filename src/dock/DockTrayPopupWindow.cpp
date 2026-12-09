@@ -82,11 +82,11 @@ void DockTrayPopupWindow::Initialize(HINSTANCE hInst, CompositionHost& host, Gra
     m_rcListViewport = {14.0f, kListTop, kPanelW - 28.0f, kListBottom - kListTop};
     m_rcFooter = {14.0f, kPanelH - 46.0f, kPanelW - 28.0f, 32.0f};
 
-    // 保留下来的三块磁贴（Wi‑Fi / 蓝牙 / 通知中心 已移除），id 与点击分发保持一致
+    // 保留下来的三块磁贴：活动监视器、偏好设置、系统设置
     static const struct {
         int id;
         const wchar_t* name;
-    } kTiles[] = {{5, L"活动监视器"}, {3, L"液态控制中心"}, {6, L"系统设置"}};
+    } kTiles[] = {{5, L"活动监视器"}, {7, L"偏好设置"}, {6, L"系统设置"}};
     m_tiles.clear();
     const float gap = 8.0f;
     const float tileW = (kPanelW - 28.0f - gap * 2.0f) / 3.0f;
@@ -98,14 +98,34 @@ void DockTrayPopupWindow::Initialize(HINSTANCE hInst, CompositionHost& host, Gra
     }
 }
 
+bool DockTrayPopupWindow::IsSystemApp(const std::wstring& pinKey) const {
+    return !pinKey.empty() && m_callbacks.isTrayAppSystem && m_callbacks.isTrayAppSystem(pinKey);
+}
+
 float DockTrayPopupWindow::MaxListScrollDip() const {
-    const size_t rows = (m_bgApps.size() + 1) / 2;
-    const float contentH = rows > 0 ? (static_cast<float>(rows) * (kRowH + kRowGap) - kRowGap) : 0.0f;
-    return std::max(0.0f, contentH - m_rcListViewport.h + 4.0f);
+    size_t userCount = 0;
+    size_t sysCount = 0;
+    for (const auto& a : m_bgApps) {
+        if (IsSystemApp(a.pinKey)) ++sysCount;
+        else ++userCount;
+    }
+    auto rowsOf = [](size_t n) { return (n + 1) / 2; };
+    float content = 0.0f;
+    if (userCount > 0) {
+        content += 28.0f + static_cast<float>(rowsOf(userCount)) * (kRowH + kRowGap) - kRowGap + 8.0f;
+    }
+    if (sysCount > 0) {
+        content += 28.0f;
+        if (m_systemExpanded) {
+            content += static_cast<float>(rowsOf(sysCount)) * (kRowH + kRowGap) - kRowGap + 8.0f;
+        }
+    }
+    return std::max(0.0f, content - m_rcListViewport.h + 4.0f);
 }
 
 void DockTrayPopupWindow::RebuildVisibleTrayRects() {
     m_trayHits.clear();
+    m_groupHits.clear();
     const float maxSc = MaxListScrollDip();
     m_scrollDip = mathx::Clamp(m_scrollDip, 0.0f, maxSc);
 
@@ -113,19 +133,42 @@ void DockTrayPopupWindow::RebuildVisibleTrayRects() {
     const float scrollReserve = (maxSc > 1.0f) ? 8.0f : 0.0f;
     const float colW = (m_rcListViewport.w - gap - scrollReserve) * 0.5f;
 
+    std::vector<size_t> userIdx;
+    std::vector<size_t> sysIdx;
     for (size_t i = 0; i < m_bgApps.size(); ++i) {
-        const int r = static_cast<int>(i) / 2;
-        const int c = static_cast<int>(i) % 2;
-        const float rx = m_rcListViewport.x + c * (colW + gap);
-        const float ry = m_rcListViewport.y + r * (kRowH + kRowGap) - m_scrollDip;
-        if (ry + kRowH < m_rcListViewport.y - 2.0f || ry > m_rcListViewport.y + m_rcListViewport.h + 2.0f) {
-            continue;
-        }
-        const RectF cardRc{rx, ry, colW, kRowH};
-        const RectF pinRc{rx + colW - 23.0f, ry + 4.0f, 20.0f, kRowH - 8.0f};
-        const RectF quitRc{rx + colW - 44.0f, ry + 4.0f, 20.0f, kRowH - 8.0f};
-        m_trayHits.push_back({i, cardRc, pinRc, quitRc});
+        if (IsSystemApp(m_bgApps[i].pinKey)) sysIdx.push_back(i);
+        else userIdx.push_back(i);
     }
+
+    float y = m_rcListViewport.y - m_scrollDip;
+    auto visible = [this](float top, float h) {
+        return top + h >= m_rcListViewport.y - 2.0f &&
+               top <= m_rcListViewport.y + m_rcListViewport.h + 2.0f;
+    };
+    auto addGroup = [&](bool system, const std::vector<size_t>& idxs) {
+        if (idxs.empty()) return;
+        const RectF hr{m_rcListViewport.x, y, m_rcListViewport.w, 22.0f};
+        if (visible(hr.y, hr.h)) m_groupHits.push_back({system, hr});
+        y += 28.0f;
+        if (system && !m_systemExpanded) return;
+        const size_t rows = (idxs.size() + 1) / 2;
+        for (size_t r = 0; r < rows; ++r) {
+            const float ry = y + static_cast<float>(r) * (kRowH + kRowGap);
+            for (size_t c = 0; c < 2; ++c) {
+                const size_t k = r * 2 + c;
+                if (k >= idxs.size()) break;
+                const float rx = m_rcListViewport.x + static_cast<float>(c) * (colW + gap);
+                if (!visible(ry, kRowH)) continue;
+                const RectF cardRc{rx, ry, colW, kRowH};
+                const RectF groupRc{rx + colW - 23.0f, ry + 4.0f, 20.0f, kRowH - 8.0f};
+                const RectF pinRc{rx + colW - 44.0f, ry + 4.0f, 20.0f, kRowH - 8.0f};
+                m_trayHits.push_back({idxs[k], cardRc, pinRc, groupRc});
+            }
+        }
+        y += static_cast<float>(rows) * (kRowH + kRowGap);
+    };
+    addGroup(false, userIdx);
+    addGroup(true, sysIdx);
 }
 
 void DockTrayPopupWindow::RefreshIcons(bool useCacheFirst) {
@@ -134,6 +177,9 @@ void DockTrayPopupWindow::RefreshIcons(bool useCacheFirst) {
         // 组内顺序：trayAppOrder 手动拖拽顺序优先，未列入者按名称。
         std::stable_sort(vec.begin(), vec.end(),
                          [this](const BackgroundTrayApp& a, const BackgroundTrayApp& b) {
+                             const bool ga = IsSystemApp(a.pinKey);
+                             const bool gb = IsSystemApp(b.pinKey);
+                             if (ga != gb) return !ga;  // 「我的应用」组始终排在「系统应用」之前
                              const bool pa = m_callbacks.isTrayAppPinned && m_callbacks.isTrayAppPinned(a.pinKey);
                              const bool pb = m_callbacks.isTrayAppPinned && m_callbacks.isTrayAppPinned(b.pinKey);
                              if (pa != pb) return pa;  // 固定组置顶
@@ -206,13 +252,12 @@ void DockTrayPopupWindow::Toggle(int anchorScreenX, int anchorScreenY, bool drop
     m_scrollDip = 0.0f;
     m_hoverTray = -1;
     m_hoverPin = false;
-    m_hoverQuit = false;
+    m_hoverGroup = false;
     m_hoverTile = -1;
     m_hoverFooter = false;
     m_hoverRefresh = false;
     m_hoverCollapse = false;
-    m_quitArmedPinKey.clear();
-    m_quitArmedTick = 0;
+    m_dragOverGroup = -1;
 
     RefreshIcons(true);
 
@@ -353,6 +398,58 @@ void DockTrayPopupWindow::ShowAppContextMenu(const BackgroundTrayApp& app, int s
         ContextMenuSource::Dock);
 }
 
+void DockTrayPopupWindow::ShowGroupActionMenu(const BackgroundTrayApp& app, int screenX, int screenY) {
+    if (!m_contextMenu || app.pinKey.empty()) return;
+    // 点击卡片右侧「⋯」才弹出分组操作菜单（悬停不自动弹出）
+    const ULONGLONG now = GetTickCount64();
+    if (m_lastGroupMenuPin == app.pinKey && now - m_lastGroupMenuTick < 400) return;
+    m_lastGroupMenuPin = app.pinKey;
+    m_lastGroupMenuTick = now;
+    m_autoHideSuppressUntil = now + 1200;
+    if (m_contextMenu->IsVisible()) m_contextMenu->Hide();
+
+    const bool isSystem = IsSystemApp(app.pinKey);
+    std::vector<ContextMenuItem> items;
+    items.push_back({1, L"移到系统应用分组", !isSystem, false, false, false});
+    items.push_back({2, L"移回我的应用", isSystem, false, false, false});
+    items.push_back(ContextMenuItem::Separator());
+    items.push_back({3, L"退出应用", true, false, true, false});
+
+    const BackgroundTrayApp appCopy = app;
+    m_contextMenu->Show(
+        screenX, screenY, items, m_theme, m_dpiScale,
+        [this, appCopy](int cmdId) {
+            if (cmdId == 1 || cmdId == 2) {
+                if (m_callbacks.onSetTrayAppSystem) {
+                    m_callbacks.onSetTrayAppSystem(appCopy.pinKey, cmdId == 1);
+                }
+                m_hoverTray = -1;
+                m_hoverGroup = false;
+                RefreshIcons(true);
+                RebuildVisibleTrayRects();
+                Redraw();
+            } else if (cmdId == 3) {
+                for (size_t i = 0; i < m_bgApps.size(); ++i) {
+                    if (m_bgApps[i].pinKey == appCopy.pinKey) {
+                        m_bgApps.erase(m_bgApps.begin() + static_cast<ptrdiff_t>(i));
+                        break;
+                    }
+                }
+                m_hoverTray = -1;
+                m_hoverGroup = false;
+                RebuildVisibleTrayRects();
+                Redraw();
+                HWND popupHwnd = m_hwnd;
+                TrayBridge::QuitBackgroundApp(appCopy, [popupHwnd]() {
+                    if (popupHwnd && IsWindow(popupHwnd)) {
+                        PostMessageW(popupHwnd, kMsgTrayAsyncRefreshed, 1, 0);
+                    }
+                });
+            }
+        },
+        ContextMenuSource::Dock);
+}
+
 void DockTrayPopupWindow::Redraw() {
     const float s = m_dpiScale;
     const float wPx = m_glass.CardWidthPx();
@@ -360,6 +457,12 @@ void DockTrayPopupWindow::Redraw() {
     const float rPx = std::round(22.0f * s);
     const bool tbHidden = m_callbacks.isNativeTaskbarHidden && m_callbacks.isNativeTaskbarHidden();
     const bool collapsed = m_callbacks.isTrayCollapsed && m_callbacks.isTrayCollapsed();
+    size_t userCount = 0;
+    size_t sysCount = 0;
+    for (const auto& a : m_bgApps) {
+        if (IsSystemApp(a.pinKey)) ++sysCount;
+        else ++userCount;
+    }
     const D2D1_COLOR_F accentCol = D2D1::ColorF(10 / 255.0f, 132 / 255.0f, 1.0f, 0.96f);
     const D2D1_COLOR_F dangerCol = D2D1::ColorF(1.0f, 0.27f, 0.23f, 0.94f);
 
@@ -369,7 +472,7 @@ void DockTrayPopupWindow::Redraw() {
         // iOS 26 液态玻璃外壳（曲面高光 + 对角菲涅耳折射边，彻底告别生硬黑线框！）
         LiquidGlass::DrawGlassShell(ctx, D2D1::RectF(0.0f, 0.0f, wPx, hPx), rPx, m_theme.dark, s);
 
-        winrt::com_ptr<ID2D1SolidColorBrush> textB, subB, accentB, whiteB, dotB, scrollB, dangerSubB;
+        winrt::com_ptr<ID2D1SolidColorBrush> textB, subB, accentB, whiteB, dotB, scrollB;
         D2D1_COLOR_F sc = m_theme.tooltipText.ToD2D();
         sc.a *= 0.64f;
         if (FAILED(ctx->CreateSolidColorBrush(m_theme.tooltipText.ToD2D(), textB.put())) || !textB ||
@@ -381,11 +484,7 @@ void DockTrayPopupWindow::Redraw() {
             !dotB ||
             FAILED(ctx->CreateSolidColorBrush(
                 m_theme.dark ? D2D1::ColorF(1, 1, 1, 0.34f) : D2D1::ColorF(0, 0, 0, 0.24f), scrollB.put())) ||
-            !scrollB ||
-            FAILED(ctx->CreateSolidColorBrush(
-                m_theme.dark ? D2D1::ColorF(1.0f, 0.45f, 0.42f, 0.78f) : D2D1::ColorF(0.86f, 0.22f, 0.20f, 0.72f),
-                dangerSubB.put())) ||
-            !dangerSubB) {
+            !scrollB) {
             return;
         }
 
@@ -456,6 +555,38 @@ void DockTrayPopupWindow::Redraw() {
                 (m_rcListViewport.y + m_rcListViewport.h) * s);
             ctx->PushAxisAlignedClip(clipRc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
+            // 分组标题：我的应用 / 系统应用（系统组默认收起，可在标题上点击展开）
+            for (const auto& gh : m_groupHits) {
+                const bool hot = m_dragActive && m_dragOverGroup == (gh.system ? 1 : 0);
+                const D2D1_RECT_F hr = D2D1::RectF(gh.rc.x * s, gh.rc.y * s, (gh.rc.x + gh.rc.w) * s,
+                                                   (gh.rc.y + gh.rc.h) * s);
+                if (hot) {
+                    LiquidGlass::DrawGlassPill(ctx, hr, 8.0f * s, true, true, accentCol, m_theme.dark, s);
+                }
+                const wchar_t* title = gh.system ? L"系统应用" : L"我的应用";
+                const std::wstring cnt = std::to_wstring(gh.system ? sysCount : userCount);
+                if (m_itemFmt) {
+                    const D2D1_RECT_F tr = D2D1::RectF((gh.rc.x + 4.0f) * s, gh.rc.y * s,
+                                                       (gh.rc.x + 56.0f) * s,
+                                                       (gh.rc.y + gh.rc.h) * s);
+                    ctx->DrawTextW(title, static_cast<UINT32>(wcslen(title)), m_itemFmt.get(), tr,
+                                   hot ? whiteB.get() : textB.get());
+                    const D2D1_RECT_F cr = D2D1::RectF((gh.rc.x + 62.0f) * s, gh.rc.y * s,
+                                                       (gh.rc.x + 110.0f) * s,
+                                                       (gh.rc.y + gh.rc.h) * s);
+                    ctx->DrawTextW(cnt.c_str(), static_cast<UINT32>(cnt.size()), m_itemFmt.get(), cr,
+                                   hot ? whiteB.get() : subB.get());
+                }
+                if (gh.system && m_smallFmt) {
+                    const wchar_t* chev = m_systemExpanded ? L"⌄" : L"›";
+                    const D2D1_RECT_F vr = D2D1::RectF((gh.rc.x + gh.rc.w - 30.0f) * s, gh.rc.y * s,
+                                                       (gh.rc.x + gh.rc.w - 4.0f) * s,
+                                                       (gh.rc.y + gh.rc.h) * s);
+                    ctx->DrawTextW(chev, static_cast<UINT32>(wcslen(chev)), m_smallFmt.get(), vr,
+                                   hot ? whiteB.get() : subB.get());
+                }
+            }
+
             for (size_t i = 0; i < m_trayHits.size(); ++i) {
                 const auto& hit = m_trayHits[i];
                 if (hit.appIndex >= m_bgApps.size()) continue;
@@ -463,11 +594,12 @@ void DockTrayPopupWindow::Redraw() {
                 const auto& r = hit.cardRc;
                 const bool dragItem = m_dragActive && static_cast<size_t>(hit.appIndex) == m_dragIndex;
                 const bool hov = dragItem || (static_cast<int>(i) == m_hoverTray);
+                const bool groupHov = hov && m_hoverGroup && static_cast<int>(i) == m_hoverTray;
                 const bool pinned = m_callbacks.isTrayAppPinned && m_callbacks.isTrayAppPinned(app.pinKey);
 
                 const D2D1_RECT_F dr = D2D1::RectF(r.x * s, r.y * s, (r.x + r.w) * s, (r.y + r.h) * s);
                 LiquidGlass::DrawGlassPill(ctx, dr, 11.0f * s,
-                                           (hov && !m_hoverPin && !m_hoverQuit) || dragItem, dragItem,
+                                           (hov && !m_hoverPin && !groupHov) || dragItem, dragItem,
                                            accentCol, m_theme.dark, s);
 
                 // 恢复后台应用原始彩色高清图标！
@@ -493,31 +625,29 @@ void DockTrayPopupWindow::Redraw() {
                 }
 
                 if (m_itemFmt) {
-                    const bool showQuit = hov || (!m_quitArmedPinKey.empty() && app.pinKey == m_quitArmedPinKey);
-                    const float txtRight = showQuit ? (hit.quitRc.x - 2) : (hit.pinRc.x - 2);
+                    const float txtRight = hit.pinRc.x - 2;
                     const D2D1_RECT_F txtRc =
                         D2D1::RectF((r.x + 31.0f) * s, r.y * s, txtRight * s, (r.y + r.h) * s);
                     ctx->DrawTextW(app.name.c_str(), static_cast<UINT32>(app.name.size()), m_itemFmt.get(),
                                    txtRc, textB.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
                 }
 
-                // 默认不显示 ×；悬停该行，或进入「待确认」状态时才显示。第一次点击变红待确认，鼠标移开仍显示，第二次点击才关闭
-                const bool quitArmed = !m_quitArmedPinKey.empty() && app.pinKey == m_quitArmedPinKey;
-                if (hov || quitArmed) {
-                    const bool quitHover = hov && m_hoverQuit;
-                    const bool quitHot = quitHover || quitArmed;
-                    const D2D1_RECT_F qr = D2D1::RectF(hit.quitRc.x * s, hit.quitRc.y * s,
-                                                      (hit.quitRc.x + hit.quitRc.w) * s,
-                                                      (hit.quitRc.y + hit.quitRc.h) * s);
-                    if (quitHot) {
-                        LiquidGlass::DrawGlassPill(ctx, qr, 7.0f * s, quitHover, quitArmed, dangerCol, m_theme.dark, s);
+                // 默认不显示「⋯」分组按钮；悬停该行时出现在图钉右侧，移上去自动弹出三个操作
+                if (hov) {
+                    const D2D1_RECT_F gr = D2D1::RectF(hit.groupRc.x * s, hit.groupRc.y * s,
+                                                       (hit.groupRc.x + hit.groupRc.w) * s,
+                                                       (hit.groupRc.y + hit.groupRc.h) * s);
+                    if (groupHov) {
+                        LiquidGlass::DrawGlassPill(ctx, gr, 7.0f * s, true, false, accentCol, m_theme.dark, s);
                     }
-                    const float qcx = (hit.quitRc.x + hit.quitRc.w * 0.5f) * s;
-                    const float qcy = (hit.quitRc.y + hit.quitRc.h * 0.5f) * s;
-                    const float d = 3.2f * s;
-                    ID2D1Brush* xb = quitHot ? whiteB.get() : dangerSubB.get();
-                    ctx->DrawLine(D2D1::Point2F(qcx - d, qcy - d), D2D1::Point2F(qcx + d, qcy + d), xb, 1.45f * s);
-                    ctx->DrawLine(D2D1::Point2F(qcx + d, qcy - d), D2D1::Point2F(qcx - d, qcy + d), xb, 1.45f * s);
+                    const float gcx = (hit.groupRc.x + hit.groupRc.w * 0.5f) * s;
+                    const float gcy = (hit.groupRc.y + hit.groupRc.h * 0.5f) * s;
+                    ID2D1Brush* gb = groupHov ? whiteB.get() : subB.get();
+                    for (int d = -1; d <= 1; ++d) {
+                        ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(gcx + static_cast<float>(d) * 3.6f * s, gcy),
+                                                       1.25f * s, 1.25f * s),
+                                         gb);
+                    }
                 }
 
                 // 右侧「固定到顶部菜单栏」图钉按钮
@@ -612,6 +742,9 @@ LRESULT DockTrayPopupWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, L
             auto fresh = TrayBridge::GetCachedBackgroundApps();
             std::stable_sort(fresh.begin(), fresh.end(),
                              [this](const BackgroundTrayApp& a, const BackgroundTrayApp& b) {
+                                 const bool ga = IsSystemApp(a.pinKey);
+                                 const bool gb = IsSystemApp(b.pinKey);
+                                 if (ga != gb) return !ga;  // 「我的应用」组始终排在「系统应用」之前
                                  const bool pa = m_callbacks.isTrayAppPinned && m_callbacks.isTrayAppPinned(a.pinKey);
                                  const bool pb = m_callbacks.isTrayAppPinned && m_callbacks.isTrayAppPinned(b.pinKey);
                                  if (pa != pb) return pa;  // 固定组置顶
@@ -679,27 +812,11 @@ LRESULT DockTrayPopupWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, L
             const float padDip = m_glass.ShadowPadPx() / m_dpiScale;
             const float lx = static_cast<float>(GET_X_LPARAM(lParam)) / m_dpiScale - padDip;
             const float ly = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale - padDip;
-            // 点击非「待确认 ×」区域时，取消上一个待确认状态
-            if (!m_quitArmedPinKey.empty()) {
-                bool hitArmedQuit = false;
-                for (const auto& hit : m_trayHits) {
-                    if (hit.appIndex >= m_bgApps.size()) continue;
-                    if (m_bgApps[hit.appIndex].pinKey == m_quitArmedPinKey && hit.quitRc.Contains(lx, ly)) {
-                        hitArmedQuit = true;
-                        break;
-                    }
-                }
-                if (!hitArmedQuit) {
-                    m_quitArmedPinKey.clear();
-                    m_quitArmedTick = 0;
-                    Redraw();
-                }
-            }
             if (m_rcListViewport.Contains(lx, ly)) {
                 for (const auto& hit : m_trayHits) {
                     if (!hit.cardRc.Contains(lx, ly) || hit.appIndex >= m_bgApps.size()) continue;
-                    // 图钉/退出按钮上按下时不启动拖拽（交给 UP 处理点击）
-                    if (hit.pinRc.Contains(lx, ly) || hit.quitRc.Contains(lx, ly)) break;
+                    // 图钉/分组按钮上按下时不启动拖拽（交给 UP / 悬停菜单处理点击）
+                    if (hit.pinRc.Contains(lx, ly) || hit.groupRc.Contains(lx, ly)) break;
                     m_dragCandidate = true;
                     m_dragActive = false;
                     m_dragIndex = hit.appIndex;
@@ -738,6 +855,21 @@ LRESULT DockTrayPopupWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, L
                     const float dPad = m_glass.ShadowPadPx() / m_dpiScale;
                     const float dlx = static_cast<float>(px) / m_dpiScale - dPad;
                     const float dly = static_cast<float>(py) / m_dpiScale - dPad;
+                    int newOverGroup = -1;
+                    for (const auto& gh : m_groupHits) {
+                        if (gh.rc.Contains(dlx, dly)) {
+                            newOverGroup = gh.system ? 1 : 0;
+                            break;
+                        }
+                    }
+                    if (newOverGroup != m_dragOverGroup) {
+                        m_dragOverGroup = newOverGroup;
+                        Redraw();
+                    }
+                    if (m_dragOverGroup >= 0) {
+                        m_hoverTray = -1;
+                        return 0;
+                    }
                     int target = static_cast<int>(m_dragIndex);
                     if (dly <= m_rcListViewport.y) {
                         target = 0;
@@ -774,13 +906,13 @@ LRESULT DockTrayPopupWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, L
             const float ly = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale - padDip;
             int ht = -1, hq = -1;
             bool hp = false;
-            bool hx = false;
+            bool hg = false;
             if (m_rcListViewport.Contains(lx, ly)) {
                 for (size_t i = 0; i < m_trayHits.size(); ++i) {
                     if (m_trayHits[i].cardRc.Contains(lx, ly)) {
                         ht = static_cast<int>(i);
                         hp = m_trayHits[i].pinRc.Contains(lx, ly);
-                        hx = !hp && m_trayHits[i].quitRc.Contains(lx, ly);
+                        hg = !hp && m_trayHits[i].groupRc.Contains(lx, ly);
                         break;
                     }
                 }
@@ -795,11 +927,11 @@ LRESULT DockTrayPopupWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, L
             const bool hr = m_rcRefresh.Contains(lx, ly);
             const bool hcl = m_rcClose.Contains(lx, ly);
             const bool hf = m_rcFooter.Contains(lx, ly);
-            if (ht != m_hoverTray || hp != m_hoverPin || hx != m_hoverQuit || hq != m_hoverTile ||
+            if (ht != m_hoverTray || hp != m_hoverPin || hg != m_hoverGroup || hq != m_hoverTile ||
                 hc != m_hoverCollapse || hr != m_hoverRefresh || hcl != m_hoverClose || hf != m_hoverFooter) {
                 m_hoverTray = ht;
                 m_hoverPin = hp;
-                m_hoverQuit = hx;
+                m_hoverGroup = hg;
                 m_hoverTile = hq;
                 m_hoverCollapse = hc;
                 m_hoverRefresh = hr;
@@ -811,12 +943,6 @@ LRESULT DockTrayPopupWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, L
         }
 
         case WM_RBUTTONUP: {
-            // 右键同样取消「待确认 ×」状态
-            if (!m_quitArmedPinKey.empty()) {
-                m_quitArmedPinKey.clear();
-                m_quitArmedTick = 0;
-                Redraw();
-            }
             const float padDip = m_glass.ShadowPadPx() / m_dpiScale;
             const float lx = static_cast<float>(GET_X_LPARAM(lParam)) / m_dpiScale - padDip;
             const float ly = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale - padDip;
@@ -834,17 +960,29 @@ LRESULT DockTrayPopupWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, L
 
         case WM_LBUTTONUP: {
             if (m_dragActive) {
-                std::vector<std::wstring> order;
-                order.reserve(m_bgApps.size());
-                for (const auto& a : m_bgApps) {
-                    if (!a.pinKey.empty()) order.push_back(a.pinKey);
+                bool groupChanged = false;
+                if (m_dragOverGroup >= 0 && m_dragIndex < m_bgApps.size()) {
+                    const BackgroundTrayApp moved = m_bgApps[m_dragIndex];
+                    const bool wantSystem = (m_dragOverGroup == 1);
+                    if (IsSystemApp(moved.pinKey) != wantSystem && m_callbacks.onSetTrayAppSystem) {
+                        m_callbacks.onSetTrayAppSystem(moved.pinKey, wantSystem);
+                        groupChanged = true;
+                    }
                 }
-                if (m_callbacks.onReorderTrayApps) m_callbacks.onReorderTrayApps(order);
+                if (!groupChanged) {
+                    std::vector<std::wstring> order;
+                    order.reserve(m_bgApps.size());
+                    for (const auto& a : m_bgApps) {
+                        if (!a.pinKey.empty()) order.push_back(a.pinKey);
+                    }
+                    if (m_callbacks.onReorderTrayApps) m_callbacks.onReorderTrayApps(order);
+                }
                 m_dragActive = false;
                 m_dragCandidate = false;
+                m_dragOverGroup = -1;
                 m_hoverTray = -1;
                 if (GetCapture() == hwnd) ReleaseCapture();
-                // 立即按「固定组置顶 + 新拖拽顺序」重排：未固定卡若被拖进固定区会当场归位，无需等下次刷新
+                // 立即按「分组 + 固定组置顶 + 新拖拽顺序」重排
                 RefreshIcons(true);
                 Redraw();
                 return 0;
@@ -887,39 +1025,49 @@ LRESULT DockTrayPopupWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, L
                         Redraw();
                         return 0;
                     }
-                    if (hit.quitRc.Contains(lx, ly)) {
-                        if (m_quitArmedPinKey != chosen.pinKey) {
-                            m_quitArmedPinKey = chosen.pinKey;
-                            m_quitArmedTick = GetTickCount64();
-                            Redraw();
+                    if (hit.groupRc.Contains(lx, ly)) {
+                        if (!(m_contextMenu && m_contextMenu->IsVisible())) {
+                            POINT sp{static_cast<LONG>(std::lround(
+                                         (hit.groupRc.x + hit.groupRc.w + padDip) * m_dpiScale)),
+                                     static_cast<LONG>(std::lround(
+                                         (hit.groupRc.y + padDip) * m_dpiScale))};
+                            ClientToScreen(hwnd, &sp);
+                            ShowGroupActionMenu(chosen, sp.x, sp.y);
+                        }
+                        return 0;
+                    }
+                    // 托盘专用应用（无可见主窗口，如 Tailscale / OneNote）：左键 = 点击其 Windows 托盘图标，
+                    // 先收起抽屉并弹出原生托盘菜单；触发不了才回退常规激活路径（OneNote 会在激活路径内启动主程序）。
+                    const bool trayOnly = (!chosen.mainHwnd || !IsWindowVisible(chosen.mainHwnd));
+                    if (trayOnly) {
+                        POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+                        ClientToScreen(hwnd, &pt);
+                        Hide();
+                        if (TrayBridge::TriggerNativeTrayContextMenuAt(chosen, pt.x, pt.y)) {
                             return 0;
                         }
-                        m_quitArmedPinKey.clear();
-                        m_quitArmedTick = 0;
-                        m_bgApps.erase(m_bgApps.begin() + static_cast<ptrdiff_t>(hit.appIndex));
-                        m_hoverTray = -1;
-                        m_hoverQuit = false;
-                        RebuildVisibleTrayRects();
-                        Redraw();
-                        HWND popupHwnd = m_hwnd;
-                        TrayBridge::QuitBackgroundApp(chosen, [popupHwnd]() {
-                            if (popupHwnd && IsWindow(popupHwnd)) {
-                                PostMessageW(popupHwnd, kMsgTrayAsyncRefreshed, 1, 0);
-                            }
-                        });
-                        return 0;
                     }
                     // 操作后保持托盘抽屉打开，由用户手动关闭
                     TrayBridge::ActivateOrLaunchBackgroundApp(chosen);
                     return 0;
                 }
             }
+            for (const auto& gh : m_groupHits) {
+                if (gh.rc.Contains(lx, ly)) {
+                    if (gh.system) {
+                        m_systemExpanded = !m_systemExpanded;
+                        RebuildVisibleTrayRects();
+                        Redraw();
+                    }
+                    return 0;
+                }
+            }
             for (const auto& t : m_tiles) {
                 if (t.rc.Contains(lx, ly)) {
                     switch (t.id) {
-                        case 3:
+                        case 7:
                             Hide();
-                            if (m_callbacks.onOpenControlCenter) m_callbacks.onOpenControlCenter();
+                            if (m_callbacks.onOpenPreferences) m_callbacks.onOpenPreferences();
                             break;
                         case 5:
                             Launcher::Launch(L"%WINDIR%\\System32\\Taskmgr.exe");

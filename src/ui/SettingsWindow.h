@@ -23,6 +23,13 @@
 class CompositionHost;
 class GraphicsDevice;
 
+// 「菜单栏」页后台应用分组穿梭框的一行：稳定键、显示名与真实应用图标
+struct TrayAppEntry {
+    std::wstring pinKey;
+    std::wstring name;
+    IconBitmap icon;
+};
+
 struct SettingsCallbacks {
     std::function<void(const DockConfig& updated, bool persist)> onConfigChanged;
     std::function<void()> onOpenConfigFile;
@@ -65,6 +72,11 @@ struct SettingsCallbacks {
 
     // v3.6.1 读取近期发送过通知的应用名称列表（供「按应用静默」黑名单一键勾选）
     std::function<std::vector<std::wstring>()> onQueryKnownNotifApps;
+
+    // 后台应用分组：查询当前后台应用（pinKey, 名称）、判断是否系统组、归组
+    std::function<std::vector<TrayAppEntry>()> onQueryTrayApps;
+    std::function<bool(const std::wstring&)> isTrayAppSystem;
+    std::function<void(const std::wstring&, bool)> onSetTrayAppSystem;
 };
 
 // MacDock v3.5.1 旗舰 10 分栏系统偏好设置中心（开发者：爱运动的Cc）：
@@ -110,6 +122,7 @@ private:
         ActionBtn,
         TextInput,
         WallpaperTile,
+        TrayShuttle,
     };
 
     struct ControlItem {
@@ -195,6 +208,11 @@ private:
     bool HandleHotkeyRecordKey(WPARAM wParam);
     void UpdateSliderFromDipX(int controlIdx, float dipX, bool persist);
     int HitTestControl(float dipX, float dipY) const;
+    void GetTrayShuttleColumns(std::vector<const TrayAppEntry*>& left,
+                               std::vector<const TrayAppEntry*>& right) const;
+    int TrayShuttleRowsPerPanel() const;
+    int TrayShuttleHitRow(const ControlItem& c, float lx, float testY, int& colOut) const;
+    bool ScrollTrayShuttleAt(int screenX, int screenY, int wheelDelta);
 
     void LoadEmailDraftFromSelection();
     void ApplyWeatherCitySearch(const std::wstring& rawCity);
@@ -283,6 +301,12 @@ private:
     std::vector<std::pair<std::wstring, float>> m_sectionHeaders;
     std::vector<InfoLine> m_infoLines;
     std::vector<ControlItem> m_controls;
+    // 「菜单栏」页后台应用分组穿梭框：数据、GPU 图标、两列行滚动与悬停行
+    std::vector<TrayAppEntry> m_trayShuttleApps;
+    std::vector<winrt::com_ptr<ID2D1Bitmap1>> m_trayShuttleIcons;
+    int m_trayShuttleScroll[2] = {0, 0};
+    int m_trayShuttleHoverCol = -1;
+    int m_trayShuttleHoverRow = -1;
 
     int m_hoverCtrl = -1;
     bool m_hoverTrafficGroup = false;

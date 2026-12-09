@@ -190,6 +190,7 @@ constexpr int kCtrlOpenMissionControl = 405;
 constexpr int kCtrlOpenConfig = 406;
 constexpr int kCtrlRestoreDefaults = 407;
 constexpr int kCtrlRestoreLastBackup = 475;
+constexpr int kCtrlStartMenuSettingsShortcut = 476;  // 开始菜单「MacDock 偏好设置」快捷方式
 constexpr int kCtrlRestoreTaskbar = 408;
 constexpr int kCtrlRestoreNativeAltTab = 409;
 constexpr int kCtrlResetWidgets = 410;
@@ -303,6 +304,13 @@ constexpr int kCtrlQuickMuteAppBase = 2500;
 constexpr int kCtrlRemoveMuteAppBase = 2600;
 constexpr int kCtrlWeatherSuggestBase = 2700;
 constexpr int kCtrlSearchHitBase = 2800;
+constexpr int kCtrlTrayShuttle = 3000;
+// 后台应用分组穿梭框几何（dip）
+constexpr float kShuttlePad = 8.0f;
+constexpr float kShuttleHeadH = 30.0f;
+constexpr float kShuttleRowH = 36.0f;
+constexpr float kShuttleGap = 1.0f;   // 两列之间只留一条 1px 分隔线
+constexpr int kShuttleMaxRows = 6;
 constexpr int kCustomHotkeySlotCount = 8;  // 0..6 经典全局热键 + 7 全局索引唤起键
 
 IconBitmap DecodeImageBytesWic(const void* data, size_t size, int maxSide) {
@@ -1485,6 +1493,53 @@ void SettingsWindow::BuildLayout() {
         addToggle(kCtrlMbShowClock, L"显示日期、星期与时间（点击打开通知中心）");
         endCard(cIcons);
 
+        addSection(L"后台应用分组");
+        float cTrayGroup = beginCard();
+        m_trayShuttleApps.clear();
+        m_trayShuttleIcons.clear();
+        std::vector<TrayAppEntry> trayApps;
+        if (m_callbacks.onQueryTrayApps) trayApps = m_callbacks.onQueryTrayApps();
+        const bool hasTrayApps = !trayApps.empty();
+        if (!hasTrayApps) {
+            addSubLabel(L"未检测到驻留系统托盘的后台应用");
+        } else {
+            m_trayShuttleApps = std::move(trayApps);
+            auto isSys = [this](const TrayAppEntry& e) {
+                return m_callbacks.isTrayAppSystem && m_callbacks.isTrayAppSystem(e.pinKey);
+            };
+            std::sort(m_trayShuttleApps.begin(), m_trayShuttleApps.end(),
+                      [&isSys](const TrayAppEntry& a, const TrayAppEntry& b) {
+                          const bool sa = isSys(a);
+                          const bool sb = isSys(b);
+                          if (sa != sb) return !sa;
+                          return a.name < b.name;
+                      });
+            std::vector<const TrayAppEntry*> leftCol, rightCol;
+            GetTrayShuttleColumns(leftCol, rightCol);
+            const int rows = TrayShuttleRowsPerPanel();
+            for (int col = 0; col < 2; ++col) {
+                const int count = static_cast<int>((col == 0 ? leftCol : rightCol).size());
+                m_trayShuttleScroll[col] = std::clamp(m_trayShuttleScroll[col], 0, std::max(0, count - rows));
+            }
+            pushCardDividerIfNeeded();
+            const float panelH = kShuttlePad * 2.0f + kShuttleHeadH + static_cast<float>(rows) * kShuttleRowH;
+            const RectF shuttleRc{contentX, y, contentW, panelH};
+            ControlItem ci;
+            ci.kind = ControlKind::TrayShuttle;
+            ci.id = kCtrlTrayShuttle;
+            ci.rect = shuttleRc;
+            ci.interactiveRect = shuttleRc;
+            m_controls.push_back(std::move(ci));
+            y += panelH;
+        }
+        endCard(cTrayGroup);
+        if (hasTrayApps) {
+            m_infoLines.push_back(
+                {L"「我的应用」显示在顶部菜单栏；「系统应用」只在托盘抽屉里出现。点击任意一行即可换组。", y - 10.0f,
+                 true, false});
+            y += 24.0f;
+        }
+
         addActionPair(kCtrlResetMbSystemIcons, L"↺ 恢复显示全部默认 Finder 图标", false,
                       kCtrlOpenWifiSettings,
                       hasWifiHw ? L"打开系统 Wi-Fi 网络设置" : L"打开系统有线网络设置", false);
@@ -1941,6 +1996,8 @@ void SettingsWindow::BuildLayout() {
         addToggle(kCtrlLaunchpadDualPane, L"启用双栏布局（左侧常用应用 + 右侧全部应用）");
         addToggle(kCtrlLaunchpadTrafficLights, L"显示 macOS 窗口控制按钮（红绿灯）",
                   L"启动台窗口模式左上角的红/黄/绿按钮。关闭后不再绘制，避免与 Windows 软件的窗口按钮割裂");
+        addToggle(kCtrlStartMenuSettingsShortcut, L"在开始菜单创建「MacDock 偏好设置」快捷方式",
+                  L"不依赖 Dock 与菜单栏也能从 Windows 开始菜单或启动台打开偏好设置；关闭后移除本程序创建的快捷方式");
         addToggle(kCtrlLaunchpadHideNames, L"隐藏应用名称（启动台仅显示纯净图标）",
                   L"隐藏图标下方文字标签，图标在网格内居中对齐呈现极简纯净观感");
         endCard(cKey);
@@ -2944,6 +3001,7 @@ bool SettingsWindow::GetToggleValue(int id) const {
         case kCtrlIPhoneAutoFold: return m_config.iphoneMirrorAutoFold;
         case kCtrlLaunchpadDualPane: return m_config.launchpadDualPane;
         case kCtrlLaunchpadTrafficLights: return m_config.launchpadTrafficLights;
+        case kCtrlStartMenuSettingsShortcut: return m_config.startMenuSettingsShortcut;
         case kCtrlLaunchpadHideNames: return m_config.launchpadHideAppNames;
         case kCtrlDesktopBoxes: return m_config.desktopBoxesEnabled;
         case kCtrlUseAppleFont: return m_config.useAppleFont;
@@ -3068,6 +3126,7 @@ void SettingsWindow::ToggleItem(int id) {
         case kCtrlIPhoneAutoFold: m_config.iphoneMirrorAutoFold = !m_config.iphoneMirrorAutoFold; break;
         case kCtrlLaunchpadDualPane: m_config.launchpadDualPane = !m_config.launchpadDualPane; break;
         case kCtrlLaunchpadTrafficLights: m_config.launchpadTrafficLights = !m_config.launchpadTrafficLights; break;
+        case kCtrlStartMenuSettingsShortcut: m_config.startMenuSettingsShortcut = !m_config.startMenuSettingsShortcut; break;
         case kCtrlLaunchpadHideNames: m_config.launchpadHideAppNames = !m_config.launchpadHideAppNames; break;
         case kCtrlDesktopBoxes: m_config.desktopBoxesEnabled = !m_config.desktopBoxesEnabled; break;
         case kCtrlUseAppleFont: m_config.useAppleFont = !m_config.useAppleFont; break;
@@ -3562,6 +3621,86 @@ int SettingsWindow::HitTestControl(float dipX, float dipY) const {
     return -1;
 }
 
+void SettingsWindow::GetTrayShuttleColumns(std::vector<const TrayAppEntry*>& left,
+                                           std::vector<const TrayAppEntry*>& right) const {
+    left.clear();
+    right.clear();
+    for (const auto& app : m_trayShuttleApps) {
+        const bool sys = m_callbacks.isTrayAppSystem && m_callbacks.isTrayAppSystem(app.pinKey);
+        if (sys) right.push_back(&app);
+        else left.push_back(&app);
+    }
+}
+
+int SettingsWindow::TrayShuttleRowsPerPanel() const {
+    size_t leftCount = 0;
+    for (const auto& app : m_trayShuttleApps) {
+        if (!(m_callbacks.isTrayAppSystem && m_callbacks.isTrayAppSystem(app.pinKey))) ++leftCount;
+    }
+    const size_t rightCount = m_trayShuttleApps.size() - leftCount;
+    return std::clamp(static_cast<int>(std::max(leftCount, rightCount)), 3, kShuttleMaxRows);
+}
+
+int SettingsWindow::TrayShuttleHitRow(const ControlItem& c, float lx, float testY, int& colOut) const {
+    colOut = -1;
+    const float innerX = c.rect.x + kShuttlePad;
+    const float innerW = c.rect.w - kShuttlePad * 2.0f;
+    const float colW = (innerW - kShuttleGap) * 0.5f;
+    const int rows = TrayShuttleRowsPerPanel();
+    const float rowsTop = c.rect.y + kShuttlePad + kShuttleHeadH;
+    if (testY < rowsTop || testY >= rowsTop + static_cast<float>(rows) * kShuttleRowH) return -1;
+    std::vector<const TrayAppEntry*> cols[2];
+    GetTrayShuttleColumns(cols[0], cols[1]);
+    for (int col = 0; col < 2; ++col) {
+        const float px = innerX + static_cast<float>(col) * (colW + kShuttleGap);
+        if (lx < px || lx > px + colW) continue;
+        const int displayRow = static_cast<int>((testY - rowsTop) / kShuttleRowH);
+        const int idx = m_trayShuttleScroll[col] + displayRow;
+        if (idx < 0 || idx >= static_cast<int>(cols[col].size())) return -1;
+        colOut = col;
+        return idx;
+    }
+    return -1;
+}
+
+bool SettingsWindow::ScrollTrayShuttleAt(int screenX, int screenY, int wheelDelta) {
+    if (!m_hwnd) return false;
+    POINT pt{screenX, screenY};
+    if (!ScreenToClient(m_hwnd, &pt)) return false;
+    const float dipX = static_cast<float>(pt.x) / m_dpiScale - m_shadowPad;
+    const float dipY = static_cast<float>(pt.y) / m_dpiScale - m_shadowPad;
+    const float testY = dipY + m_scrollDip;
+    for (const auto& c : m_controls) {
+        if (c.kind != ControlKind::TrayShuttle || !c.rect.Contains(dipX, testY)) continue;
+        int col = -1;
+        // 只按横向位置判列，纵向可落在标题栏上
+        const float innerX = c.rect.x + kShuttlePad;
+        const float innerW = c.rect.w - kShuttlePad * 2.0f;
+        const float colW = (innerW - kShuttleGap) * 0.5f;
+        for (int k = 0; k < 2; ++k) {
+            const float px = innerX + static_cast<float>(k) * (colW + kShuttleGap);
+            if (dipX >= px && dipX <= px + colW) {
+                col = k;
+                break;
+            }
+        }
+        if (col < 0) return false;
+        std::vector<const TrayAppEntry*> cols[2];
+        GetTrayShuttleColumns(cols[0], cols[1]);
+        const int rows = TrayShuttleRowsPerPanel();
+        const int maxScroll = std::max(0, static_cast<int>(cols[col].size()) - rows);
+        if (maxScroll <= 0) return false;
+        const int step = wheelDelta > 0 ? -2 : 2;
+        const int next = std::clamp(m_trayShuttleScroll[col] + step, 0, maxScroll);
+        if (next != m_trayShuttleScroll[col]) {
+            m_trayShuttleScroll[col] = next;
+            RedrawContent();
+        }
+        return true;
+    }
+    return false;
+}
+
 void SettingsWindow::RedrawContent() {
     const float s = m_dpiScale;
     const float wPx = m_glass.CardWidthPx();
@@ -3856,6 +3995,24 @@ void SettingsWindow::RedrawContent() {
             D2D1_BITMAP_OPTIONS_NONE,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
 
+        // 后台应用分组：按数据顺序惰性创建真实应用图标的 GPU 位图（96px 源，绘制时降到 22dip）
+        if (!m_trayShuttleApps.empty() && m_trayShuttleIcons.size() != m_trayShuttleApps.size()) {
+            m_trayShuttleIcons.resize(m_trayShuttleApps.size());
+        }
+        for (size_t ti = 0; ti < m_trayShuttleApps.size(); ++ti) {
+            auto& gpuBmp = m_trayShuttleIcons[ti];
+            const IconBitmap& icon = m_trayShuttleApps[ti].icon;
+            if (gpuBmp || icon.Empty()) continue;
+            winrt::com_ptr<ID2D1Bitmap1> created;
+            if (SUCCEEDED(ctx->CreateBitmap(D2D1::SizeU(static_cast<UINT32>(icon.width),
+                                                        static_cast<UINT32>(icon.height)),
+                                            icon.bgra.data(), static_cast<UINT32>(icon.width) * 4, bmpProps,
+                                            created.put())) &&
+                created) {
+                gpuBmp = std::move(created);
+            }
+        }
+
         // Tab 14: 并排居中高清绘制微信支付与支付宝收款二维码卡片
         if (!inSearchMode && m_activeTab == 14 && m_donateQrYDip > 0.0f) {
             if (!m_wechatQrGpu && !m_wechatQrBmp.Empty()) {
@@ -4038,6 +4195,148 @@ void SettingsWindow::RedrawContent() {
                 LiquidGlass::DrawGlassSwitch(ctx, D2D1::RectF(sx, sy, sx + sw, sy + sh), on, hov,
                                              D2D1::ColorF(10 / 255.0f, 132 / 255.0f, 1.0f, 0.98f),
                                              m_theme.dark, s);
+            } else if (c.kind == ControlKind::TrayShuttle) {
+                const int rows = TrayShuttleRowsPerPanel();
+                const float colW = (c.rect.w - kShuttlePad * 2.0f - kShuttleGap) * 0.5f;
+                const float boxTop = c.rect.y;
+                const float boxH = kShuttlePad * 2.0f + kShuttleHeadH + static_cast<float>(rows) * kShuttleRowH;
+                const float headTop = boxTop + kShuttlePad;
+                const float rowsTop = headTop + kShuttleHeadH;
+                std::vector<const TrayAppEntry*> cols[2];
+                GetTrayShuttleColumns(cols[0], cols[1]);
+
+                // 单块内嵌列表（macOS 登录项观感）：一个圆角灰底容器 + 中间 1px 分隔线
+                winrt::com_ptr<ID2D1SolidColorBrush> listBg, accentSoft;
+                ctx->CreateSolidColorBrush(
+                    m_theme.dark ? D2D1::ColorF(1, 1, 1, 0.038f) : D2D1::ColorF(0, 0, 0, 0.032f), listBg.put());
+                ctx->CreateSolidColorBrush(
+                    D2D1::ColorF(10 / 255.0f, 132 / 255.0f, 1.0f, m_theme.dark ? 0.22f : 0.14f),
+                    accentSoft.put());
+                const D2D1_RECT_F box = D2D1::RectF(c.rect.x * s, (boxTop + yOff) * s, (c.rect.x + c.rect.w) * s,
+                                                    (boxTop + boxH + yOff) * s);
+                ctx->FillRoundedRectangle(D2D1::RoundedRect(box, 10.0f * s, 10.0f * s), listBg.get());
+                ctx->DrawRoundedRectangle(D2D1::RoundedRect(box, 10.0f * s, 10.0f * s), cardStrokeB.get(),
+                                          0.75f * s);
+                const float dividerX = c.rect.x + c.rect.w * 0.5f;
+                ctx->DrawLine(D2D1::Point2F(dividerX * s, (boxTop + 8.0f + yOff) * s),
+                              D2D1::Point2F(dividerX * s, (boxTop + boxH - 8.0f + yOff) * s), divB.get(), 1.0f * s);
+
+                for (int col = 0; col < 2; ++col) {
+                    const float px = c.rect.x + kShuttlePad + static_cast<float>(col) * (colW + kShuttleGap);
+                    IDWriteTextFormat* headFmt = m_subFmt ? m_subFmt.get() : m_labelFmt.get();
+                    if (headFmt) {
+                        const wchar_t* head = (col == 0) ? L"我的应用" : L"系统应用";
+                        ctx->DrawTextW(head, static_cast<UINT32>(wcslen(head)), headFmt,
+                                       D2D1::RectF((px + 10.0f) * s, (headTop + 4.0f + yOff) * s,
+                                                   (px + colW - 40.0f) * s, (headTop + kShuttleHeadH + yOff) * s),
+                                       secB.get());
+                        const std::wstring cnt = std::to_wstring(cols[col].size());
+                        ctx->DrawTextW(cnt.c_str(), static_cast<UINT32>(cnt.size()), headFmt,
+                                       D2D1::RectF((px + colW - 36.0f) * s, (headTop + 4.0f + yOff) * s,
+                                                   (px + colW - 8.0f) * s, (headTop + kShuttleHeadH + yOff) * s),
+                                       secB.get());
+                    }
+                    const D2D1_RECT_F rowsClip =
+                        D2D1::RectF((px + 2.0f) * s, (rowsTop + yOff) * s, (px + colW - 2.0f) * s,
+                                    (rowsTop + static_cast<float>(rows) * kShuttleRowH + yOff) * s);
+                    ctx->PushAxisAlignedClip(rowsClip, D2D1_ANTIALIAS_MODE_ALIASED);
+                    const int startRow = m_trayShuttleScroll[col];
+                    const int count = static_cast<int>(cols[col].size());
+                    const float iconSz = 22.0f;
+                    for (int r = 0; r < rows; ++r) {
+                        const float ry = rowsTop + static_cast<float>(r) * kShuttleRowH;
+                        const int idx = startRow + r;
+                        if (idx >= count) break;
+                        const bool rowHov = (m_hoverCtrl == static_cast<int>(i) &&
+                                             m_trayShuttleHoverCol == col && m_trayShuttleHoverRow == r);
+                        const D2D1_RECT_F rowRc = D2D1::RectF((px + 4.0f) * s, (ry + 1.0f + yOff) * s,
+                                                              (px + colW - 4.0f) * s,
+                                                              (ry + kShuttleRowH - 1.0f + yOff) * s);
+                        if (rowHov) {
+                            ctx->FillRoundedRectangle(D2D1::RoundedRect(rowRc, 6.0f * s, 6.0f * s),
+                                                      btnHover.get());
+                        }
+                        // 真实应用图标（96px 源，按 22dip 高质量降采样）
+                        const TrayAppEntry* app = cols[col][static_cast<size_t>(idx)];
+                        const size_t appIdx = static_cast<size_t>(app - m_trayShuttleApps.data());
+                        ID2D1Bitmap1* iconBmp = nullptr;
+                        if (appIdx < m_trayShuttleIcons.size()) iconBmp = m_trayShuttleIcons[appIdx].get();
+                        const float iconX = px + 10.0f;
+                        const float iconY = ry + (kShuttleRowH - iconSz) * 0.5f;
+                        if (iconBmp) {
+                            const D2D1_RECT_F iconRc = D2D1::RectF(iconX * s, (iconY + yOff) * s,
+                                                                   (iconX + iconSz) * s, (iconY + iconSz + yOff) * s);
+                            ctx->DrawBitmap(iconBmp, &iconRc, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+                        } else {
+                            const D2D1_ROUNDED_RECT ph = D2D1::RoundedRect(
+                                D2D1::RectF(iconX * s, (iconY + yOff) * s, (iconX + iconSz) * s,
+                                            (iconY + iconSz + yOff) * s),
+                                5.0f * s, 5.0f * s);
+                            ctx->FillRoundedRectangle(ph, btnHover.get());
+                            if (m_smallCenterFmt && !app->name.empty()) {
+                                const std::wstring initial(1, app->name[0]);
+                                ctx->DrawTextW(initial.c_str(), 1, m_smallCenterFmt.get(),
+                                               D2D1::RectF((iconX + 3.0f) * s, (iconY + 3.0f + yOff) * s,
+                                                           (iconX + iconSz - 3.0f) * s,
+                                                           (iconY + iconSz - 3.0f + yOff) * s),
+                                               secB.get());
+                            }
+                        }
+                        if (m_labelFmt) {
+                            ctx->DrawTextW(app->name.c_str(), static_cast<UINT32>(app->name.size()), m_labelFmt.get(),
+                                           D2D1::RectF((iconX + iconSz + 8.0f) * s, (ry + yOff) * s,
+                                                       (px + colW - (rowHov ? 30.0f : 12.0f)) * s,
+                                                       (ry + kShuttleRowH + yOff) * s),
+                                           textB.get());
+                        }
+                        if (rowHov) {
+                            const float circleR = 8.5f;
+                            const float cxc = px + colW - 16.0f;
+                            const float cyc = ry + kShuttleRowH * 0.5f;
+                            ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cxc * s, (cyc + yOff) * s),
+                                                           circleR * s, circleR * s),
+                                             accentSoft.get());
+                            if (m_centerFmt) {
+                                const wchar_t* arrow = (col == 0) ? L"›" : L"‹";
+                                ctx->DrawTextW(arrow, 1, m_centerFmt.get(),
+                                               D2D1::RectF((cxc - circleR) * s, (cyc - circleR + yOff) * s,
+                                                           (cxc + circleR) * s, (cyc + circleR + yOff) * s),
+                                               accentB.get());
+                            }
+                        }
+                        // 行间发丝分隔线
+                        if (r + 1 < rows && idx + 1 < count) {
+                            ctx->DrawLine(
+                                D2D1::Point2F((iconX + iconSz + 8.0f) * s, (ry + kShuttleRowH + yOff) * s),
+                                D2D1::Point2F((px + colW - 10.0f) * s, (ry + kShuttleRowH + yOff) * s),
+                                divB.get(), 0.75f * s);
+                        }
+                    }
+                    if (count == 0 && m_labelFmt) {
+                        ctx->DrawTextW(L"无应用", 3, m_labelFmt.get(),
+                                       D2D1::RectF((px + 10.0f) * s, (rowsTop + yOff) * s,
+                                                   (px + colW - 10.0f) * s,
+                                                   (rowsTop + kShuttleRowH + yOff) * s),
+                                       secB.get());
+                    }
+                    ctx->PopAxisAlignedClip();
+                    // 列内滚动提示条（贴到容器内缘）
+                    if (count > rows) {
+                        const float trackX = px + colW - 3.0f;
+                        const float trackH = static_cast<float>(rows) * kShuttleRowH - 6.0f;
+                        const float thumbH = std::max(16.0f, trackH * static_cast<float>(rows) /
+                                                                 static_cast<float>(count));
+                        const float maxScroll = static_cast<float>(count - rows);
+                        const float thumbY = rowsTop + 3.0f + (trackH - thumbH) *
+                                                                    (maxScroll > 0.0f
+                                                                         ? static_cast<float>(m_trayShuttleScroll[col]) /
+                                                                               maxScroll
+                                                                         : 0.0f);
+                        const D2D1_RECT_F thumb = D2D1::RectF(trackX * s, (thumbY + yOff) * s,
+                                                              (trackX + 2.0f) * s, (thumbY + thumbH + yOff) * s);
+                        ctx->FillRoundedRectangle(D2D1::RoundedRect(thumb, 1.0f * s, 1.0f * s), secB.get());
+                    }
+                }
             } else if (c.kind == ControlKind::Segment) {
                 const bool isRowFirst =
                     (i == 0) ||
@@ -4800,8 +5099,10 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         }
 
         case WM_MOUSEWHEEL: {
-            if (m_maxScrollDip > 0.5f) {
-                const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+            const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+            // 光标在后台应用分组穿梭框内时，滚轮只滚动该列
+            if (!ScrollTrayShuttleAt(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam), delta) &&
+                m_maxScrollDip > 0.5f) {
                 m_scrollDip = mathx::Clamp(m_scrollDip - static_cast<float>(delta) * 0.45f, 0.0f, m_maxScrollDip);
                 RedrawContent();
             }
@@ -4863,25 +5164,38 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             const float ly = dipY - m_shadowPad;
             const bool inTraffic = (lx >= 8.0f && lx <= 76.0f && ly >= 8.0f && ly <= 34.0f);
             const int hit = HitTestControl(dipX, dipY);
+            int shuttleCol = -1;
+            int shuttleRow = -1;
+            if (hit >= 0 && m_controls[hit].kind == ControlKind::TrayShuttle) {
+                const int idx = TrayShuttleHitRow(m_controls[hit], lx, ly + m_scrollDip, shuttleCol);
+                if (idx >= 0) shuttleRow = idx - m_trayShuttleScroll[shuttleCol];
+            }
             if (hit >= 0 && m_controls[hit].kind == ControlKind::TextInput) {
                 SetCursor(LoadCursorW(nullptr, IDC_IBEAM));
             } else {
                 const bool onScrollbar = (m_maxScrollDip > 2.0f && lx >= m_panelW - 18.0f &&
                                           lx <= m_panelW && ly >= kSettingsHeaderH + 4.0f && ly <= m_panelH - 10.0f);
-                SetCursor(LoadCursorW(nullptr, (hit >= 0 || onScrollbar) ? IDC_HAND : IDC_ARROW));
+                const bool clickableHit =
+                    hit >= 0 && (m_controls[hit].kind != ControlKind::TrayShuttle || shuttleRow >= 0);
+                SetCursor(LoadCursorW(nullptr, (clickableHit || onScrollbar) ? IDC_HAND : IDC_ARROW));
             }
-            if (hit != m_hoverCtrl || inTraffic != m_hoverTrafficGroup) {
+            if (hit != m_hoverCtrl || inTraffic != m_hoverTrafficGroup || shuttleCol != m_trayShuttleHoverCol ||
+                shuttleRow != m_trayShuttleHoverRow) {
                 m_hoverCtrl = hit;
                 m_hoverTrafficGroup = inTraffic;
+                m_trayShuttleHoverCol = shuttleCol;
+                m_trayShuttleHoverRow = shuttleRow;
                 RedrawContent();
             }
             return 0;
         }
 
         case WM_MOUSELEAVE:
-            if (m_hoverCtrl != -1 || m_hoverTrafficGroup) {
+            if (m_hoverCtrl != -1 || m_hoverTrafficGroup || m_trayShuttleHoverCol != -1) {
                 m_hoverCtrl = -1;
                 m_hoverTrafficGroup = false;
+                m_trayShuttleHoverCol = -1;
+                m_trayShuttleHoverRow = -1;
                 RedrawContent();
             }
             return 0;
@@ -5031,6 +5345,22 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 RedrawContent();
             } else if (c.kind == ControlKind::Toggle) {
                 ToggleItem(c.id);
+            } else if (c.kind == ControlKind::TrayShuttle) {
+                const float lx = dipX - m_shadowPad;
+                const float testY = dipY - m_shadowPad + m_scrollDip;
+                int col = -1;
+                const int idx = TrayShuttleHitRow(c, lx, testY, col);
+                if (idx >= 0 && col >= 0 && m_callbacks.onSetTrayAppSystem) {
+                    std::vector<const TrayAppEntry*> cols[2];
+                    GetTrayShuttleColumns(cols[0], cols[1]);
+                    const TrayAppEntry* app = cols[col][static_cast<size_t>(idx)];
+                    m_callbacks.onSetTrayAppSystem(app->pinKey, col == 0);
+                    m_hoverCtrl = -1;
+                    m_trayShuttleHoverCol = -1;
+                    m_trayShuttleHoverRow = -1;
+                    BuildLayout();
+                    RedrawContent();
+                }
             } else if (c.kind == ControlKind::Segment) {
                 SelectSegment(c.id, c.segmentIndex);
             } else if (c.kind == ControlKind::WallpaperTile) {

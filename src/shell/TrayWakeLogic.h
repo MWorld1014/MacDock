@@ -113,11 +113,28 @@ inline bool IsElectronSingleInstanceRelaunchPreferred(const std::wstring& exeNam
            basePin == L"feishu" || basePin == L"lark";
 }
 
+// v2rayN（Avalonia）关闭到托盘后，跨进程 ShowWindow(SW_SHOW/SW_RESTORE) 会绕过其窗口状态机：
+// 应用仍认为窗口已关闭（关闭按钮随后失效），再次最小化/恢复时 ANGLE 渲染表面失效，客户区变透明。
+// 真机实证 v2rayN 7.25.6：再次运行 v2rayN.exe 由单实例入口恢复窗口，PID 不变、无新进程、画面正常。
+// 因此这类应用统一走「原生再启动唤醒」，禁止外部强显。
+inline bool PrefersAppNativeRelaunchWake(const std::wstring& exeName, const std::wstring& pinKey) {
+    const std::wstring exeLow = ToLowerSafe(exeName);
+    std::wstring basePin = ToLowerSafe(pinKey);
+    if (const size_t hashPos = basePin.find(L'#'); hashPos != std::wstring::npos) {
+        basePin.resize(hashPos);
+    }
+    // 豆包（Doubao.exe）同为 Chromium/Electron 架构（窗口类 Chrome_WidgetWin_1）：
+    // 跨进程强行显示隐藏主窗口会把网页渲染成可以显示但完全无法点击/最大化的死页面，同样只走原生单实例唤醒。
+    return exeLow == L"v2rayn.exe" || basePin == L"v2rayn" ||
+           exeLow == L"doubao.exe" || basePin == L"doubao";
+}
+
 // 判定是否应跳过 Stage B2（DirectMainWake 跨进程强显隐藏主窗），防止破坏 Electron / MSIX / Chromium 渲染状态机
 inline bool ShouldSkipDirectHiddenWindowShow(const std::wstring& exeName,
                                              const std::wstring& pinKey,
                                              const std::wstring& exePath) {
     if (IsElectronSingleInstanceRelaunchPreferred(exeName, pinKey)) return true;
+    if (PrefersAppNativeRelaunchWake(exeName, pinKey)) return true;
     if (IsMsixProtectedExePath(exePath)) return true;
     const std::wstring exeLow = ToLowerSafe(exeName);
     std::wstring basePin = ToLowerSafe(pinKey);
@@ -179,6 +196,8 @@ inline bool CanRelaunchExeWhenProcessAlive(const std::wstring& exeNameLower,
                                            const std::wstring& pinKeyLower,
                                            bool isSpecificMultiAccountSlot) {
     if (isSpecificMultiAccountSlot) return false;
+    // v2rayN 单实例再启动已被真机验证安全（同 PID、无新进程、无登录窗），用于替代会破坏 Avalonia 状态机的强显唤醒。
+    if (PrefersAppNativeRelaunchWake(exeNameLower, pinKeyLower)) return true;
 
     std::wstring basePin = pinKeyLower;
     if (const size_t hashPos = basePin.find(L'#'); hashPos != std::wstring::npos) {
@@ -207,10 +226,10 @@ inline bool CanRelaunchExeWhenProcessAlive(const std::wstring& exeNameLower,
     }
     if (exeNameLower == L"clash-verge.exe" || exeNameLower == L"clash.exe" ||
         exeNameLower == L"flclash.exe" || exeNameLower == L"mihomo-party.exe" ||
-        exeNameLower == L"clash-nyanpasu.exe" || exeNameLower == L"v2rayn.exe" ||
+        exeNameLower == L"clash-nyanpasu.exe" ||
         exeNameLower == L"karing.exe" || exeNameLower == L"nekoray.exe" ||
         exeNameLower == L"nekobox.exe" || exeNameLower == L"hiddify.exe" ||
-        basePin == L"clash-verge" || basePin == L"clash" || basePin == L"v2rayn" ||
+        basePin == L"clash-verge" || basePin == L"clash" ||
         basePin == L"karing" || basePin == L"flclash" || basePin == L"mihomo-party") {
         return false;
     }

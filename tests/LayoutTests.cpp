@@ -18,6 +18,7 @@
 #include "dock/DockTooltip.h"
 #include "render/FontManager.h"
 #include "shell/AppResolver.h"
+#include "shell/StartMenuShortcut.h"
 #include "shell/CompatRules.h"
 #include "shell/BugReportService.h"
 #include "shell/ClipboardLogic.h"
@@ -3053,9 +3054,21 @@ void TestV3511FiveCriticalFixes() {
         CHECK(tray_wake::ShouldSkipDirectHiddenWindowShow(L"feishu.exe", L"feishu", L""));
         CHECK(tray_wake::CanRelaunchExeWhenProcessAlive(L"feishu.exe", L"feishu", false));
         CHECK(!tray_wake::CanRelaunchExeWhenProcessAlive(L"clash-verge.exe", L"clash", false));
-        CHECK(!tray_wake::CanRelaunchExeWhenProcessAlive(L"v2rayn.exe", L"v2rayn", false));
+        // v2rayN（Avalonia）必须用原生单实例再启动唤醒，禁止跨进程 ShowWindow 强显（会破坏窗口状态机）
+        CHECK(tray_wake::PrefersAppNativeRelaunchWake(L"v2rayn.exe", L"v2rayn"));
+        CHECK(tray_wake::PrefersAppNativeRelaunchWake(L"v2rayn.exe", L"v2rayn#2"));
+        CHECK(!tray_wake::PrefersAppNativeRelaunchWake(L"karing.exe", L"karing"));
+        CHECK(tray_wake::ShouldSkipDirectHiddenWindowShow(L"v2rayn.exe", L"v2rayn", L""));
+        CHECK(tray_wake::CanRelaunchExeWhenProcessAlive(L"v2rayn.exe", L"v2rayn", false));
         CHECK(!tray_wake::CanRelaunchExeWhenProcessAlive(L"cloudmusic.exe", L"cloudmusic#1", true));
         CHECK(tray_wake::CanRelaunchExeWhenProcessAlive(L"cloudmusic.exe", L"cloudmusic", false));
+
+        // 豆包（Chromium/Electron）同样必须用原生单实例再启动唤醒，禁止跨进程 ShowWindow 强显（会破坏窗口状态机）
+        CHECK(tray_wake::PrefersAppNativeRelaunchWake(L"doubao.exe", L"doubao"));
+        CHECK(tray_wake::PrefersAppNativeRelaunchWake(L"doubao.exe", L"doubao#2"));
+        CHECK(!tray_wake::PrefersAppNativeRelaunchWake(L"karing.exe", L"karing"));
+        CHECK(tray_wake::ShouldSkipDirectHiddenWindowShow(L"doubao.exe", L"doubao", L""));
+        CHECK(tray_wake::CanRelaunchExeWhenProcessAlive(L"doubao.exe", L"doubao", false));
 
         // 过滤微信 4.x 175x197 隐藏辅助窗，放行 849x669 真主窗
         CHECK(tray_wake::IsWeChatSmallAuxiliaryWindow(L"weixin.exe", L"Qt51514QWindowIcon", L"Weixin", false, 175, 197));
@@ -4637,6 +4650,13 @@ void TestSolarWallpaperFramePicking() {
     CHECK(!WallpaperManager::IsDynamicWallpaperPath(L"C:\\x\\photo.jpg"));
 }
 
+void TestStartMenuSettingsShortcutLogic() {
+    using start_menu_shortcut::IsOpenSettingsCommandLine;
+    CHECK(IsOpenSettingsCommandLine(L"--settings"));
+    CHECK(IsOpenSettingsCommandLine(L"\"C:\\MacDock.exe\" --settings"));
+    CHECK(!IsOpenSettingsCommandLine(L""));
+    CHECK(!IsOpenSettingsCommandLine(L"C:\\MacDock.exe"));
+}
 int main() {
     SandboxGuard sandboxGuard;
     const HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -4690,6 +4710,7 @@ int main() {
     TestV402SuperGrillSlice2WatchdogAndCrashLogTail();
     TestV402SuperGrillSlice3PowerTierAndDgpuSleep();
     TestSolarWallpaperFramePicking();
+    TestStartMenuSettingsShortcutLogic();
     if (SUCCEEDED(hr)) CoUninitialize();
     std::printf("All LayoutTests passed.\n");
     return 0;

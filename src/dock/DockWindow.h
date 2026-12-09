@@ -149,6 +149,7 @@ private:
     void ApplyTaskbarMode();
     void ApplySuiteModules(uint32_t mask = 0xFFFFFFFFu);
     void ApplyLiveConfig(const DockConfig& updated, bool persist);
+    void SyncStartMenuSettingsShortcut();
     void RebuildPlate();
     void RebuildVisuals();
     void ReconcileVisualTree();
@@ -268,7 +269,9 @@ private:
     void ToggleTrayPopupAt(int anchorScreenX, int anchorScreenY, bool dropFromTop,
                            DockTrayPopupWindow::AnchorSource anchorSource = DockTrayPopupWindow::AnchorSource::Dock);
     bool IsTrayAppPinned(const std::wstring& pinKey) const;
+    bool IsTrayAppSystem(const std::wstring& pinKey) const;
     void TogglePinTrayApp(const std::wstring& pinKey);
+    void SetTrayAppSystem(const std::wstring& pinKey, bool systemGroup);
     void SetTrayCollapsed(bool collapsed);
     void ToggleNativeTaskbarTemporary();
     void RestoreSystemTaskbarPermanent();
@@ -294,6 +297,7 @@ private:
     UINT m_shellHookMsg = 0;
     bool m_shellHookRegistered = false;
     bool m_startupUpgradeNotified = false;
+    bool m_startupOpenSettingsDone = false;
     bool m_startupUpdateChecked = false;
 
     GraphicsDevice m_gfx;

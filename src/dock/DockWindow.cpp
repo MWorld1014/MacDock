@@ -12,6 +12,7 @@
 #include "shell/CompatRules.h"
 #include "shell/GameWindowLogic.h"
 #include "shell/Launcher.h"
+#include "shell/StartMenuShortcut.h"
 #include "shell/SystemAudio.h"
 #include "shell/SystemControl.h"
 #include "shell/TrayWakeLogic.h"
@@ -608,11 +609,14 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
         [this]() { ToggleControlPanel(ControlPanelMode::Wifi, -1); },
         [this]() { ToggleControlPanel(ControlPanelMode::Bluetooth, -1); },
         [this]() { ToggleControlCenter(); },
+        [this]() { m_settings.Show(m_config, m_theme, m_dpiScale); },
         [this]() { ToggleNotificationCenter(); },
         [this]() { ToggleNativeTaskbarTemporary(); },
         [this]() { return m_taskbar.IsSystemTaskbarHidden(); },
         [this](const std::wstring& pinKey) { return IsTrayAppPinned(pinKey); },
         [this](const std::wstring& pinKey) { TogglePinTrayApp(pinKey); },
+        [this](const std::wstring& pinKey) { return IsTrayAppSystem(pinKey); },
+        [this](const std::wstring& pinKey, bool systemGroup) { SetTrayAppSystem(pinKey, systemGroup); },
         [this]() { return m_config.menuBarTrayCollapsed; },
         [this]() { SetTrayCollapsed(!m_config.menuBarTrayCollapsed); },
         [this]() {
@@ -768,6 +772,20 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
         [this]() {
             return m_notificationFeed.KnownAppNames();
         },
+        [this]() {
+            std::vector<TrayAppEntry> out;
+            for (const auto& app : TrayBridge::GetCachedBackgroundApps()) {
+                if (app.pinKey.empty()) continue;
+                TrayAppEntry entry;
+                entry.pinKey = app.pinKey;
+                entry.name = app.name;
+                entry.icon = app.colorIcon;
+                out.push_back(std::move(entry));
+            }
+            return out;
+        },
+        [this](const std::wstring& pinKey) { return IsTrayAppSystem(pinKey); },
+        [this](const std::wstring& pinKey, bool systemGroup) { SetTrayAppSystem(pinKey, systemGroup); },
     });
 
     m_bugService.Start(
@@ -1310,6 +1328,7 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
             m_desktopIconHideRetries = 8;
         }
     }
+    SyncStartMenuSettingsShortcut();
     CreateTrayIcon();
     m_stopAudioPulseThread.store(false, std::memory_order_release);
     HWND audioTargetHwnd = m_renderHwnd;
@@ -1360,7 +1379,13 @@ void DockWindow::ReloadConfig(const DockConfig& config) {
     CheckOcclusion();
     m_iphoneMirror.SyncConfig(m_config);
     m_settings.SyncConfig(m_config);
+    SyncStartMenuSettingsShortcut();
     Wake();
+}
+
+// 维护开始菜单「MacDock 偏好设置」快捷方式（便携版也能用，路径随程序位置自动修正）。
+void DockWindow::SyncStartMenuSettingsShortcut() {
+    start_menu_shortcut::Ensure(m_config.startMenuSettingsShortcut);
 }
 
 void DockWindow::RestoreLastBackup() {
@@ -1669,6 +1694,7 @@ void DockWindow::RebuildPlate() {
 }
 
 void DockWindow::ApplyLiveConfig(const DockConfig& updated, bool persist) {
+    const bool startMenuShortcutChanged = (updated.startMenuSettingsShortcut != m_config.startMenuSettingsShortcut);
     bool pinnedIconChanged = (updated.pinned.size() != m_config.pinned.size());
     if (!pinnedIconChanged) {
         for (size_t i = 0; i < updated.pinned.size(); ++i) {
@@ -1965,6 +1991,7 @@ void DockWindow::ApplyLiveConfig(const DockConfig& updated, bool persist) {
     if (persist && (suiteMask & kSuiteIsland) == 0) {
         EnqueueConfigSave(m_config);
     }
+    if (startMenuShortcutChanged) SyncStartMenuSettingsShortcut();
     Wake();
 }
 
@@ -4315,6 +4342,17 @@ void DockWindow::PollBackgroundFeeds() {
     const bool genieActive = m_genie.IsAnimating();
     const bool pauseDistractions = m_gameModeActive || m_fullscreenActive;
 
+    // 0.1 开始菜单快捷方式以 --settings 启动时，启动完成后打开偏好设置。
+    if (!m_startupOpenSettingsDone && m_bgPollTick >= 6 && !pauseDistractions) {
+        m_startupOpenSettingsDone = true;
+        wchar_t envBuf[8]{};
+        if (GetEnvironmentVariableW(start_menu_shortcut::kOpenSettingsEnvVar, envBuf, ARRAYSIZE(envBuf)) > 0 &&
+            envBuf[0] == L'1') {
+            SetEnvironmentVariableW(start_menu_shortcut::kOpenSettingsEnvVar, nullptr);
+            m_settings.Show(m_config, m_theme, m_dpiScale);
+        }
+    }
+
     // 0. 覆盖升级欢迎提示与启动/定期自动检测官方宣传网站新版本推送
     if (!m_startupUpgradeNotified && m_bgPollTick == 4 && !pauseDistractions) {
         m_startupUpgradeNotified = true;
@@ -4824,6 +4862,7 @@ MenuBarWindow::Callbacks DockWindow::MakeMenuBarCallbacks() {
         [this](int ax, int ay) { ToggleTrayPopupAt(ax, ay, true, DockTrayPopupWindow::AnchorSource::MenuBar); },
         [this](bool collapsed) { SetTrayCollapsed(collapsed); },
         [this](const std::wstring& pinKey) { TogglePinTrayApp(pinKey); },
+        [this](const std::wstring& pinKey) { return IsTrayAppSystem(pinKey); },
         [this](bool autoHide) {
             m_config.menuBarAutoHide = autoHide;
             SaveConfigSync(m_config);
@@ -5264,6 +5303,13 @@ void DockWindow::MinimizeHwndToDockWithGenie(HWND hwnd) {
 void DockWindow::RestoreOrActivateWindow(HWND hwnd, int anchorCenterX, int anchorEdgeY,
                                          HMONITOR clickMonitor, const std::wstring& appKey) {
     if (!hwnd || !IsWindow(hwnd)) return;
+
+    // v2rayN（Avalonia）与豆包（Chromium/Electron）被跨进程 ShowWindow 恢复会破坏其窗口状态机：
+    // 关闭按钮随后失效，再次最小化/恢复后客户区透明（豆包则表现为内容死页、无法输入与最大化）。
+    // 最小化态统一交给应用自身单实例入口唤醒。
+    if (IsIconic(hwnd) && TrayBridge::TryWakeAppByNativeRelaunch(hwnd)) {
+        return;
+    }
 
     // 开启台前调度时点击 Dock 图标 / 预览缩略图 / 最小化卡片，优先交由 StageManager::ActivateAppGroup
     // （支持按 TrackedApp::key / canonicalKey / HWND 全链路精准匹配）；若该窗口不在台前调度屏幕内则自动回退常规激活！
@@ -7652,6 +7698,31 @@ bool DockWindow::IsTrayAppPinned(const std::wstring& pinKey) const {
            m_config.pinnedTrayApps.end();
 }
 
+bool DockWindow::IsTrayAppSystem(const std::wstring& pinKey) const {
+    if (pinKey.empty()) return false;
+    return std::find(m_config.traySystemApps.begin(), m_config.traySystemApps.end(), pinKey) !=
+           m_config.traySystemApps.end();
+}
+
+void DockWindow::SetTrayAppSystem(const std::wstring& pinKey, bool systemGroup) {
+    if (pinKey.empty()) return;
+    auto& list = m_config.traySystemApps;
+    auto it = std::find(list.begin(), list.end(), pinKey);
+    if (systemGroup) {
+        if (it == list.end()) list.push_back(pinKey);
+        // 归入系统组后自动取消固定，避免「固定了却不出现在顶部」的状态
+        auto& pin = m_config.pinnedTrayApps;
+        pin.erase(std::remove(pin.begin(), pin.end(), pinKey), pin.end());
+    } else if (it != list.end()) {
+        list.erase(it);
+    }
+    SaveConfigSync(m_config);
+    m_menuBar.SyncTrayPreferences(m_config.menuBarTrayCollapsed, m_config.pinnedTrayApps);
+    for (auto& sb : m_secondaryMenuBars) {
+        if (sb) sb->SyncTrayPreferences(m_config.menuBarTrayCollapsed, m_config.pinnedTrayApps);
+    }
+}
+
 void DockWindow::TogglePinTrayApp(const std::wstring& pinKey) {
     if (pinKey.empty()) return;
     auto it = std::find(m_config.pinnedTrayApps.begin(), m_config.pinnedTrayApps.end(), pinKey);
@@ -8562,6 +8633,13 @@ LRESULT CALLBACK DockWindow::InputWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
 }
 
 LRESULT DockWindow::HandleRenderMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    // 开始菜单「MacDock 偏好设置」快捷方式：运行中的实例收到请求后直接打开偏好设置。
+    static const UINT openSettingsMsg = RegisterWindowMessageW(start_menu_shortcut::kOpenSettingsMessageName);
+    if (openSettingsMsg != 0 && msg == openSettingsMsg) {
+        m_settings.Show(m_config, m_theme, m_dpiScale);
+        return 0;
+    }
+
     if (msg == m_taskbar.TaskbarCreatedMessage() && msg != 0) {
         m_taskbar.HandleTaskbarCreated();
         RemoveTrayIcon();

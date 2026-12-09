@@ -5,6 +5,7 @@
 #include "core/Log.h"
 #include "core/StringUtil.h"
 #include "shell/FullscreenDetector.h"
+#include "shell/StartMenuShortcut.h"
 #include "shell/SystemControl.h"
 #include "shell/TaskbarController.h"
 #include "shell/WatchdogGuard.h"
@@ -165,6 +166,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
         SetEnvironmentVariableW(L"MACDOCK_UPGRADE_NOTIFY", L"1");
     }
 
+    // 开始菜单「MacDock 偏好设置」快捷方式会以 --settings 启动本程序。
+    const std::wstring_view cmdLineView =
+        cmdLine ? std::wstring_view(cmdLine) : std::wstring_view{};
+    const bool isOpenSettings = start_menu_shortcut::IsOpenSettingsCommandLine(cmdLineView);
+
     // 防止多开实例冲突（允许通过环境变量指定隔离测试实例，不干扰日常单实例保护）。
     wchar_t mutexName[128] = L"Local\\MacDockSingleInstanceMutex";
     wchar_t customMutex[64]{};
@@ -190,8 +196,18 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
     }
     if (singleMutex && mutexErr == ERROR_ALREADY_EXISTS) {
         CloseHandle(singleMutex);
+        if (isOpenSettings) {
+            // MacDock 已在运行：把「打开偏好设置」请求转给主实例，而不是静默退出。
+            if (HWND mainHwnd = FindWindowW(L"MacDockRenderWindow", nullptr)) {
+                PostMessageW(mainHwnd,
+                             RegisterWindowMessageW(start_menu_shortcut::kOpenSettingsMessageName), 0, 0);
+            }
+        }
         return 0;
     }
+
+    // 首次启动且由快捷方式带 --settings：启动完成后自动打开偏好设置。
+    if (isOpenSettings) SetEnvironmentVariableW(start_menu_shortcut::kOpenSettingsEnvVar, L"1");
 
     SetUnhandledExceptionFilter(&CrashFilter);
     WatchdogGuard::StartForCurrentProcess();

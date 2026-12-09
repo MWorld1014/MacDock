@@ -637,6 +637,7 @@ void AutoUninstallPreviousVersions(const std::wstring& customTargetDir = {}, DWO
 
     DeleteFileW((KnownFolder(FOLDERID_Desktop) + L"\\MacDock.lnk").c_str());
     DeleteFileW((KnownFolder(FOLDERID_Programs) + L"\\MacDock.lnk").c_str());
+    DeleteFileW((KnownFolder(FOLDERID_Programs) + L"\\MacDock 偏好设置.lnk").c_str());
     RegDeleteTreeW(HKEY_CURRENT_USER, kUninstallKey);
 }
 

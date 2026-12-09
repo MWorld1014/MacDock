@@ -1179,6 +1179,8 @@ void MenuBarWindow::RebuildLayout() {
     std::vector<int> pinnedIdx;
     std::vector<int> unpinnedIdx;
     for (size_t i = 0; i < m_bgApps.size(); ++i) {
+        // 归入「系统应用」分组后不再占用顶部菜单栏，无论是否固定
+        if (m_callbacks.isTrayAppSystem && m_callbacks.isTrayAppSystem(m_bgApps[i].pinKey)) continue;
         const bool isFlashing =
             !m_bgApps[i].pinKey.empty() && (m_flashingPinKeys.count(m_bgApps[i].pinKey) > 0);
         if (IsTrayAppPinned(m_bgApps[i].pinKey) || isFlashing) pinnedIdx.push_back(static_cast<int>(i));
@@ -1951,14 +1953,14 @@ void MenuBarWindow::ShowLogoMenu(int screenX, int screenY) {
     const bool tbHidden = m_callbacks.isNativeTaskbarHidden && m_callbacks.isNativeTaskbarHidden();
     const bool deskIcons = SystemControl::AreDesktopIconsVisible();
     std::vector<ContextMenuItem> menu = {
-        {2, L"偏好设置…", true, false, false, false},
-        {21, L"超清壁纸中心与动态轮换…", true, false, false, false},
-        {22, L"iPhone 屏幕镜像 (AirPlay / USB)…", true, false, false, false},
         {9, deskIcons ? L"隐藏桌面图标（纯净壁纸模式）" : L"恢复显示桌面图标", true, !deskIcons, false, false},
         {5, tbHidden ? L"恢复显示 Windows 任务栏" : L"隐藏 Windows 任务栏（防底部唤起）", true, tbHidden, false,
          false},
         {3, L"Windows 系统设置", true, false, false, false},
         {4, L"活动监视器 (任务管理器)", true, false, false, false},
+        ContextMenuItem::Separator(),
+        {2, L"偏好设置…", true, false, false, false},
+        {22, L"iPhone 屏幕镜像 (AirPlay / USB)…", true, false, false, false},
         ContextMenuItem::Separator(),
         {6, L"锁定屏幕", true, false, false, false},
         {7, L"睡眠", true, false, false, false},
@@ -1972,10 +1974,6 @@ void MenuBarWindow::ShowLogoMenu(int screenX, int screenY) {
         switch (id) {
             case 2:
                 if (m_callbacks.onOpenPreferences) m_callbacks.onOpenPreferences();
-                break;
-            case 21:
-                if (m_callbacks.onOpenPreferencesTab) m_callbacks.onOpenPreferencesTab(settings_tabs::Wallpaper);
-                else if (m_callbacks.onOpenPreferences) m_callbacks.onOpenPreferences();
                 break;
             case 22:
                 if (m_callbacks.onOpenIPhoneMirror) m_callbacks.onOpenIPhoneMirror();
@@ -2065,9 +2063,6 @@ void MenuBarWindow::ShowAppMenu(int screenX, int screenY) {
         {5, L"恢复已最小化窗口", hasRestorable, false, false, false},
         {1, L"最小化当前窗口", hasFg, false, false, false},
         {4, isMax ? L"向下还原当前窗口" : L"最大化当前窗口", hasFg, false, false, false},
-        {2, L"关闭当前窗口", hasFg, false, true, false},
-        ContextMenuItem::Separator(),
-        {3, L"MacDock 偏好设置…", true, false, false, false},
     };
     m_contextMenu->Show(screenX, screenY, menu, m_theme, m_dpiScale, [this, fg, restorable, isMax](int id) {
         if (id == 5 && restorable && IsWindow(restorable)) {
@@ -2078,10 +2073,6 @@ void MenuBarWindow::ShowAppMenu(int screenX, int screenY) {
         } else if (id == 4 && fg && IsWindow(fg)) {
             ShowWindowAsync(fg, isMax ? SW_RESTORE : SW_MAXIMIZE);
             Launcher::ActivateWindow(fg);
-        } else if (id == 2 && fg && IsWindow(fg)) {
-            Launcher::CloseWindowGracefully(fg);
-        } else if (id == 3 && m_callbacks.onOpenPreferences) {
-            m_callbacks.onOpenPreferences();
         }
     }, ContextMenuSource::MenuBar);
 }
@@ -2101,7 +2092,6 @@ void MenuBarWindow::ShowWindowMenu(int screenX, int screenY) {
         {3, L"贴靠右半屏", hasFg, false, false, false},
         {4, L"最大化", hasFg, false, false, false},
         {5, L"最小化", hasFg, false, false, false},
-        {10, L"关闭当前窗口", hasFg, false, true, false},
         ContextMenuItem::Separator(),
         {8, L"桌面文件夹收纳框", true, boxesOn, false, false},
         {6, L"台前调度 (Stage Manager)", true, stageOn, false, false},
@@ -2117,7 +2107,6 @@ void MenuBarWindow::ShowWindowMenu(int screenX, int screenY) {
         else if (id == 3 && fg && IsWindow(fg)) Launcher::TileWindow(fg, 2);
         else if (id == 4 && fg && IsWindow(fg)) Launcher::TileWindow(fg, 3);
         else if (id == 5 && fg && IsWindow(fg)) Launcher::MinimizeWindow(fg);
-        else if (id == 10 && fg && IsWindow(fg)) Launcher::CloseWindowGracefully(fg);
         else if (id == 6 && m_callbacks.onToggleStageManager) m_callbacks.onToggleStageManager();
         else if (id == 7 && m_callbacks.onToggleMissionControl) m_callbacks.onToggleMissionControl();
         else if (id == 8 && m_callbacks.onToggleDesktopBoxes) m_callbacks.onToggleDesktopBoxes();
@@ -2540,6 +2529,12 @@ void MenuBarWindow::HandleItemClick(const BarHitItem& item, bool rightClick) {
                     break;
                 } else {
                     TrayBridge::DismissActiveNativeTrayPopup();
+                    // 托盘专用应用（自身无可见主窗口，如 OneNote 任务栏 / Tailscale）：左键其顶部菜单栏条目 = 点击其 Windows 托盘图标，
+                    // 优先弹出原生托盘菜单；触发不了时才回退常规激活流程。
+                    const bool trayOnly = (!bgCopy.mainHwnd || !IsWindowVisible(bgCopy.mainHwnd));
+                    if (trayOnly && TrayBridge::TriggerNativeTrayContextMenuAt(bgCopy, anchorX, anchorY)) {
+                        break;
+                    }
                     // 若该应用当前正最小化在程序坞中，直接走程序坞神奇沙漏恢复（先抑原生过渡再播单次沙漏，杜绝弹出两次动画窗口！）
                     if (!m_callbacks.onTryRestoreBackgroundApp || !m_callbacks.onTryRestoreBackgroundApp(bgCopy)) {
                         TrayBridge::ActivateOrLaunchBackgroundApp(bgCopy);
