@@ -3253,11 +3253,14 @@ void DockWindow::SyncRunningApps() {
             }
         } else if (!item.windows.empty()) {
             const bool allowParen = IsMessagingOrMailIdentity(item.identity);
+            // QQ/TIM 群聊标题尾部 "(N)" 是群成员数，不参与未读解析（微信等仍按 (N) 未读）
+            const bool qqOrTim =
+                notif_layout::IsQqOrTimMessagingKey(item.identity.exeNameLower, item.identity.canonicalKey);
             int titleUnread = 0;
             HWND titleAttnHwnd = nullptr;
             for (const auto& w : item.windows) {
                 if (w.foreground || (fgNow && w.hwnd == fgNow)) continue;
-                const int cnt = notif_layout::ExtractUnreadCountFromText(w.title, allowParen);
+                const int cnt = notif_layout::ExtractUnreadCountForMessagingTitle(w.title, allowParen, qqOrTim);
                 if (cnt > titleUnread) {
                     titleUnread = cnt;
                     titleAttnHwnd = w.hwnd;
@@ -3960,25 +3963,48 @@ void DockWindow::ReconcileRemoteReadAttention() {
         return;
     }
 
+    // 后台托盘应用清单（提前取出，供窗口标题扫描与后续逻辑复用，避免重复查询）
+    const auto& mbBg = m_menuBar.BackgroundApps();
+    const auto cachedBg = mbBg.empty() ? TrayBridge::GetCachedBackgroundApps() : std::vector<BackgroundTrayApp>{};
+    const auto& bgList = mbBg.empty() ? cachedBg : mbBg;
+
+    // QQ/TIM 进程号集合：其群聊标题尾部 "(N)" 是群成员数，扫描标题未读时按非通讯应用处理
+    std::unordered_set<DWORD> qqOrTimPids;
+    for (const auto& ptr : m_items) {
+        if (ptr && notif_layout::IsQqOrTimMessagingKey(ptr->identity.exeNameLower, ptr->identity.canonicalKey)) {
+            for (DWORD p : ptr->pids) qqOrTimPids.insert(p);
+        }
+    }
+    for (const auto& bg : bgList) {
+        if (!notif_layout::IsQqOrTimMessagingKey(AppResolver::NormalizeLower(bg.exePath), bg.pinKey)) continue;
+        if (bg.pid != 0) qqOrTimPids.insert(bg.pid);
+        for (DWORD p : bg.pids) qqOrTimPids.insert(p);
+    }
+
     // 枚举所有顶层窗口（含隐藏到托盘的后台主窗如 Weixin.exe / QQ.exe），采集每个进程最新的窗口标题未读数
     std::unordered_map<DWORD, int> maxUnreadByPid;
+    struct TitleScanCtx {
+        std::unordered_map<DWORD, int>* map;
+        const std::unordered_set<DWORD>* qq;
+    } scanCtx{&maxUnreadByPid, &qqOrTimPids};
     EnumWindows(
         [](HWND h, LPARAM lp) -> BOOL {
-            auto* mapPtr = reinterpret_cast<std::unordered_map<DWORD, int>*>(lp);
+            auto* ctx = reinterpret_cast<TitleScanCtx*>(lp);
             DWORD pid = 0;
             GetWindowThreadProcessId(h, &pid);
             if (pid == 0) return TRUE;
             wchar_t wTitle[256]{};
             if (InternalGetWindowText(h, wTitle, ARRAYSIZE(wTitle)) > 0) {
-                const int cnt = notif_layout::ExtractUnreadCountFromText(wTitle, true);
+                const bool qqOrTim = ctx->qq->count(pid) > 0;
+                const int cnt = notif_layout::ExtractUnreadCountForMessagingTitle(wTitle, true, qqOrTim);
                 if (cnt > 0) {
-                    auto& cur = (*mapPtr)[pid];
+                    auto& cur = (*ctx->map)[pid];
                     if (cnt > cur) cur = cnt;
                 }
             }
             return TRUE;
         },
-        reinterpret_cast<LPARAM>(&maxUnreadByPid));
+        reinterpret_cast<LPARAM>(&scanCtx));
 
     DWORD fgPid = 0;
     if (HWND fg = GetForegroundWindow()) {
@@ -4011,10 +4037,6 @@ void DockWindow::ReconcileRemoteReadAttention() {
             ++it;
         }
     }
-
-    const auto& mbBg = m_menuBar.BackgroundApps();
-    const auto cachedBg = mbBg.empty() ? TrayBridge::GetCachedBackgroundApps() : std::vector<BackgroundTrayApp>{};
-    const auto& bgList = mbBg.empty() ? cachedBg : mbBg;
 
     for (const auto& [pinKey, startMs] : activeFlashes) {
         bool isFg = false;
@@ -8701,9 +8723,18 @@ LRESULT DockWindow::HandleRenderMessage(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 } else {
                     wchar_t wTitle[256]{};
                     InternalGetWindowText(targetHwnd, wTitle, ARRAYSIZE(wTitle));
-                    if (notif_layout::ExtractUnreadCountFromText(wTitle, true) == 0) {
-                        DWORD tPid = 0;
-                        GetWindowThreadProcessId(targetHwnd, &tPid);
+                    DWORD tPid = 0;
+                    GetWindowThreadProcessId(targetHwnd, &tPid);
+                    bool qqOrTim = false;
+                    for (const auto& ptr : m_items) {
+                        if (ptr && tPid != 0 &&
+                            notif_layout::IsQqOrTimMessagingKey(ptr->identity.exeNameLower, ptr->identity.canonicalKey) &&
+                            std::find(ptr->pids.begin(), ptr->pids.end(), tPid) != ptr->pids.end()) {
+                            qqOrTim = true;
+                            break;
+                        }
+                    }
+                    if (notif_layout::ExtractUnreadCountForMessagingTitle(wTitle, true, qqOrTim) == 0) {
                         bool hadTitleUnread = false;
                         for (const auto& ptr : m_items) {
                             if (!ptr || !ptr->needsAttention) continue;
@@ -9080,7 +9111,8 @@ LRESULT DockWindow::HandleRenderMessage(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                         ShowWindowAsync(progman, SW_RESTORE);
                     }
                 }
-                if (m_desktopIconHideRetries > 0 && m_config.hideDesktopIcons) {
+                if (m_desktopIconHideRetries > 0 && m_config.hideDesktopIcons &&
+                    SystemControl::IsDesktopShellReady()) {
                     --m_desktopIconHideRetries;
                     if (SystemControl::AreDesktopIconsVisible()) {
                         SystemControl::SetDesktopIconsVisible(false);

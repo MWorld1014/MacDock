@@ -110,6 +110,8 @@ void SetHotspotEnabledAsync(bool enable, HWND notifyHwnd = nullptr, UINT notifyM
 
 // ---- 桌面图标一键纯净隐藏/恢复 ----
 bool AreDesktopIconsVisible();
+// Explorer 桌面壳（Progman / SHELLDLL_DefView / SysListView32）是否已就绪，供开机阶段门控隐藏操作
+bool IsDesktopShellReady();
 bool SetDesktopIconsVisible(bool visible);
 bool ToggleDesktopIcons();
 

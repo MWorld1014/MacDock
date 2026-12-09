@@ -457,6 +457,28 @@ inline int ExtractUnreadCountFromText(const std::wstring& text, bool allowLooseP
     return 0;
 }
 
+// QQ/TIM 身份判定：其群聊窗口标题尾部的 "(N)" 是群成员数，不是未读消息数，
+// 因此对 QQ/TIM 关闭「尾部裸括号当未读」的宽松解析，避免把群人数误报成未读角标。
+inline bool IsQqOrTimMessagingKey(const std::wstring& exeNameLower, const std::wstring& canonicalKey) {
+    auto lower = [](std::wstring s) {
+        for (auto& c : s) {
+            if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c - L'A' + L'a');
+        }
+        return s;
+    };
+    const std::wstring e = lower(exeNameLower);
+    if (e == L"qq.exe" || e == L"tim.exe") return true;
+    const std::wstring k = lower(canonicalKey);
+    if (k == L"qq" || k == L"tim") return true;
+    if (k.rfind(L"exe:qq.exe", 0) == 0 || k.rfind(L"exe:tim.exe", 0) == 0) return true;
+    return false;
+}
+
+// 消息类标题取未读数：messagingApp 决定是否允许宽松括号解析，qqOrTim 时强制关闭尾部裸括号解析。
+inline int ExtractUnreadCountForMessagingTitle(const std::wstring& text, bool messagingApp, bool qqOrTim) {
+    return ExtractUnreadCountFromText(text, messagingApp && !qqOrTim);
+}
+
 inline std::wstring UnescapeXmlEntities(std::wstring s) {
     auto replaceAll = [&](const wchar_t* from, const wchar_t* to) {
         size_t pos = 0;

@@ -1832,7 +1832,18 @@ bool SystemControl::AreDesktopIconsVisible() {
     return !ss.fHideIcons;
 }
 
+bool SystemControl::IsDesktopShellReady() {
+    HWND defView = nullptr;
+    HWND lv = nullptr;
+    FindDesktopDefViewAndListView(defView, lv);
+    return defView && lv && IsWindow(defView) && IsWindow(lv);
+}
+
 bool SystemControl::SetDesktopIconsVisible(bool visible) {
+    // 0. 隐藏前必须确认 Explorer 桌面壳(SysListView32 宿主)已就绪：开机阶段壳层未起来就强行隐藏，
+    //    会导致桌面黑屏与右键菜单失效，这里直接返回 false 交给上层延迟重试。
+    if (!visible && !IsDesktopShellReady()) return false;
+
     // 1. 先持久化写入 Windows Shell 状态与注册表 HideIcons，确保电脑重启 / Explorer 重启后状态不丢失！
     PersistDesktopIconsRegistryState(!visible);
 
@@ -1848,8 +1859,10 @@ bool SystemControl::SetDesktopIconsVisible(bool visible) {
             DWORD_PTR res = 0;
             SendMessageTimeoutW(defView, WM_COMMAND, 0x7402, 0, SMTO_ABORTIFHUNG | SMTO_NORMAL, 500, &res);
         }
-        if ((IsWindowVisible(lv) != FALSE) != visible) {
-            ShowWindow(lv, visible ? SW_SHOW : SW_HIDE);
+        // 3. 严禁对 SysListView32 直接 ShowWindow(SW_HIDE)：会在部分系统上造成桌面黑屏与右键失效。
+        //    隐藏只走官方 shell 切换（0x7402 + HideIcons 注册表）；仅在“恢复显示”时允许 SW_SHOW 兜底。
+        if (visible && (IsWindowVisible(lv) == FALSE)) {
+            ShowWindow(lv, SW_SHOW);
         }
     }
     return (IsWindowVisible(lv) != FALSE) == visible;

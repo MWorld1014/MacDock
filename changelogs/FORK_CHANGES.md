@@ -219,6 +219,21 @@
 
 ---
 
+## 20. 借鉴 4.0.5：QQ/TIM 群人数不当未读 + 开机隐藏桌面图标就绪门控
+
+提交：本提交
+
+参照上游 4.0.5 更新日志中两条高价值稳定性项（「QQ 未读角标防误报」「根治开机自启偶发桌面黑屏」），在本地源码上重写（4.0.5 仅有安装包、无源码，此为实现对照而非搬码）。
+
+- **QQ/TIM 角标防误报**：群聊窗口标题尾部 `(N)` 实为群成员数，原宽松括号解析会误判成未读。新增 `NotificationLayout.h` 的 `IsQqOrTimMessagingKey()` / `ExtractUnreadCountForMessagingTitle()`：对 QQ/TIM 关闭「尾部裸括号当未读」的解析，微信等其它通讯/邮件应用维持原行为。接入 3 处调用点：`DockWindow::SyncRunningApps` 标题未读统计、远程已读扫描的按进程标题聚合（对 QQ/TIM 进程号跳过宽松解析）、`HSHELL_REDRAW` 清理判定。
+- **开机隐藏桌面图标就绪门控**：原 `SystemControl::SetDesktopIconsVisible` 在隐藏时最后会 `ShowWindow(lv, SW_HIDE)` 直接隐藏桌面 `SysListView32`——开机阶段桌面壳未就绪就强隐，会导致黑屏与右键失效。改为：新增 `SystemControl::IsDesktopShellReady()`（探测 Progman / SHELLDLL_DefView / SysListView32 就绪），隐藏前门控未就绪即返回 false 交上层延迟重试；**删除直接 `SW_HIDE`**，隐藏只走官方 shell 切换（`0x7402` + `HideIcons` 注册表），仅「恢复显示」允许 `SW_SHOW` 兜底。`DockWindow` 开机重试循环加就绪门控（未就绪不消耗重试次数，等壳层起来再隐）。
+- **未做（如实说明）**：4.0.5 同条里的「单次 FlashWindowEx 会话闩锁去重 / 拖窗派生伪闪烁」本轮未新增闩锁——现有每应用 2s 弹跳冷却、每 hwnd 3.2s 提醒冷却、托盘点击后抑制窗已覆盖大部分重复；如需更严格可后续再补。
+- **影响面**：QQ 改动只影响 QQ/TIM 的标题未读解析；门控只影响开机 / Explorer 重启时「隐藏桌面图标」路径，普通使用与「恢复显示」不变。
+- **涉及文件**：`src/ui/NotificationLayout.h`、`src/dock/DockWindow.cpp`、`src/shell/SystemControl.h`、`src/shell/SystemControl.cpp`、`tests/LayoutTests.cpp`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed（新增 `IsQqOrTimMessagingKey` 与「QQ 群(8)=0 / 微信(12)=12」解析用例）；`dist\MacDock.exe` 拷贝因主程序正在运行占用而跳过，构建产物在 `build/Release/`。真机需验：① 开启「隐藏桌面图标」+开机自启，冷启动无黑屏、桌面右键正常；② QQ 群聊窗口不再出现把群人数当未读的假角标。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。

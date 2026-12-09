@@ -981,6 +981,14 @@ void TestV342WeChatFreezeLaunchpadAndIosBadge() {
     CHECK(notif_layout::ExtractUnreadCountFromText(L"您有 8 条未读微信消息", false) == 8);
     CHECK(notif_layout::ExtractUnreadCountFromText(L"项目总结 (1).docx - Word", false) == 0);
 
+    // QQ/TIM 群聊标题尾部 "(N)" 是群成员数，不能当未读；微信等仍按 (N) 未读解析
+    CHECK(notif_layout::IsQqOrTimMessagingKey(L"QQ.exe", L"qq"));
+    CHECK(notif_layout::IsQqOrTimMessagingKey(L"tim.exe", L""));
+    CHECK(!notif_layout::IsQqOrTimMessagingKey(L"weixin.exe", L"wechat"));
+    CHECK(notif_layout::ExtractUnreadCountForMessagingTitle(L"产品交流群(8)", true, true) == 0);
+    CHECK(notif_layout::ExtractUnreadCountForMessagingTitle(L"微信 (12)", true, false) == 12);
+    CHECK(notif_layout::ExtractUnreadCountForMessagingTitle(L"产品交流群(8)", true, false) == 8);
+
     // 5) 严禁激活或强行 ShowWindow 不可见后台窗口 (!IsWindowVisible) 回归验证
     CHECK(!Launcher::ActivateWindow(nullptr));
     HWND hiddenDummy = CreateWindowExW(0, L"STATIC", L"MacDockHiddenTestWnd", WS_POPUP,
