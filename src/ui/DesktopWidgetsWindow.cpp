@@ -1281,7 +1281,7 @@ void DesktopWidgetsWindow::Configure(bool enabled, const std::vector<WidgetConfi
     std::unordered_set<std::wstring> createdStacks;
     for (size_t i = 0; i < widgets.size(); ++i) {
         const auto& wc = widgets[i];
-        if (!wc.enabled) continue;
+        if (!WidgetShownOnDesktop(wc)) continue;  // 关闭或摆放为「面板」的组件不建桌面窗口
         if (wc.type == L"weather") hasWeather = true;
 
         if (wc.stackId.empty()) {
@@ -1289,7 +1289,7 @@ void DesktopWidgetsWindow::Configure(bool enabled, const std::vector<WidgetConfi
         } else if (createdStacks.insert(wc.stackId).second) {
             std::vector<WidgetConfig> stackGroup;
             for (const auto& cand : widgets) {
-                if (cand.enabled && cand.stackId == wc.stackId) {
+                if (WidgetShownOnDesktop(cand) && cand.stackId == wc.stackId) {
                     stackGroup.push_back(cand);
                 }
             }

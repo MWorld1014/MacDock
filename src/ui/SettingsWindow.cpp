@@ -263,6 +263,18 @@ constexpr int kCtrlChoosePinIcon = 468;
 // v4.0.5 借鉴：一键恢复默认设置（仅外观/布局/尺寸/快捷键）与重播 5 步新手引导
 constexpr int kCtrlResetAppearanceDefaults = 477;
 constexpr int kCtrlReplayOnboarding = 478;
+// 组件摆放三态（关闭 / 桌面 / 面板）：按 kWidgetPlaceOrder 的顺序分配 480..491
+constexpr int kCtrlWidgetPlaceBase = 480;
+constexpr const wchar_t* kWidgetPlaceOrder[] = {L"clock", L"weather", L"calendar", L"sysmon",
+                                                L"note",  L"battery", L"music",    L"pomodoro",
+                                                L"ai",    L"docs",    L"clipboard", L"aviation"};
+constexpr int kWidgetPlaceCount = 12;
+int WidgetPlaceIndexFromType(const std::wstring& type) {
+    for (int i = 0; i < kWidgetPlaceCount; ++i) {
+        if (type == kWidgetPlaceOrder[i]) return i;
+    }
+    return -1;
+}
 
 // 「自定义程序坞模块图标」可选的模块（仅这些模块的图标支持自定义图片；
 // 时钟为实时绘制、音乐为胶囊渲染，不使用静态图标）。
@@ -1255,6 +1267,29 @@ void SettingsWindow::BuildLayout() {
         y += rowH;
     };
 
+    // 左侧行标题 + 右侧紧凑分段（用于「关闭 / 桌面 / 面板」三态）
+    auto addRowSegments = [&](int id, const std::wstring& label, const std::wstring& sub,
+                              const std::vector<const wchar_t*>& labels) {
+        pushCardDividerIfNeeded();
+        const float rowH = sub.empty() ? 40.0f : 50.0f;
+        const float segW = 66.0f;
+        const float segTotal = segW * static_cast<float>(labels.size());
+        const float segX = contentX + contentW - rowPad - segTotal;
+        for (size_t i = 0; i < labels.size(); ++i) {
+            ControlItem ci{ControlKind::Segment, id, labels[i], L"", L"", {}, {}, 0, 0, 0,
+                           static_cast<int>(i)};
+            ci.rect = RectF{segX + segW * static_cast<float>(i), y + (rowH - 30.0f) * 0.5f, segW, 30.0f};
+            ci.interactiveRect = ci.rect;
+            if (i == 0) {
+                ci.rowLabel = label;
+                ci.rowSub = sub;
+                ci.rowRect = RectF{contentX + rowPad, y, contentW - rowPad * 2.0f, rowH};
+            }
+            m_controls.push_back(std::move(ci));
+        }
+        y += rowH;
+    };
+
     auto addTextInput = [&](int id, const wchar_t* label, const wchar_t* placeholder, bool secret = false,
                             bool multiline = false) {
         pushCardDividerIfNeeded();
@@ -1891,21 +1926,31 @@ void SettingsWindow::BuildLayout() {
         addToggle(kCtrlWidgetTransparent, L"开启小组件透明显示（无底色纯净悬浮）",
                   L"去除卡片毛玻璃底托与阴影，也可在桌面右键任意单个小组件独立开关透明显示");
         addSlider(kCtrlWidgetOpacity, L"小组件背景浓度", 0.00f, 0.85f, 0.01f);
-        addToggle(kCtrlWidgetClock, L"1. 仿真时钟组件（表盘秒针 + 数字日期）");
-        addToggle(kCtrlWidgetWeather, L"2. 实时天气组件（macOS 原生逐小时预报 + 卡片内搜索切换城市）");
-        addToggle(kCtrlWidgetCalendar, L"3. 月历组件（日历格子与翻月控制）");
-        addToggle(kCtrlWidgetSysmon, L"4. 系统监控组件（CPU / 内存实时占用）");
-        addToggle(kCtrlWidgetNote, L"5. 快捷便签组件（点击直接输入中英文与粘贴）");
-        addToggle(kCtrlWidgetBattery, L"6. 电池健康组件（电量圆环与续航估算）");
-        addToggle(kCtrlWidgetMusic, L"7. 黑胶音乐歌词组件（唱片封面、歌词与切歌）");
-        addToggle(kCtrlWidgetPomodoro, L"8. 番茄钟组件（25:00 专注倒计时 · 结束播放苹果风铃提示音）");
-        addToggle(kCtrlWidgetAi, L"9. AI 用量额度组件（多模型余量一屏掌握）");
-        addToggle(kCtrlWidgetDocs, L"10. 文档映射小组件（实时映射指定文件夹 · 拖拽归档 · 点击打开）",
-                  L"贴合 macOS Sonoma 设计风格，支持滚轮浏览文件夹文档与直接拖入文件归档");
-        addToggle(kCtrlWidgetClipboard, L"11. 全能分类粘贴板小组件（文字 / 链接 / 图片 / 文件 / 视频）",
-                  L"实时监听系统剪贴板并自动分类，支持图片缩略图、置顶收藏、拖入文件与一键原格式回写粘贴");
-        addToggle(kCtrlWidgetAviation, L"12. 航空仪表盘组件（三半圆弧表盘 · 10分钟趋势 · 频率/功耗/温度）",
-                  L"实时监测内存、处理器、独显与集显负载，点击右侧指标或圆点切换视图，自动同步毛玻璃透明度");
+        // 组件摆放三态：关闭 / 桌面 / 面板（二选一）；面板内的组件会在通知下方按顺序显示
+        addRowSegments(kCtrlWidgetPlaceBase + 0, L"1. 仿真时钟组件", L"表盘秒针 + 数字日期",
+                       {L"关闭", L"桌面", L"面板"});
+        addRowSegments(kCtrlWidgetPlaceBase + 1, L"2. 实时天气组件", L"逐小时预报 + 卡片内搜索切换城市",
+                       {L"关闭", L"桌面", L"面板"});
+        addRowSegments(kCtrlWidgetPlaceBase + 2, L"3. 月历组件", L"日历格子与翻月控制",
+                       {L"关闭", L"桌面", L"面板"});
+        addRowSegments(kCtrlWidgetPlaceBase + 3, L"4. 系统监控组件", L"CPU / 内存实时占用",
+                       {L"关闭", L"桌面", L"面板"});
+        addRowSegments(kCtrlWidgetPlaceBase + 4, L"5. 快捷便签组件", L"点击直接输入中英文与粘贴",
+                       {L"关闭", L"桌面", L"面板"});
+        addRowSegments(kCtrlWidgetPlaceBase + 5, L"6. 电池健康组件", L"电量圆环与续航估算",
+                       {L"关闭", L"桌面", L"面板"});
+        addRowSegments(kCtrlWidgetPlaceBase + 6, L"7. 黑胶音乐歌词组件", L"唱片封面、歌词与切歌",
+                       {L"关闭", L"桌面", L"面板"});
+        addRowSegments(kCtrlWidgetPlaceBase + 7, L"8. 番茄钟组件", L"25:00 专注倒计时 · 结束播放苹果风铃提示音",
+                       {L"关闭", L"桌面", L"面板"});
+        addRowSegments(kCtrlWidgetPlaceBase + 8, L"9. AI 用量额度组件", L"多模型余量一屏掌握",
+                       {L"关闭", L"桌面", L"面板"});
+        addRowSegments(kCtrlWidgetPlaceBase + 9, L"10. 文档映射小组件", L"实时映射指定文件夹 · 拖拽归档 · 点击打开",
+                       {L"关闭", L"桌面", L"面板"});
+        addRowSegments(kCtrlWidgetPlaceBase + 10, L"11. 全能分类粘贴板组件", L"文字 / 链接 / 图片 / 文件 / 视频",
+                       {L"关闭", L"桌面", L"面板"});
+        addRowSegments(kCtrlWidgetPlaceBase + 11, L"12. 航空仪表盘组件", L"三半圆弧表盘 · 10 分钟趋势 · 频率/功耗/温度",
+                       {L"关闭", L"桌面", L"面板"});
         y += 4.0f;
         const std::wstring curDocDir =
             m_config.docWidgetFolderPath.empty() ? L"系统默认「文档 (Documents)」目录" : m_config.docWidgetFolderPath;
@@ -2944,6 +2989,86 @@ void SettingsWindow::ToggleWidgetType(const std::wstring& type) {
     }
 }
 
+// 组件摆放三态：0=关闭，1=桌面，2=面板。旧配置缺少 place 字段时视为桌面。
+int SettingsWindow::GetWidgetPlaceIndex(const std::wstring& type) const {
+    for (const auto& w : m_config.widgets) {
+        if (w.type == type) {
+            if (!w.enabled) return 0;
+            return (w.place == L"panel") ? 2 : 1;
+        }
+    }
+    return 0;
+}
+
+void SettingsWindow::SetWidgetPlace(const std::wstring& type, int idx) {
+    idx = std::clamp(idx, 0, 2);
+    bool found = false;
+    for (auto& w : m_config.widgets) {
+        if (w.type != type) continue;
+        found = true;
+        if (idx == 0) {
+            w.enabled = false;
+        } else {
+            w.enabled = true;
+            w.place = (idx == 2) ? L"panel" : L"desktop";
+            if (idx == 1) m_config.desktopWidgetsEnabled = true;
+        }
+        break;
+    }
+    if (!found && idx != 0) {
+        WidgetConfig nw;
+        nw.id = type + L"_1";
+        nw.type = type;
+        nw.place = (idx == 2) ? L"panel" : L"desktop";
+        const auto dim = widget_layout::DimensionsForType(type);
+        float wkW = 1920.0f;
+        float wkH = 1000.0f;
+        if (m_hwnd) {
+            HMONITOR mon = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
+            MONITORINFO mi{sizeof(mi)};
+            if (mon && GetMonitorInfoW(mon, &mi)) {
+                wkW = std::max(640.0f, static_cast<float>(mi.rcWork.right - mi.rcMonitor.left) / m_dpiScale);
+                wkH = std::max(480.0f, static_cast<float>(mi.rcWork.bottom - mi.rcMonitor.top) / m_dpiScale);
+            }
+        }
+        auto overlapsAny = [&](float cx, float cy) -> bool {
+            for (const auto& ex : m_config.widgets) {
+                if (!ex.enabled || ex.place == L"panel") continue;
+                const auto ed = widget_layout::DimensionsForType(ex.type);
+                const bool ovX = (cx < ex.x + ed.width + 12.0f) && (cx + dim.width + 12.0f > ex.x);
+                const bool ovY = (cy < ex.y + ed.height + 12.0f) && (cy + dim.height + 12.0f > ex.y);
+                if (ovX && ovY) return true;
+            }
+            return false;
+        };
+        float chosenX = 36.0f;
+        float chosenY = 56.0f;
+        bool placed = false;
+        for (int col = 0; col < 5 && !placed; ++col) {
+            const float cx = 36.0f + static_cast<float>(col) * (widget_layout::kStandardWidgetWidthDip + 16.0f);
+            if (cx + dim.width + 16.0f > wkW) break;
+            for (float cy = 56.0f; cy + dim.height + 16.0f <= wkH; cy += 48.0f) {
+                if (!overlapsAny(cx, cy)) {
+                    chosenX = cx;
+                    chosenY = cy;
+                    placed = true;
+                    break;
+                }
+            }
+        }
+        if (!placed) {
+            chosenX = 36.0f + static_cast<float>(m_config.widgets.size() % 3) * 296.0f;
+            chosenY = 56.0f + static_cast<float>(m_config.widgets.size() / 3) * 172.0f;
+        }
+        nw.x = chosenX;
+        nw.y = chosenY;
+        nw.enabled = true;
+        m_config.widgets.push_back(std::move(nw));
+        if (idx == 1) m_config.desktopWidgetsEnabled = true;
+    }
+    if (m_callbacks.onConfigChanged) m_callbacks.onConfigChanged(m_config, true);
+}
+
 namespace {
 const wchar_t* MenuBarItemKeyForCtrl(int id) {
     static constexpr struct {
@@ -3242,6 +3367,8 @@ void SettingsWindow::ToggleItem(int id) {
 }
 
 int SettingsWindow::GetSegmentSelected(int id) const {
+    const int wid = id - kCtrlWidgetPlaceBase;
+    if (wid >= 0 && wid < kWidgetPlaceCount) return GetWidgetPlaceIndex(kWidgetPlaceOrder[wid]);
     if (id == kCtrlBugCategory) return std::clamp(m_bugCategoryIdx, 0, 3);
     if (id == kCtrlMenuBarPosition) {
         if (m_config.menuBarPosition == L"left") return 1;
@@ -3415,6 +3542,12 @@ int SettingsWindow::GetSegmentSelected(int id) const {
 }
 
 void SettingsWindow::SelectSegment(int id, int segIndex) {
+    const int wid = id - kCtrlWidgetPlaceBase;
+    if (wid >= 0 && wid < kWidgetPlaceCount) {
+        SetWidgetPlace(kWidgetPlaceOrder[wid], segIndex);
+        RedrawContent();
+        return;
+    }
     if (id == kCtrlBugCategory) {
         m_bugCategoryIdx = std::clamp(segIndex, 0, 3);
         RedrawContent();
@@ -4447,6 +4580,29 @@ void SettingsWindow::RedrawContent() {
                     ctx->FillRoundedRectangle(D2D1::RoundedRect(trk, 8.5f * s, 8.5f * s), btnBg.get());
                     ctx->DrawRoundedRectangle(D2D1::RoundedRect(trk, 8.5f * s, 8.5f * s), cardStrokeB.get(),
                                               0.75f * s);
+                    // 紧凑分段行的左侧标题（组件摆放三态等）
+                    if (!c.rowLabel.empty() && m_labelFmt) {
+                        const float lx = c.rowRect.x + 14.0f;
+                        const float rx = std::max(lx + 40.0f, c.rect.x - 12.0f);
+                        if (!c.rowSub.empty()) {
+                            ctx->DrawTextW(c.rowLabel.c_str(), static_cast<UINT32>(c.rowLabel.size()),
+                                           m_labelFmt.get(),
+                                           D2D1::RectF(lx * s, (c.rowRect.y + 5.0f + yOff) * s, rx * s,
+                                                       (c.rowRect.y + 25.0f + yOff) * s),
+                                           textB.get());
+                            IDWriteTextFormat* subFmt2 = m_subFmt ? m_subFmt.get() : m_labelFmt.get();
+                            ctx->DrawTextW(c.rowSub.c_str(), static_cast<UINT32>(c.rowSub.size()), subFmt2,
+                                           D2D1::RectF(lx * s, (c.rowRect.y + 24.5f + yOff) * s, rx * s,
+                                                       (c.rowRect.y + c.rowRect.h - 3.0f + yOff) * s),
+                                           secB.get());
+                        } else {
+                            ctx->DrawTextW(c.rowLabel.c_str(), static_cast<UINT32>(c.rowLabel.size()),
+                                           m_labelFmt.get(),
+                                           D2D1::RectF(lx * s, (c.rowRect.y + yOff) * s, rx * s,
+                                                       (c.rowRect.y + c.rowRect.h + yOff) * s),
+                                           textB.get());
+                        }
+                    }
                 }
                 const bool sel = (GetSegmentSelected(c.id) == c.segmentIndex);
                 const D2D1_RECT_F sr =

@@ -327,6 +327,19 @@
 
 ---
 
+## 28. 组件摆放三态（关闭 / 桌面 / 面板）+ 设置页紧凑分段
+
+提交：本提交
+
+- **配置**：`WidgetConfig` 新增 `place`（`desktop` | `panel`，默认 `desktop`）。加载时缺失或非法值一律回退 `desktop`，旧配置无损；保存时写出。新增纯函数 `WidgetShownOnDesktop` / `WidgetShownInPanel`（关闭优先于摆放位置），供桌面与面板共用。
+- **桌面侧过滤**：`DesktopWidgetsWindow::Configure` 只在 `WidgetShownOnDesktop` 时创建实例，堆叠组合同样按该条件聚合；选「面板」的组件不再在桌面建窗口。
+- **设置页**：12 个组件行的开关改为「关闭 / 桌面 / 面板」三态分段，行标题与说明在左、分段在右。为此 `ControlItem` 新增 `rowLabel` / `rowSub` / `rowRect`，新增 `addRowSegments` 布局与对应绘制；`SelectSegment` / `GetSegmentSelected` 按 `kCtrlWidgetPlaceBase + kWidgetPlaceOrder 下标` 映射到 `SetWidgetPlace` / `GetWidgetPlaceIndex`。把组件从「关闭」切到桌面/面板时若配置里尚无该组件条目，按现有避让逻辑补建一条。
+- **涉及文件**：`src/app/Config.{h,cpp}`、`src/ui/SettingsWindow.{h,cpp}`、`src/ui/DesktopWidgetsWindow.cpp`、`tests/LayoutTests.cpp`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed（新增 `TestWidgetPlaceConfig`：默认桌面、三态判定、旧配置缺 `place` 回退、保存往返保留 `panel`）。隔离运行实测：把 clock/aviation 设为桌面、calendar/weather 设为面板后，只创建 `MacDockWidget_clock_1`、`MacDockWidget_aviation_1` 两个桌面窗口；设置页三态分段渲染与配置一致。
+- **尚未完成（下一步）**：面板侧还不消费「面板」组件，这一步之后选面板的组件暂时两处都不显示；第三步在通知中心面板内按顺序绘制它们。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。

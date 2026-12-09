@@ -1028,6 +1028,10 @@ DockConfig DockConfig::LoadOrCreateDefault() {
                 if (wc.size != L"small" && wc.size != L"medium" && wc.size != L"large") {
                     wc.size = L"medium";  // 缺失/非法尺寸值统一回退中尺寸，保证旧配置无损迁移
                 }
+                wc.place = ReadStringOr(w, L"place", L"desktop");
+                if (wc.place != L"panel") {
+                    wc.place = L"desktop";  // 旧配置无 place 字段：默认桌面摆放
+                }
                 if (!wc.id.empty()) cfg.widgets.push_back(std::move(wc));
             }
         }
@@ -1509,6 +1513,8 @@ bool DockConfig::Save() const {
             o.Insert(L"stackOrder", JsonValue::CreateNumberValue(w.stackOrder));
         }
         o.Insert(L"size", JsonValue::CreateStringValue(w.size.empty() ? std::wstring(L"medium") : w.size));
+        o.Insert(L"place", JsonValue::CreateStringValue(w.place == L"panel" ? std::wstring(L"panel")
+                                                                             : std::wstring(L"desktop")));
         wArr.Append(o);
     }
     root.Insert(L"widgets", wArr);

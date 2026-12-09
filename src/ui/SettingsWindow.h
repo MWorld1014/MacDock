@@ -146,6 +146,10 @@ private:
         bool secretMask = false;
         bool multiline = false;
         std::wstring payload;
+        // 仅 Segment 组首项使用：在分段左侧绘制行标题（组件摆放三态等紧凑行）
+        std::wstring rowLabel;
+        std::wstring rowSub;
+        RectF rowRect{};
     };
 
     struct InfoLine {
@@ -202,6 +206,9 @@ private:
     void ToggleItem(int id);
     bool IsWidgetTypeActive(const std::wstring& type) const;
     void ToggleWidgetType(const std::wstring& type);
+    // 组件摆放三态：0=关闭，1=桌面，2=面板
+    int GetWidgetPlaceIndex(const std::wstring& type) const;
+    void SetWidgetPlace(const std::wstring& type, int idx);
     int GetSegmentSelected(int id) const;
     void SelectSegment(int id, int segIndex);
     std::wstring FormatSliderValue(int id, float value) const;

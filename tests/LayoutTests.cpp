@@ -5005,6 +5005,59 @@ void TestBatch6OnboardingAndReset() {
     CHECK(cfg.desktopBoxes[0].title == L"我的收纳筐");
 }
 
+void TestWidgetPlaceConfig() {
+    // 1) 默认摆放 = 桌面；关闭优先于摆放位置
+    WidgetConfig w;
+    CHECK(w.place == L"desktop");
+    CHECK(WidgetShownOnDesktop(w));
+    CHECK(!WidgetShownInPanel(w));
+    w.place = L"panel";
+    CHECK(!WidgetShownOnDesktop(w));
+    CHECK(WidgetShownInPanel(w));
+    w.enabled = false;
+    CHECK(!WidgetShownOnDesktop(w));
+    CHECK(!WidgetShownInPanel(w));
+
+    // 2) 旧配置无 place 字段：加载后按桌面处理；保存后写出 place，往返保留 panel
+    const std::wstring freshDir = g_sandboxDir + L"\\widget_place";
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(freshDir), ec);
+    wchar_t oldBuf[32768]{};
+    const DWORD oldLen = GetEnvironmentVariableW(L"MACDOCK_DATA_DIR", oldBuf, ARRAYSIZE(oldBuf));
+    SetEnvironmentVariableW(L"MACDOCK_DATA_DIR", freshDir.c_str());
+    {
+        std::ofstream ofs(std::filesystem::path(freshDir + L"\\config.json"), std::ios::binary | std::ios::trunc);
+        const std::string legacy =
+            "{\"configVersion\":11,\"widgets\":[{\"id\":\"clock_1\",\"type\":\"clock\",\"enabled\":true},"
+            "{\"id\":\"calendar_1\",\"type\":\"calendar\",\"enabled\":true}]}";
+        ofs.write(legacy.data(), static_cast<std::streamsize>(legacy.size()));
+    }
+    {
+        DockConfig loaded = DockConfig::LoadOrCreateDefault();
+        for (auto& wc : loaded.widgets) {
+            if (wc.type == L"clock") CHECK(wc.place == L"desktop");
+            if (wc.type == L"calendar") {
+                CHECK(wc.place == L"desktop");
+                wc.place = L"panel";
+            }
+        }
+        CHECK(loaded.Save());
+        const DockConfig rl = DockConfig::LoadOrCreateDefault();
+        bool clockOk = false, calOk = false;
+        for (const auto& wc : rl.widgets) {
+            if (wc.type == L"clock") clockOk = (wc.place == L"desktop");
+            if (wc.type == L"calendar") calOk = (wc.place == L"panel");
+        }
+        CHECK(clockOk);
+        CHECK(calOk);
+    }
+    if (oldLen > 0 && oldLen < ARRAYSIZE(oldBuf)) {
+        SetEnvironmentVariableW(L"MACDOCK_DATA_DIR", oldBuf);
+    } else {
+        SetEnvironmentVariableW(L"MACDOCK_DATA_DIR", nullptr);
+    }
+}
+
 int main() {
     SandboxGuard sandboxGuard;
     const HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -5064,6 +5117,7 @@ TestWallpaperLumaGridAndAdaptiveText();
     TestBatch3WidgetSizes();
     TestTrayAndDockToggleInteraction();
     TestBatch6OnboardingAndReset();
+    TestWidgetPlaceConfig();
     if (SUCCEEDED(hr)) CoUninitialize();
     std::printf("All LayoutTests passed.\n");
     return 0;

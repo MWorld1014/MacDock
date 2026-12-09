@@ -48,7 +48,16 @@ struct WidgetConfig {
     float marginX = 0.0f;     // 锚点 X 边距（DIP，可正可负）
     float marginY = 0.0f;     // 锚点 Y 边距（DIP，可正可负）
     std::wstring size = L"medium";  // 桌面小组件尺寸规格："small" | "medium" | "large"（批次3 三档尺寸，缺失/非法回退 medium）
+    std::wstring place = L"desktop";  // 摆放位置："desktop" | "panel"（关闭由 enabled=false 表示；旧配置缺失视为桌面）
 };
+
+// 组件摆放判定（关闭/桌面/面板三态）：纯函数，便于单测与各处复用
+inline bool WidgetShownOnDesktop(const WidgetConfig& w) {
+    return w.enabled && w.place != L"panel";
+}
+inline bool WidgetShownInPanel(const WidgetConfig& w) {
+    return w.enabled && w.place == L"panel";
+}
 
 struct DesktopBoxConfig {
     std::wstring id;                   // 唯一标识（如 "box_work", "box_docs"）
