@@ -78,6 +78,9 @@ public:
                    float sizeScale = 1.0f, const std::wstring& barPosition = L"top");
     void SyncTrayPreferences(bool trayCollapsed, const std::vector<std::wstring>& pinnedTrayApps);
     void SyncHiddenSystemItems(const std::vector<std::wstring>& hiddenSystemItems);
+    // 借鉴 4.0.5：同步菜单栏字体/图标颜色模式、自定义色、顶部栏模糊度与描边对比度（即时重绘）
+    void SyncAppearance(const std::wstring& textColorMode, const std::wstring& customTextColor, float blurRadius,
+                        float borderOpacity);
     void EnsureTopmostAboveNormalWindows();
     void SetCenterExclusion(float halfWidthDip);
     void SetOpacity(float opacity);
@@ -222,6 +225,11 @@ private:
     std::wstring m_position = L"top";
     float m_sizeScale = 1.0f;
     float m_barOpacity = 0.16f;
+    // 借鉴 4.0.5：菜单栏字体/图标颜色与顶部栏模糊度、描边对比度
+    std::wstring m_menuBarTextColorMode = L"auto";
+    std::wstring m_menuBarCustomTextColor = L"#1D1D1F";
+    float m_menuBarBlurRadius = 24.0f;
+    float m_menuBarBorderOpacity = 0.55f;
     bool m_effectiveDark = true;
     bool m_hideScrimAndSep = true;
     RgbaColor m_lastAppliedTint{0, 0, 0, 0};

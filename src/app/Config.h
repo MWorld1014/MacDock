@@ -6,6 +6,27 @@
 
 inline constexpr wchar_t kMacDockVersionStr[] = L"4.0.2";
 
+// ---- 菜单栏字体/图标前景色解析（纯函数，便于单测与渲染层复用）----
+// 解析 "#RRGGBB" 或 "RRGGBB" 十六进制颜色到 0..1 的 RGB 分量；非法输入返回 false 且不修改输出。
+bool ParseMenuBarHexColor(const std::wstring& hex, float& r, float& g, float& b);
+
+// 菜单栏前景色解析结果：颜色分量 + 是否为浅色（亮白）文字（决定阴影/描边等副刷方向）。
+struct MenuBarForeground {
+    float r = 0.08f;
+    float g = 0.09f;
+    float b = 0.12f;
+    float a = 0.96f;
+    bool lightText = false;
+};
+
+// 依据 menuBarTextColorMode 解析菜单栏前景色（4.0.5 键名语义）：
+//   auto   → 使用 adaptiveLightText（由壁纸亮度自适应决定，沿用现有逻辑）
+//   dark   → 强制深色字（浅壁纸时）
+//   light  → 强制亮白文字
+//   custom → 解析 customHex 自定义色，非法值回退深色字
+MenuBarForeground ResolveMenuBarForeground(const std::wstring& mode, const std::wstring& customHex,
+                                           bool adaptiveLightText);
+
 struct DockItemConfig {
     std::wstring name;
     std::wstring target;      // .exe / .lnk / shell:AppsFolder\... / 文件夹 / ms-settings: 等
@@ -170,6 +191,11 @@ struct DockConfig {
     bool menuBarReserveTop = true;          // 默认开启：菜单栏常驻时通过 AppBar 预留边缘工作区
     std::wstring menuBarStyle = L"adaptive";// "adaptive" (桌面全透+最大化自动跟色) | "transparent" | "glass"
     float menuBarOpacity = 0.16f;           // 毛玻璃菜单栏透明度浓度（0.00 ~ 0.85，支持 1% 精细无断层调节）
+    // 借鉴 4.0.5：菜单栏字体与图标颜色（4 模式）、顶部栏模糊度与描边对比度
+    std::wstring menuBarTextColorMode = L"auto";     // "auto" | "dark" | "light" | "custom"
+    std::wstring menuBarCustomTextColor = L"#1D1D1F"; // 自定义字体颜色（#RRGGBB）
+    float menuBarBlurRadius = 24.0f;        // 顶部栏背景高斯模糊度（px，0 ~ 40）
+    float menuBarBorderOpacity = 0.55f;     // 顶部栏与胶囊描边对比度（0..1）
     float menuBarScale = 1.0f;              // Finder 栏整体尺寸缩放倍率（0.80 紧凑 ~ 1.45 醒目，默认 1.0 = 28 DIP）
     std::wstring menuBarPosition = L"top";  // "top" | "left" | "right"（支持自由固定在屏幕顶部或左右两侧）
     bool menuBarTrayCollapsed = false;      // 菜单栏后台应用收缩状态

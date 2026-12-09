@@ -1607,6 +1607,8 @@ void DockWindow::ApplySuiteModules(uint32_t mask) {
                             m_monitor, m_dpiScale, m_theme, m_config.menuBarTrayCollapsed, m_config.pinnedTrayApps,
                             m_config.menuBarOpacity, m_config.menuBarAutoHide, m_config.menuBarStyle,
                             m_config.menuBarHiddenItems, m_config.menuBarScale, m_config.menuBarPosition);
+        m_menuBar.SyncAppearance(m_config.menuBarTextColorMode, m_config.menuBarCustomTextColor,
+                                 m_config.menuBarBlurRadius, m_config.menuBarBorderOpacity);
         // 若独立灵动岛位于屏幕顶部居中，向主屏 Finder 栏同步避让半宽，防止窄屏/大缩放下「前往」按钮右侧被灵动岛遮裁！
         // UX-20：不再依赖刚 PostMessage 后的异步窗口位置竞态；若灵动岛已启用且非明确停靠于底栏上方，直接计算避让半宽
         float islandExclDip = 0.0f;
@@ -1810,6 +1812,12 @@ void DockWindow::ApplyLiveConfig(const DockConfig& updated, bool persist) {
                                  (updated.menuBarReserveTop == m_config.menuBarReserveTop) &&
                                  (updated.menuBarPosition == m_config.menuBarPosition) &&
                                  (std::fabs(updated.menuBarScale - m_config.menuBarScale) <= 0.005f);
+    // 借鉴 4.0.5：菜单栏字体/图标颜色、自定义色、模糊度与描边对比度变化（即时刷新，不重建窗口）
+    const bool menuAppearanceChanged =
+        (updated.menuBarTextColorMode != m_config.menuBarTextColorMode) ||
+        (updated.menuBarCustomTextColor != m_config.menuBarCustomTextColor) ||
+        (std::fabs(updated.menuBarBlurRadius - m_config.menuBarBlurRadius) > 0.05f) ||
+        (std::fabs(updated.menuBarBorderOpacity - m_config.menuBarBorderOpacity) > 0.004f);
     uint32_t suiteMask = 0;
     const bool menuBarChanged = (updated.menuBarEnabled != m_config.menuBarEnabled) ||
                                 (updated.menuBarAutoHide != m_config.menuBarAutoHide) ||
@@ -1919,6 +1927,16 @@ void DockWindow::ApplyLiveConfig(const DockConfig& updated, bool persist) {
     }
 
     m_config = updated;
+    if (menuAppearanceChanged && m_config.menuBarEnabled) {
+        m_menuBar.SyncAppearance(m_config.menuBarTextColorMode, m_config.menuBarCustomTextColor,
+                                 m_config.menuBarBlurRadius, m_config.menuBarBorderOpacity);
+        for (auto& sb : m_secondaryMenuBars) {
+            if (sb) {
+                sb->SyncAppearance(m_config.menuBarTextColorMode, m_config.menuBarCustomTextColor,
+                                   m_config.menuBarBlurRadius, m_config.menuBarBorderOpacity);
+            }
+        }
+    }
     if (gameAppsChanged) {
         FullscreenDetector::SetCustomGameExecutables(m_config.gameModeApps);
     }
@@ -5130,6 +5148,8 @@ void DockWindow::SyncMultiMonitorTopology() {
                 m_config.menuBarTrayCollapsed, m_config.pinnedTrayApps, m_config.menuBarOpacity,
                 m_config.menuBarAutoHide, m_config.menuBarStyle, m_config.menuBarHiddenItems,
                 m_config.menuBarScale, m_config.menuBarPosition);
+            m_secondaryMenuBars[i]->SyncAppearance(m_config.menuBarTextColorMode, m_config.menuBarCustomTextColor,
+                                                   m_config.menuBarBlurRadius, m_config.menuBarBorderOpacity);
             m_secondaryMenuBars[i]->SetCenterExclusion(0.0f);
             m_secondaryMenuBars[i]->SetActiveAppName(fgApp);
         }

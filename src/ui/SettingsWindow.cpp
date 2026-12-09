@@ -57,6 +57,8 @@ constexpr int kCtrlLaunchpadBlur = 112;
 constexpr int kCtrlMenuBarScale = 113;
 constexpr int kCtrlGenieDuration = 114;
 constexpr int kCtrlWidgetOpacity = 115;
+constexpr int kCtrlMenuBarBlur = 116;
+constexpr int kCtrlMenuBarBorderOpacity = 117;
 
 // Segments
 constexpr int kCtrlDockPosition = 201;
@@ -86,6 +88,8 @@ constexpr int kCtrlMenuBarPosition = 226;
 constexpr int kCtrlBugCategory = 227;
 constexpr int kCtrlHarmonyMode = 228;
 constexpr int kCtrlNotifQuietPreset = 229;
+constexpr int kCtrlMenuBarTextColorMode = 230;
+constexpr int kCtrlMenuBarCustomColor = 231;
 
 // Toggles
 constexpr int kCtrlSmartHide = 302;
@@ -1467,6 +1471,17 @@ void SettingsWindow::BuildLayout() {
         addSubLabel(L"菜单栏背景材质");
         addSegments(kCtrlMenuBarStyle, {L"智能跟随页面顶色", L"完全透明无底色", L"经典毛玻璃"});
         addSlider(kCtrlMenuBarOpacity, L"毛玻璃背景浓度", 0.00f, 0.85f, 0.01f);
+        addSlider(kCtrlMenuBarBlur, L"顶部栏背景高斯模糊度", 0.00f, 40.0f, 1.0f);
+        addSlider(kCtrlMenuBarBorderOpacity, L"顶部栏与胶囊描边对比度", 0.00f, 1.00f, 0.01f);
+        addSubLabel(L"顶部栏字体与图标颜色（改善浅色壁纸辨识度）");
+        addSegments(kCtrlMenuBarTextColorMode,
+                    {L"智能对比自适应", L"深色字（浅壁纸）", L"亮白文字", L"自定义颜色"});
+        if (m_config.menuBarTextColorMode == L"custom") {
+            addSubLabel(L"自定义字体颜色");
+            addSegments(kCtrlMenuBarCustomColor, {L"深灰", L"纯黑", L"纯白", L"品牌蓝", L"暖橙", L"玫红"});
+            const std::wstring curColor = L"当前颜色：" + m_config.menuBarCustomTextColor;
+            addSubLabel(curColor.c_str());
+        }
         addToggle(kCtrlMenuBarAutoHide, L"菜单栏自动隐藏（鼠标触碰对应屏幕边缘滑出）");
         addToggle(kCtrlDockHideOnMaximized, L"窗口最大化时仅隐藏 Dock 栏，保留 Finder 菜单栏常驻");
         addToggle(kCtrlHideOnMaximized, L"窗口最大化时同时自动隐藏菜单栏与 Dock 栏（默认关闭）");
@@ -2651,6 +2666,8 @@ float SettingsWindow::GetSliderValue(int id) const {
         case kCtrlStageMaxGroups: return static_cast<float>(m_config.stageManagerMaxGroups);
         case kCtrlMenuBarOpacity: return m_config.menuBarOpacity;
         case kCtrlMenuBarScale: return m_config.menuBarScale;
+        case kCtrlMenuBarBlur: return m_config.menuBarBlurRadius;
+        case kCtrlMenuBarBorderOpacity: return m_config.menuBarBorderOpacity;
         case kCtrlGenieDuration: return m_config.genieDurationSec;
         case kCtrlAiWarnPct: return m_config.aiLowQuotaWarnPct;
         case kCtrlLaunchpadOpacity: return m_config.launchpadGlassOpacity;
@@ -2677,6 +2694,10 @@ void SettingsWindow::SetSliderValue(int id, float value, bool persist) {
             }
             break;
         case kCtrlMenuBarScale: m_config.menuBarScale = mathx::Clamp(value, 0.80f, 1.45f); break;
+        case kCtrlMenuBarBlur: m_config.menuBarBlurRadius = mathx::Clamp(value, 0.0f, 40.0f); break;
+        case kCtrlMenuBarBorderOpacity:
+            m_config.menuBarBorderOpacity = mathx::Clamp(value, 0.0f, 1.0f);
+            break;
         case kCtrlGenieDuration: m_config.genieDurationSec = mathx::Clamp(value, 0.20f, 1.20f); break;
         case kCtrlAiWarnPct: m_config.aiLowQuotaWarnPct = value; break;
         case kCtrlLaunchpadOpacity:
@@ -2705,6 +2726,7 @@ std::wstring SettingsWindow::FormatSliderValue(int id, float value) const {
         case kCtrlCornerRadius:
         case kCtrlBlurRadius:
         case kCtrlLaunchpadBlur:
+        case kCtrlMenuBarBlur:
             swprintf_s(buf, L"%.0f px", value);
             break;
         case kCtrlMagnification:
@@ -2715,6 +2737,7 @@ std::wstring SettingsWindow::FormatSliderValue(int id, float value) const {
             break;
         case kCtrlGlassOpacity:
         case kCtrlMenuBarOpacity:
+        case kCtrlMenuBarBorderOpacity:
         case kCtrlLaunchpadOpacity:
         case kCtrlWidgetOpacity:
             swprintf_s(buf, L"%.0f%%", value * 100.0f);
@@ -3339,6 +3362,20 @@ int SettingsWindow::GetSegmentSelected(int id) const {
         if (m_config.notificationQuietStartMin == 0 && m_config.notificationQuietEndMin == 7 * 60) return 3;
         return -1;
     }
+    if (id == kCtrlMenuBarTextColorMode) {
+        if (m_config.menuBarTextColorMode == L"dark") return 1;
+        if (m_config.menuBarTextColorMode == L"light") return 2;
+        if (m_config.menuBarTextColorMode == L"custom") return 3;
+        return 0;
+    }
+    if (id == kCtrlMenuBarCustomColor) {
+        static const wchar_t* kCustomHex[] = {L"#1D1D1F", L"#000000", L"#FFFFFF",
+                                              L"#0A84FF", L"#FF9F0A", L"#FF375F"};
+        for (int i = 0; i < 6; ++i) {
+            if (m_config.menuBarCustomTextColor == kCustomHex[i]) return i;
+        }
+        return -1;
+    }
     return 0;
 }
 
@@ -3462,6 +3499,16 @@ void SettingsWindow::SelectSegment(int id, int segIndex) {
     } else if (id == kCtrlMenuBarStyle) {
         static const wchar_t* kMs[] = {L"adaptive", L"transparent", L"glass"};
         m_config.menuBarStyle = kMs[std::clamp(segIndex, 0, 2)];
+    } else if (id == kCtrlMenuBarTextColorMode) {
+        static const wchar_t* kModes[] = {L"auto", L"dark", L"light", L"custom"};
+        m_config.menuBarTextColorMode = kModes[std::clamp(segIndex, 0, 3)];
+        // 切到 custom 显示「自定义字体颜色」控件、离开时隐藏，需重建布局
+        BuildLayout();
+    } else if (id == kCtrlMenuBarCustomColor) {
+        static const wchar_t* kCustomHex[] = {L"#1D1D1F", L"#000000", L"#FFFFFF",
+                                              L"#0A84FF", L"#FF9F0A", L"#FF375F"};
+        m_config.menuBarCustomTextColor = kCustomHex[std::clamp(segIndex, 0, 5)];
+        BuildLayout();
     } else if (id == kCtrlPhoneMirrorTab) {
         m_config.phoneMirrorTab = (segIndex == 1) ? L"android" : (segIndex == 2 ? L"harmony" : L"iphone");
     } else if (id == kCtrlAndroidMode) {

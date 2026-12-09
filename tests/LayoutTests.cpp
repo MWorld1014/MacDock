@@ -4710,6 +4710,119 @@ void TestWallpaperLumaGridAndAdaptiveText() {
     CHECK(SampleRect(g, 0.25f, 0.25f, 0.75f, 0.75f, r, gg, b, &lum));
 }
 
+// 借鉴 4.0.5：菜单栏外观 4 键（字色/模糊/描边）的默认值、十六进制解析与四模式映射
+void TestMenuBarAppearanceKeys() {
+    // 1) 结构默认值（= 缺失键时的回退值）
+    {
+        DockConfig def;
+        CHECK(def.menuBarTextColorMode == L"auto");
+        CHECK(def.menuBarCustomTextColor == L"#1D1D1F");
+        CHECK(Near(def.menuBarBlurRadius, 24.0f));
+        CHECK(Near(def.menuBarBorderOpacity, 0.55f));
+    }
+
+    // 1b) 真实「旧配置缺键」加载：在独立数据目录写入只含 configVersion 的最小 JSON，4 键应落默认
+    {
+        const std::wstring freshDir = g_sandboxDir + L"\\mb_appearance_fresh";
+        std::error_code ec;
+        std::filesystem::create_directories(std::filesystem::path(freshDir), ec);
+        wchar_t oldBuf[32768]{};
+        const DWORD oldLen = GetEnvironmentVariableW(L"MACDOCK_DATA_DIR", oldBuf, ARRAYSIZE(oldBuf));
+        SetEnvironmentVariableW(L"MACDOCK_DATA_DIR", freshDir.c_str());
+        {
+            std::ofstream ofs(std::filesystem::path(freshDir + L"\\config.json"),
+                              std::ios::binary | std::ios::trunc);
+            const std::string minimal = "{\"configVersion\":11}";
+            ofs.write(minimal.data(), static_cast<std::streamsize>(minimal.size()));
+        }
+        const DockConfig loaded = DockConfig::LoadOrCreateDefault();
+        CHECK(loaded.menuBarTextColorMode == L"auto");
+        CHECK(loaded.menuBarCustomTextColor == L"#1D1D1F");
+        CHECK(Near(loaded.menuBarBlurRadius, 24.0f));
+        CHECK(Near(loaded.menuBarBorderOpacity, 0.55f));
+
+        // 保存后往返一致
+        DockConfig w;
+        w.menuBarTextColorMode = L"custom";
+        w.menuBarCustomTextColor = L"#FF375F";
+        w.menuBarBlurRadius = 32.0f;
+        w.menuBarBorderOpacity = 0.8f;
+        CHECK(w.Save());
+        const DockConfig rl = DockConfig::LoadOrCreateDefault();
+        CHECK(rl.menuBarTextColorMode == L"custom");
+        CHECK(rl.menuBarCustomTextColor == L"#FF375F");
+        CHECK(Near(rl.menuBarBlurRadius, 32.0f));
+        CHECK(Near(rl.menuBarBorderOpacity, 0.8f));
+
+        if (oldLen > 0 && oldLen < ARRAYSIZE(oldBuf)) {
+            SetEnvironmentVariableW(L"MACDOCK_DATA_DIR", oldBuf);
+        } else {
+            SetEnvironmentVariableW(L"MACDOCK_DATA_DIR", nullptr);
+        }
+    }
+
+    // 2) 十六进制颜色解析（含 # / 不含 # / 非法回退）
+    {
+        float r = -1.0f, g = -1.0f, b = -1.0f;
+        CHECK(ParseMenuBarHexColor(L"#1D1D1F", r, g, b));
+        CHECK(Near(r, 0x1D / 255.0f));
+        CHECK(Near(g, 0x1D / 255.0f));
+        CHECK(Near(b, 0x1F / 255.0f));
+        CHECK(ParseMenuBarHexColor(L"FF9F0A", r, g, b));
+        CHECK(Near(r, 1.0f));
+        CHECK(Near(g, 0x9F / 255.0f));
+        CHECK(Near(b, 0x0A / 255.0f));
+        // 非法输入：长度错误、含非法字符、空串，均应返回 false 且不改动输出
+        const float guard = 0.4242f;
+        r = guard;
+        g = guard;
+        b = guard;
+        CHECK(!ParseMenuBarHexColor(L"#XYZXYZ", r, g, b));
+        CHECK(!ParseMenuBarHexColor(L"#12345", r, g, b));
+        CHECK(!ParseMenuBarHexColor(L"", r, g, b));
+        CHECK(Near(r, guard));
+        CHECK(Near(g, guard));
+        CHECK(Near(b, guard));
+    }
+
+    // 3) 四模式解析/映射：auto 走自适应；dark/light 强制色；custom 用自定义色（非法回退深色字）
+    {
+        // auto：跟随 adaptiveLightText
+        const auto aLight = ResolveMenuBarForeground(L"auto", L"#1D1D1F", true);
+        CHECK(aLight.lightText);
+        CHECK(Near(aLight.r, 0.98f));
+        CHECK(Near(aLight.g, 0.99f));
+        CHECK(Near(aLight.b, 1.0f));
+        const auto aDark = ResolveMenuBarForeground(L"auto", L"#1D1D1F", false);
+        CHECK(!aDark.lightText);
+        CHECK(Near(aDark.r, 0.08f));
+        CHECK(Near(aDark.g, 0.09f));
+        CHECK(Near(aDark.b, 0.12f));
+        // dark：无论自适应如何，强制深色字
+        const auto d = ResolveMenuBarForeground(L"dark", L"#FFFFFF", true);
+        CHECK(!d.lightText);
+        CHECK(Near(d.r, 0.08f));
+        // light：无论自适应如何，强制亮白文字
+        const auto l = ResolveMenuBarForeground(L"light", L"#000000", false);
+        CHECK(l.lightText);
+        CHECK(Near(l.r, 0.98f));
+        // custom：使用自定义色（玫红 #FF375F，亮度 <0.6 → 深色副刷）
+        const auto c = ResolveMenuBarForeground(L"custom", L"#FF375F", false);
+        CHECK(Near(c.r, 1.0f));
+        CHECK(Near(c.g, 0x37 / 255.0f));
+        CHECK(Near(c.b, 0x5F / 255.0f));
+        CHECK(!c.lightText);
+        // custom：浅色自定义色 → 浅色文字
+        const auto cw = ResolveMenuBarForeground(L"custom", L"#FFFFFF", false);
+        CHECK(cw.lightText);
+        CHECK(Near(cw.r, 1.0f));
+        // custom：非法值回退深色字
+        const auto bad = ResolveMenuBarForeground(L"custom", L"#ZZZ", true);
+        CHECK(!bad.lightText);
+        CHECK(Near(bad.r, 0.08f));
+    }
+}
+
 int main() {
     SandboxGuard sandboxGuard;
     const HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -4765,6 +4878,7 @@ int main() {
     TestSolarWallpaperFramePicking();
     TestStartMenuSettingsShortcutLogic();
     TestWallpaperLumaGridAndAdaptiveText();
+    TestMenuBarAppearanceKeys();
     if (SUCCEEDED(hr)) CoUninitialize();
     std::printf("All LayoutTests passed.\n");
     return 0;

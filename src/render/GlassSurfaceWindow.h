@@ -24,6 +24,8 @@ public:
     void ConfigureMenuBar(int widthPx, int heightPx, float dpiScale, const Theme& theme,
                           float barOpacity = 0.16f);
     void SetMenuBarBackdropState(bool enableBlur, RgbaColor tint, float barOpacity = -1.0f);
+    // 设置菜单栏背景高斯模糊半径（px，DIP 基准，内部按 DPI 换算）。默认 24 -> 与既有按透明度推导的观感一致。
+    void SetMenuBarBlurRadius(float blurRadiusPx);
     void ReapplyWindowBlurAccent();
 
     void ApplyTheme(const Theme& theme, float tintAlphaOverride = -1.0f);
@@ -89,6 +91,8 @@ private:
     Theme m_theme{};
     float m_dpiScale = 1.0f;
     float m_blurSigmaDip = 22.0f;
+    // 菜单栏背景高斯模糊半径（px，DIP 基准）；<0 表示沿用旧版按透明度推导 sigma。
+    float m_menuBarBlurRadiusPx = -1.0f;
     float m_cornerRadiusDip = 12.0f;
     float m_tintAlphaOverride = -1.0f;
     float m_shadowPadPx = 0.0f;

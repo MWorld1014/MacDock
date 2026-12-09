@@ -27,8 +27,7 @@ std::wstring ProtectSecretForSave(const std::wstring& plain, const std::wstring&
     return DockConfig::ProtectSecret(plain, false);
 }
 
-std::wstring ReadStringOr(const JsonObject& obj, std::wstring_view key, const std::wstring& def) {
-    if (!obj.HasKey(key)) return def;
+std::wstring ReadStringOr(const JsonObject& obj, std::wstring_view key, const std::wstring& def) {    if (!obj.HasKey(key)) return def;
     const auto val = obj.Lookup(key);
     if (val.ValueType() == winrt::Windows::Data::Json::JsonValueType::String) {
         return std::wstring(val.GetString());
@@ -150,6 +149,70 @@ void SnapshotConfigBeforeReset() {
 }
 
 }  // namespace
+
+// ---- 菜单栏字体/图标前景色解析（纯函数，供渲染层与单测复用）----
+bool ParseMenuBarHexColor(const std::wstring& hex, float& r, float& g, float& b) {
+    std::wstring s = hex;
+    if (!s.empty() && s[0] == L'#') s.erase(0, 1);
+    if (s.size() != 6) return false;
+    auto hexVal = [](wchar_t c) -> int {
+        if (c >= L'0' && c <= L'9') return c - L'0';
+        if (c >= L'a' && c <= L'f') return c - L'a' + 10;
+        if (c >= L'A' && c <= L'F') return c - L'A' + 10;
+        return -1;
+    };
+    int v[6]{};
+    for (int i = 0; i < 6; ++i) {
+        v[i] = hexVal(s[static_cast<size_t>(i)]);
+        if (v[i] < 0) return false;
+    }
+    r = static_cast<float>(v[0] * 16 + v[1]) / 255.0f;
+    g = static_cast<float>(v[2] * 16 + v[3]) / 255.0f;
+    b = static_cast<float>(v[4] * 16 + v[5]) / 255.0f;
+    return true;
+}
+
+MenuBarForeground ResolveMenuBarForeground(const std::wstring& mode, const std::wstring& customHex,
+                                           bool adaptiveLightText) {
+    MenuBarForeground out;
+    auto setDarkText = [&out]() {
+        out.r = 0.08f;
+        out.g = 0.09f;
+        out.b = 0.12f;
+        out.a = 0.96f;
+        out.lightText = false;
+    };
+    auto setLightText = [&out]() {
+        out.r = 0.98f;
+        out.g = 0.99f;
+        out.b = 1.0f;
+        out.a = 0.98f;
+        out.lightText = true;
+    };
+    if (mode == L"dark") {
+        setDarkText();
+    } else if (mode == L"light") {
+        setLightText();
+    } else if (mode == L"custom") {
+        float cr = 0.0f, cg = 0.0f, cb = 0.0f;
+        if (ParseMenuBarHexColor(customHex, cr, cg, cb)) {
+            out.r = cr;
+            out.g = cg;
+            out.b = cb;
+            out.a = 0.98f;
+            out.lightText = (0.299f * cr + 0.587f * cg + 0.114f * cb) > 0.6f;
+        } else {
+            setDarkText();
+        }
+    } else {  // auto
+        if (adaptiveLightText) {
+            setLightText();
+        } else {
+            setDarkText();
+        }
+    }
+    return out;
+}
 
 // 使用当前 Windows 用户 DPAPI 加密敏感凭据（API Key / 邮箱授权码），杜绝 config.json 明文落盘（BUG-P0-15）
 std::wstring DockConfig::ProtectSecret(const std::wstring& plain, bool preserveExistingDpapi) {
@@ -648,6 +711,14 @@ DockConfig DockConfig::LoadOrCreateDefault() {
         cfg.menuBarStyle = L"adaptive";
     }
     cfg.menuBarOpacity = ReadFloatOr(root, L"menuBarOpacity", 0.16f, 0.00f, 0.85f);
+    cfg.menuBarTextColorMode = ReadStringOr(root, L"menuBarTextColorMode", L"auto");
+    if (cfg.menuBarTextColorMode != L"auto" && cfg.menuBarTextColorMode != L"dark" &&
+        cfg.menuBarTextColorMode != L"light" && cfg.menuBarTextColorMode != L"custom") {
+        cfg.menuBarTextColorMode = L"auto";
+    }
+    cfg.menuBarCustomTextColor = ReadStringOr(root, L"menuBarCustomTextColor", L"#1D1D1F");
+    cfg.menuBarBlurRadius = ReadFloatOr(root, L"menuBarBlurRadius", 24.0f, 0.0f, 40.0f);
+    cfg.menuBarBorderOpacity = ReadFloatOr(root, L"menuBarBorderOpacity", 0.55f, 0.0f, 1.0f);
     cfg.menuBarScale = ReadFloatOr(root, L"menuBarScale", 1.0f, 0.80f, 1.45f);
     cfg.menuBarPosition = ReadStringOr(root, L"menuBarPosition", L"top");
     if (cfg.menuBarPosition != L"top" && cfg.menuBarPosition != L"left" && cfg.menuBarPosition != L"right") {
@@ -1212,6 +1283,10 @@ bool DockConfig::Save() const {
     root.Insert(L"menuBarReserveTop", JsonValue::CreateBooleanValue(menuBarReserveTop));
     root.Insert(L"menuBarStyle", JsonValue::CreateStringValue(menuBarStyle));
     root.Insert(L"menuBarOpacity", JsonValue::CreateNumberValue(menuBarOpacity));
+    root.Insert(L"menuBarTextColorMode", JsonValue::CreateStringValue(menuBarTextColorMode));
+    root.Insert(L"menuBarCustomTextColor", JsonValue::CreateStringValue(menuBarCustomTextColor));
+    root.Insert(L"menuBarBlurRadius", JsonValue::CreateNumberValue(menuBarBlurRadius));
+    root.Insert(L"menuBarBorderOpacity", JsonValue::CreateNumberValue(menuBarBorderOpacity));
     root.Insert(L"menuBarScale", JsonValue::CreateNumberValue(menuBarScale));
     root.Insert(L"menuBarPosition", JsonValue::CreateStringValue(menuBarPosition));
     root.Insert(L"menuBarTrayCollapsed", JsonValue::CreateBooleanValue(menuBarTrayCollapsed));

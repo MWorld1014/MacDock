@@ -541,6 +541,28 @@ void MenuBarWindow::SetBarStyle(const std::wstring& barStyle) {
     RefreshAdaptiveColor(true);
 }
 
+void MenuBarWindow::SyncAppearance(const std::wstring& textColorMode, const std::wstring& customTextColor,
+                                   float blurRadius, float borderOpacity) {
+    const std::wstring normMode = (textColorMode == L"dark" || textColorMode == L"light" ||
+                                   textColorMode == L"custom")
+                                      ? textColorMode
+                                      : L"auto";
+    const float nextBlur = mathx::Clamp(blurRadius, 0.0f, 40.0f);
+    const float nextBorder = mathx::Clamp(borderOpacity, 0.0f, 1.0f);
+    const bool changed = (m_menuBarTextColorMode != normMode) ||
+                         (m_menuBarCustomTextColor != customTextColor) ||
+                         (std::fabs(m_menuBarBlurRadius - nextBlur) > 0.001f) ||
+                         (std::fabs(m_menuBarBorderOpacity - nextBorder) > 0.001f);
+    m_menuBarTextColorMode = normMode;
+    m_menuBarCustomTextColor = customTextColor;
+    m_menuBarBlurRadius = nextBlur;
+    m_menuBarBorderOpacity = nextBorder;
+    if (!m_enabled || !m_hwnd) return;
+    // 始终下发模糊半径给玻璃层（内部按值去重），确保首次配置/副栏也能生效。
+    m_glass.SetMenuBarBlurRadius(nextBlur);
+    if (changed) RefreshAdaptiveColor(true);
+}
+
 void MenuBarWindow::SyncHiddenSystemItems(const std::vector<std::wstring>& hiddenSystemItems) {
     std::unordered_set<std::wstring> next;
     for (const auto& k : hiddenSystemItems) {
@@ -1450,14 +1472,15 @@ void MenuBarWindow::Redraw() {
 
     m_glass.DrawForeground([&](ID2D1DeviceContext* ctx) {
         ctx->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-        const bool darkFg = m_effectiveDark;
+        // 字体/图标前景色：auto 沿用壁纸亮度自适应（m_effectiveDark），dark/light/custom 走强制色。
+        // darkFg 语义 = “浅色（亮白）文字”，继续驱动阴影/描边/悬停等副刷方向，保持整体光学一致。
+        const MenuBarForeground mf =
+            ResolveMenuBarForeground(m_menuBarTextColorMode, m_menuBarCustomTextColor, m_effectiveDark);
+        const bool darkFg = mf.lightText;
 
         winrt::com_ptr<ID2D1SolidColorBrush> textB, textShadowB, dimB, hoverB, sepB, accentB, greenB, redB,
             amberB, ringB, batNumDarkB, batNumLightB;
-        ctx->CreateSolidColorBrush(
-            darkFg ? D2D1::ColorF(0.98f, 0.99f, 1.0f, 0.98f)
-                   : D2D1::ColorF(0.08f, 0.09f, 0.12f, 0.96f),
-            textB.put());
+        ctx->CreateSolidColorBrush(D2D1::ColorF(mf.r, mf.g, mf.b, mf.a), textB.put());
         ctx->CreateSolidColorBrush(
             darkFg ? D2D1::ColorF(0.0f, 0.0f, 0.0f, m_hideScrimAndSep ? 0.62f : 0.42f)
                    : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.42f),
@@ -1467,8 +1490,11 @@ void MenuBarWindow::Redraw() {
         ctx->CreateSolidColorBrush(
             darkFg ? D2D1::ColorF(1, 1, 1, 0.18f) : D2D1::ColorF(0, 0, 0, 0.09f), hoverB.put());
 
-        const float sepAlpha = darkFg ? std::min(0.16f, m_barOpacity * 0.45f)
-                                      : std::min(0.08f, m_barOpacity * 0.28f);
+        // 描边/底边线对比度：以 4.0.5 默认 55% 为基准线性缩放，默认值下与既有观感一致（0% 隐藏，100% 约 1.8 倍）。
+        const float borderScale = mathx::Clamp(m_menuBarBorderOpacity / 0.55f, 0.0f, 2.0f);
+        const float sepAlpha = (darkFg ? std::min(0.16f, m_barOpacity * 0.45f)
+                                       : std::min(0.08f, m_barOpacity * 0.28f)) *
+                               borderScale;
         ctx->CreateSolidColorBrush(
             darkFg ? D2D1::ColorF(1, 1, 1, sepAlpha) : D2D1::ColorF(0, 0, 0, sepAlpha), sepB.put());
         ctx->CreateSolidColorBrush(D2D1::ColorF(10 / 255.0f, 132 / 255.0f, 1.0f, 0.95f), accentB.put());
@@ -1542,7 +1568,7 @@ void MenuBarWindow::Redraw() {
             if (static_cast<int>(i) == m_hoverIndex && it.id != BarItemId::BgCollapse) {
                 LiquidGlass::DrawGlassPill(
                     ctx, D2D1::RectF(x0 + 1.0f * d, y0 + 2.5f * d, x1 - 1.0f * d, y1 - 2.5f * d), 6.5f * d, true,
-                    false, D2D1::ColorF(0, 0, 0, 0), darkFg, d);
+                    false, D2D1::ColorF(0, 0, 0, 0), darkFg, d, borderScale);
             }
 
             switch (it.id) {
@@ -1695,7 +1721,7 @@ void MenuBarWindow::Redraw() {
                     const D2D1_RECT_F pillRc =
                         D2D1::RectF(x0 + 1.5f * d, y0 + 3.0f * d, x1 - 1.5f * d, y1 - 3.0f * d);
                     LiquidGlass::DrawGlassPill(ctx, pillRc, 6.0f * d, static_cast<int>(i) == m_hoverIndex,
-                                               false, D2D1::ColorF(0, 0, 0, 0), darkFg, d);
+                                               false, D2D1::ColorF(0, 0, 0, 0), darkFg, d, borderScale);
                     const float chv = 3.2f * s;
                     if (vertical) {
                         const float dir = m_trayCollapsed ? -1.0f : 1.0f;

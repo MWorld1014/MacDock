@@ -217,6 +217,19 @@
 - **涉及文件**：`src/dock/DockWindow.cpp`、`src/dock/SecondaryDockWindow.cpp`。
 - **验证**：Release 编译通过，LayoutTests 1/1 Passed；普通 Dock 行为复现无回归（1443 悬停 → 1483 空闲，带 noInput）。截图场景需真机用 Win+Shift+S 及第三方截图工具在遮罩中点 Dock 区域各验一次。
 
+## 22. 借鉴 4.0.5：菜单栏外观 4 键（字色/模糊/描边）+ 设置控件
+
+提交：本提交
+
+- **依据**：4.0.5 仅有安装包无源码，键名/默认值取自二进制宽字符串与隔离运行抓到的默认 `config.json`（`menuBarTextColorMode=auto`、`menuBarCustomTextColor=#1D1D1F`、`menuBarBlurRadius=24`、`menuBarBorderOpacity=0.55`），控件形态参照「菜单栏与通知」设置页截图。沿用 4.0.5 真实键名，便于日后源码对齐。
+- **配置（Config）**：新增 `menuBarTextColorMode`（`auto`/`dark`/`light`/`custom`，非法值回退 `auto`）、`menuBarCustomTextColor`（`#RRGGBB`，默认 `#1D1D1F`）、`menuBarBlurRadius`（0~40，默认 24）、`menuBarBorderOpacity`（0~1，默认 0.55）。加载时缺失键落上述默认值（兼容旧配置），保存时写出。新增两个纯函数 `ParseMenuBarHexColor` / `ResolveMenuBarForeground`（`#RRGGBB` 解析含非法回退；四模式到前景色映射），置于 `Config.h/.cpp` 便于单测。
+- **渲染（MenuBarWindow）**：新增 `SyncAppearance(...)`；`Redraw` 用解析出的前景色生成主文字/图标笔刷——`auto` 沿用 `m_effectiveDark` 自适应，`dark` 强制深色字、`light` 强制亮白、`custom` 用自定义色（非法回退深色）；副栏同用该逻辑。描边/底边线 alpha 以 4.0.5 默认 55% 为基准线性缩放（0% 隐藏、100% 约 1.8 倍，默认观感不变）。**模糊半径与胶囊描边已接入**：`SyncAppearance` 将模糊半径下发 `GlassSurfaceWindow::SetMenuBarBlurRadius`，`SetMenuBarBackdropState` 的 sigma 由 `menuBarBlurRadius`（24px=基准）调制（按 DPI 换算，默认 24 观感与现状一致、0 近无模糊）；hover/托盘收缩胶囊的折射描边 `LiquidGlass::DrawGlassPill` 新增可选 `rimScale` 参数，MenuBarWindow 按 `menuBarBorderOpacity` 系数传入（0% 描边不可见、55% 与现状一致），其它调用点默认 1.0 不受影响。
+- **下发（DockWindow）**：主菜单栏与副菜单栏 `Configure` 后同步 `SyncAppearance`；`ApplyLiveConfig` 增加 4 值变化检测 `menuAppearanceChanged`，设置页改动即时生效（不重建窗口）。
+- **设置页（SettingsWindow「菜单栏与通知」）**：新增「顶部栏背景高斯模糊度」（0–40 px，实时 `xx px`）、「顶部栏与胶囊描边对比度」（0–100%，实时 `xx%`）两条滑杆；「顶部栏字体与图标颜色（改善浅色壁纸辨识度）」四段（智能对比自适应 / 深色字（浅壁纸）/ 亮白文字 / 自定义颜色）；选中「自定义颜色」时展开「自定义字体颜色」预设色板（深灰/纯黑/纯白/品牌蓝/暖橙/玫红，6 色块）并显示当前 `#RRGGBB`，复用现有分段控件模式，不引入新依赖。
+- **涉及文件**：`src/app/Config.{h,cpp}`、`src/ui/MenuBarWindow.{h,cpp}`、`src/render/GlassSurfaceWindow.{h,cpp}`、`src/render/LiquidGlass.h`、`src/dock/DockWindow.cpp`、`src/ui/SettingsWindow.cpp`、`tests/LayoutTests.cpp`。
+- **验证**：`powershell -File .\build.ps1 -Config Release` 编译通过；`ctest`（LayoutTests）1/1 Passed。新增 `TestMenuBarAppearanceKeys` 覆盖：①旧配置缺键加载 4 默认值 + 保存往返；②`#RRGGBB` 解析（含/不含 `#`、非法回退不改输出）；③四模式映射（auto 走自适应、dark/light 强制色、custom 解析与非法回退）。
+- **缺口（需真机复核）**：①模糊半径采用「以 24px 为基准调制既有按透明度 sigma」的换算（24＝现状、0≈无模糊），若需严格按绝对 px 线性还需真机校准；②描边对比度换算基准（55%=现状）与字色/模糊/描边的 4.0.5 精确视觉需真机截图对照微调；③设置页自定义色为文字色名分段 + 当前 #RRGGBB 显示（复用现有分段控件、无新依赖），非图形色块。
+
 ---
 
 ## 20. 借鉴 4.0.5：QQ/TIM 群人数不当未读 + 开机隐藏桌面图标就绪门控
