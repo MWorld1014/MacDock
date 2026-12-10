@@ -550,8 +550,8 @@ bool NotificationCenterWindow::HasPanelWidgets() const {
 }
 
 float NotificationCenterWindow::NotifContentHeightDip() const {
-    // 无通知时仍保留一张空态卡，组件紧跟其后
-    if (m_items.empty()) return 184.0f;
+    // 无通知时不再占用空态卡高度，组件直接顶到通知列表起点
+    if (m_items.empty()) return 0.0f;
     return m_notifContentHeightDip;
 }
 
@@ -560,10 +560,13 @@ float NotificationCenterWindow::WidgetsContentHeightDip() const {
     return m_panelWidgetsHeight ? m_panelWidgetsHeight(kPanelW - 28.0f) : 0.0f;
 }
 
-// 组件内容紧接在通知内容之后（间隔 14 DIP），随通知增高整体下移；滚动时与通知共用同一偏移。
+// 组件内容紧接在通知内容之后（间隔 14 DIP，无通知时不留间隔直接顶到顶部）随通知增高整体下移；
+// 滚动时与通知共用同一偏移。
 float NotificationCenterWindow::WidgetsTopDip() const {
     if (!HasPanelWidgets()) return m_panelHDip;
-    return NotifTopDip() + NotifContentHeightDip() + 14.0f - m_scrollSpring.value;
+    const float notifH = NotifContentHeightDip();
+    const float gap = (notifH > 0.5f) ? 14.0f : 0.0f;
+    return NotifTopDip() + notifH + gap - m_scrollSpring.value;
 }
 
 // 小组件区底边贴卡片底边（不留 14 DIP 内边距）：滚动到底时内容一直画到面板底，
@@ -722,11 +725,11 @@ void NotificationCenterWindow::SyncCardSlots(bool snapPositions) {
                          inputs[i].extraBottomDip;
         if (i + 1 < inputs.size()) notifContentH += notif_layout::kCardGapDip;
     }
-    if (m_items.empty()) notifContentH = 184.0f;  // 空态卡占位，组件跟在它下面
     m_notifContentHeightDip = notifContentH;
 
     const float widgetContentH = WidgetsContentHeightDip();
-    const float stackedContentH = notifContentH + (widgetContentH > 0.5f ? 14.0f + widgetContentH : 0.0f);
+    const float notifWidgetGap = (notifContentH > 0.5f && widgetContentH > 0.5f) ? 14.0f : 0.0f;
+    const float stackedContentH = notifContentH + notifWidgetGap + (widgetContentH > 0.5f ? widgetContentH : 0.0f);
     const float viewportH = std::max(1.0f, m_panelHDip - NotifTopDip());
     m_maxScrollDip = std::max(0.0f, stackedContentH - viewportH + 4.0f);
     const float requestedScroll = snapPositions
@@ -803,7 +806,6 @@ void NotificationCenterWindow::RedrawSingleCardSlot(CardVisualSlot& slot) {
     const float wDip = kPanelW - 28.0f;
     const float hDip = slot.cardHeightDip;
     const float wPx = static_cast<float>(slot.surfWPx);
-    const float hPx = static_cast<float>(slot.surfHPx);
 
     IconBitmap appIcon;
     ResolveNotificationIcon(slot.item, appIcon);
@@ -1546,30 +1548,28 @@ void NotificationCenterWindow::Redraw() {
                                    textB.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
                 }
             } else if (m_cardSlots.empty()) {
-                m_maxScrollDip = 0.0f;
-                m_scrollSpring.Snap(0.0f);
-                const float emptyTop = NotifTopDip();
-                const float emptyBot = emptyTop + 184.0f;
-                const D2D1_RECT_F emptyRc =
-                    D2D1::RectF(14.0f * s, emptyTop * s, (kPanelW - 14.0f) * s, emptyBot * s);
-                ctx->FillRoundedRectangle(D2D1::RoundedRect(emptyRc, 14.0f * s, 14.0f * s), cardBg.get());
-                if (m_centerFmt) {
-                    const wchar_t* e1 =
-                        (m_dndEnabled || m_quietHoursActive) ? L"已开启通知免打扰 / 静默时段" : L"暂无未读系统通知";
-                    ctx->DrawTextW(e1, static_cast<UINT32>(wcslen(e1)), m_centerFmt.get(),
-                                   D2D1::RectF(24.0f * s, (emptyTop + 62.0f) * s, (kPanelW - 24.0f) * s,
-                                               (emptyTop + 88.0f) * s),
-                                   textB.get());
-                }
-                if (m_smallFmt) {
-                    const wchar_t* e2 =
-                        (m_dndEnabled || m_quietHoursActive)
-                            ? L"免打扰期间已暂停右上角横幅与图标弹跳提醒"
-                            : L"MacDock 会实时接管并展示 Windows 系统通知";
-                    ctx->DrawTextW(e2, static_cast<UINT32>(wcslen(e2)), m_smallFmt.get(),
-                                   D2D1::RectF(28.0f * s, (emptyTop + 94.0f) * s, (kPanelW - 28.0f) * s,
-                                               (emptyTop + 154.0f) * s),
-                                   subB.get());
+                // 无通知时不画空态占位卡：面板内组件直接顶到列表起点；
+                // 只有面板内也没有组件时，才用两行文字说明当前状态（不占布局高度）。
+                if (!HasPanelWidgets()) {
+                    const float emptyTop = NotifTopDip();
+                    if (m_centerFmt) {
+                        const wchar_t* e1 =
+                            (m_dndEnabled || m_quietHoursActive) ? L"已开启通知免打扰 / 静默时段" : L"暂无未读系统通知";
+                        ctx->DrawTextW(e1, static_cast<UINT32>(wcslen(e1)), m_centerFmt.get(),
+                                       D2D1::RectF(24.0f * s, (emptyTop + 32.0f) * s, (kPanelW - 24.0f) * s,
+                                                   (emptyTop + 58.0f) * s),
+                                       textB.get());
+                    }
+                    if (m_smallFmt) {
+                        const wchar_t* e2 =
+                            (m_dndEnabled || m_quietHoursActive)
+                                ? L"免打扰期间已暂停右上角横幅与图标弹跳提醒"
+                                : L"MacDock 会实时接管并展示 Windows 系统通知";
+                        ctx->DrawTextW(e2, static_cast<UINT32>(wcslen(e2)), m_smallFmt.get(),
+                                       D2D1::RectF(28.0f * s, (emptyTop + 64.0f) * s, (kPanelW - 28.0f) * s,
+                                                   (emptyTop + 124.0f) * s),
+                                       subB.get());
+                    }
                 }
             }
             // 有通知卡片时全部交由独立 GPU 卡片层 m_cardsViewport 渲染，本外壳层 0 卡片重绘！
