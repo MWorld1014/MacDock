@@ -16,6 +16,8 @@ struct CardMeasureInput {
     bool hasBody = false;
     // DirectWrite 实测正文高度（DIP，未裁剪前）；<=0 时表示无正文
     float measuredBodyHeightDip = 0.0f;
+    // 卡片底部额外留出的堆叠装饰高度（同应用通知组收起时露出下层卡片边缘），不计入正文布局
+    float extraBottomDip = 0.0f;
 };
 
 struct CardLayoutBox {
@@ -110,7 +112,9 @@ inline ListLayoutResult ComputeListLayout(const std::vector<CardMeasureInput>& i
     std::vector<float> cardHeights(items.size(), 0.0f);
     for (size_t i = 0; i < items.size(); ++i) {
         bodyHeights[i] = ComputeCardBodyHeightDip(items[i].hasBody, items[i].measuredBodyHeightDip);
-        cardHeights[i] = ComputeCardTotalHeightDip(items[i].hasBody, items[i].measuredBodyHeightDip);
+        cardHeights[i] =
+            ComputeCardTotalHeightDip(items[i].hasBody, items[i].measuredBodyHeightDip) +
+            std::max(0.0f, items[i].extraBottomDip);
         totalH += cardHeights[i];
         if (i + 1 < items.size()) totalH += gapDip;
     }

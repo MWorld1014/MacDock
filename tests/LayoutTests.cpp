@@ -548,6 +548,20 @@ void TestFourReportedBugRegressions() {
         CHECK(layBottom.cards.back().yDip + layBottom.cards.back().hDip <= 626.0f + 5.0f);
     }
 
+    // 2.5) 同应用通知组收起时的堆叠装饰：extraBottomDip 计入卡片高度，但不得侵占卡片间距
+    {
+        std::vector<notif_layout::CardMeasureInput> grouped = {
+            {11, 0, true, 18.0f, 8.0f},  // 组顶卡片：底部额外 8 DIP 露出下层卡片边缘
+            {12, 1, false, 0.0f, 0.0f},
+        };
+        const auto g = notif_layout::ComputeListLayout(grouped, 14.0f, 324.0f, 58.0f, 626.0f, 0.0f);
+        CHECK(g.cards.size() == 2);
+        CHECK(Near(g.cards[0].hDip,
+                   notif_layout::ComputeCardTotalHeightDip(true, 18.0f) + 8.0f));
+        CHECK(g.cards[0].yDip + g.cards[0].hDip + notif_layout::kCardGapDip <=
+              g.cards[1].yDip + 0.01f);
+    }
+
     // 3) 视频3：通过 Dock 关闭应用后图标状态同步 + ms-settings 固定匹配回归
     {
         // 系统设置（ms-settings:）在无 AUMID 时也能通过 SystemSettings.exe / 标题精准匹配，绝不产生关闭即消失的重复图标

@@ -124,6 +124,13 @@ private:
         bool hovered = false;
         bool hoverClose = false;
         bool hoverMute = false;
+        // 同应用通知组（macOS 通知分组）：组顶卡片额外携带组标识、组内条数与展开态；
+        // 收起时只在底部留 extraBottomDip 画下层卡片边缘，展开后逐条平铺。
+        std::wstring groupKey;
+        int groupCount = 1;
+        bool groupTop = false;
+        bool groupExpanded = false;
+        float stackChromeDip = 0.0f;
         bool surfaceDirty = true;
         int surfWPx = 0;
         int surfHPx = 0;
@@ -168,12 +175,21 @@ private:
     void ShowBannerInternal(const SystemNotificationItem& item, HMONITOR monitor, float dpiScale, const Theme& theme);
     void Redraw();
     void RedrawBanner();
-    // 单列面板布局：顶部通知区（NotifTop..NotifBottom）+ 下方面板内小组件区（WidgetsTop..WidgetsBottom）
+    // 单列流式布局（macOS 通知中心）：通知卡片在上，组件紧跟在通知内容之后；
+    // 两者共用同一个滚动偏移，通知多时把组件整体往下推，滚动可越过通知看到组件。
     float NotifTopDip() const { return 58.0f; }
-    float NotifBottomDip() const;
-    float WidgetsTopDip() const;
+    float NotifContentHeightDip() const;
+    float WidgetsTopDip() const;  // 组件区在当前滚动偏移下的屏幕顶边
     float WidgetsBottomDip() const;
+    float WidgetsContentHeightDip() const;
+    // 光标纵坐标（面板 DIP）是否落在组件内容的当前屏幕范围内
+    bool InWidgetRegion(float ly) const;
     bool HasPanelWidgets() const;
+    // 同应用通知分组：组键（优先应用名，其次 AUMID/EXE，兜底为系统通知组）
+    static std::wstring GroupKeyForItem(const SystemNotificationItem& item);
+    // 当前应显示的条目下标（收起组只显示最新一条；展开组显示组内全部，组序/组内序均为到达时间倒序）
+    std::vector<size_t> BuildDisplayItemIndices() const;
+    void ClearNotificationGroup(const std::wstring& groupKey);
 
     HWND m_hwnd = nullptr;
     HWND m_bannerHwnd = nullptr;
@@ -239,13 +255,12 @@ private:
     std::vector<CardVisualSlot> m_cardSlots;
     // 右上角清除按钮：点 × 先展开成「全部清除」，再次点击才真正清除（防误触）
     bool m_clearAllExpanded = false;
+    // 已展开的同应用通知组（组键）；每次打开面板重置为全部收起
+    std::unordered_set<std::wstring> m_expandedGroups;
+    float m_notifContentHeightDip = 0.0f;  // 最近一次布局得到的通知内容总高（含组堆叠装饰）
     Spring m_scrollSpring{0.0f, 0.0f, 0.0f};
     float m_maxScrollDip = 0.0f;
     bool m_scrollingAnim = false;
-    // 面板内小组件区独立滚动弹簧（通知区与组件区各自滚轮滚动，互不影响）
-    Spring m_widgetScrollSpring{0.0f, 0.0f, 0.0f};
-    float m_widgetMaxScrollDip = 0.0f;
-    bool m_widgetScrollingAnim = false;
     PanelWidgetsHeightFn m_panelWidgetsHeight;
     PanelWidgetsDrawFn m_panelWidgetsDraw;
     PanelWidgetsClickFn m_panelWidgetsClick;

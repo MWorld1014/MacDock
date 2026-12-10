@@ -549,22 +549,97 @@ bool NotificationCenterWindow::HasPanelWidgets() const {
     return m_panelWidgetsHeight(kPanelW - 28.0f) > 0.5f;
 }
 
-float NotificationCenterWindow::NotifBottomDip() const {
-    const float top = NotifTopDip();
-    const float bottom = m_panelHDip - 14.0f;
-    if (!HasPanelWidgets()) return bottom;
-    // 有面板组件时，通知区占上部约 45%，其余留给组件区
-    return top + (bottom - top) * 0.45f;
+float NotificationCenterWindow::NotifContentHeightDip() const {
+    // 无通知时仍保留一张空态卡，组件紧跟其后
+    if (m_items.empty()) return 184.0f;
+    return m_notifContentHeightDip;
 }
 
+float NotificationCenterWindow::WidgetsContentHeightDip() const {
+    if (!HasPanelWidgets()) return 0.0f;
+    return m_panelWidgetsHeight ? m_panelWidgetsHeight(kPanelW - 28.0f) : 0.0f;
+}
+
+// 组件内容紧接在通知内容之后（间隔 14 DIP），随通知增高整体下移；滚动时与通知共用同一偏移。
 float NotificationCenterWindow::WidgetsTopDip() const {
-    if (!HasPanelWidgets()) return m_panelHDip - 14.0f;
-    return NotifBottomDip() + 14.0f;
+    if (!HasPanelWidgets()) return m_panelHDip;
+    return NotifTopDip() + NotifContentHeightDip() + 14.0f - m_scrollSpring.value;
 }
 
 // 小组件区底边贴卡片底边（不留 14 DIP 内边距）：滚动到底时内容一直画到面板底，
 // 避免底部出现一条空带（macOS 通知中心的组件列表也是滚到贴底）。
 float NotificationCenterWindow::WidgetsBottomDip() const { return m_panelHDip; }
+
+bool NotificationCenterWindow::InWidgetRegion(float ly) const {
+    if (!HasPanelWidgets()) return false;
+    const float top = WidgetsTopDip();
+    const float bottom = std::min(WidgetsBottomDip(), top + WidgetsContentHeightDip());
+    return ly >= top && ly <= bottom;
+}
+
+std::wstring NotificationCenterWindow::GroupKeyForItem(const SystemNotificationItem& item) {
+    std::wstring raw = !item.appName.empty() ? item.appName
+                                             : (!item.appId.empty() ? item.appId : item.exePath);
+    if (raw.empty()) return L"__system__";
+    std::wstring key;
+    key.reserve(raw.size());
+    for (wchar_t ch : raw) key.push_back(static_cast<wchar_t>(std::towlower(ch)));
+    return key;
+}
+
+std::vector<size_t> NotificationCenterWindow::BuildDisplayItemIndices() const {
+    std::vector<size_t> order;
+    std::unordered_map<std::wstring, std::vector<size_t>> groups;
+    order.reserve(m_items.size());
+    for (size_t i = 0; i < m_items.size(); ++i) {
+        const std::wstring key = GroupKeyForItem(m_items[i]);
+        auto& bucket = groups[key];
+        if (bucket.empty()) order.push_back(i);
+        bucket.push_back(i);
+    }
+
+    std::vector<size_t> display;
+    display.reserve(m_items.size());
+    for (size_t first : order) {
+        const std::wstring key = GroupKeyForItem(m_items[first]);
+        const auto& bucket = groups[key];
+        const bool expanded = bucket.size() > 1 && m_expandedGroups.count(key) > 0;
+        if (expanded) {
+            display.insert(display.end(), bucket.begin(), bucket.end());
+        } else {
+            display.push_back(bucket.front());  // 组内最新一条（m_items 已按到达时间倒序）
+        }
+    }
+    return display;
+}
+
+void NotificationCenterWindow::ClearNotificationGroup(const std::wstring& groupKey) {
+    if (groupKey.empty()) return;
+    std::vector<uint64_t> ids;
+    for (const auto& it : m_items) {
+        if (GroupKeyForItem(it) == groupKey) ids.push_back(it.id);
+    }
+    if (ids.empty()) return;
+    for (auto& sl : m_cardSlots) {
+        if (sl.dismissing) continue;
+        if (sl.groupKey != groupKey) continue;
+        sl.dismissing = true;
+        sl.dismissElapsedSec = 0.0f;
+        sl.dismissDelaySec = 0.0f;
+    }
+    for (uint64_t id : ids) {
+        if (m_feed) m_feed->Dismiss(id);
+    }
+    m_items.erase(std::remove_if(m_items.begin(), m_items.end(),
+                                 [&](const SystemNotificationItem& it) {
+                                     return GroupKeyForItem(it) == groupKey;
+                                 }),
+                  m_items.end());
+    m_expandedGroups.erase(groupKey);
+    SyncCardSlots(false);
+    Redraw();
+    WakeAnimLoop();
+}
 
 void NotificationCenterWindow::SyncCardSlots(bool snapPositions) {
     if (!m_host || !m_cardsViewport) return;
@@ -586,20 +661,35 @@ void NotificationCenterWindow::SyncCardSlots(bool snapPositions) {
     }
     m_cardSlots.clear();
 
-    std::vector<notif_layout::CardMeasureInput> inputs;
-    inputs.reserve(m_items.size());
-    std::vector<CardVisualSlot> nextAlive;
-    nextAlive.reserve(m_items.size());
+    // 同应用分组：组内条数（组序与组内序均沿用 m_items 的到达时间倒序）
+    std::unordered_map<std::wstring, size_t> groupCounts;
+    for (const auto& it : m_items) ++groupCounts[GroupKeyForItem(it)];
+    const std::vector<size_t> display = BuildDisplayItemIndices();
 
-    for (size_t i = 0; i < m_items.size(); ++i) {
-        const auto& it = m_items[i];
+    std::vector<notif_layout::CardMeasureInput> inputs;
+    inputs.reserve(display.size());
+    std::vector<CardVisualSlot> nextAlive;
+    nextAlive.reserve(display.size());
+    std::wstring lastGroupKey;
+
+    for (size_t di = 0; di < display.size(); ++di) {
+        const size_t itemIndex = display[di];
+        const auto& it = m_items[itemIndex];
+        const std::wstring gkey = GroupKeyForItem(it);
+        const int gcount = static_cast<int>(groupCounts[gkey]);
+        const bool gTop = (di == 0 || gkey != lastGroupKey);
+        const bool gExpanded = gcount > 1 && m_expandedGroups.count(gkey) > 0;
+        lastGroupKey = gkey;
+
         CardVisualSlot slot;
         auto found = prevAlive.find(it.id);
         if (found != prevAlive.end()) {
             slot = std::move(found->second);
             const bool contentChanged = (slot.item.title != it.title || slot.item.body != it.body ||
                                          slot.item.timeText != it.timeText || slot.item.appName != it.appName ||
-                                         (!slot.item.preloadedIcon && it.preloadedIcon));
+                                         (!slot.item.preloadedIcon && it.preloadedIcon) ||
+                                         slot.groupKey != gkey || slot.groupCount != gcount ||
+                                         slot.groupTop != gTop || slot.groupExpanded != gExpanded);
             slot.item = it;
             if (contentChanged) {
                 slot.cleanBody = notif_layout::NormalizePreviewBody(it.body, false);
@@ -615,18 +705,41 @@ void NotificationCenterWindow::SyncCardSlots(bool snapPositions) {
                 slot.cleanBody.empty() ? 0.0f : MeasureBodyHeightDip(slot.cleanBody, bodyMaxWDip);
             slot.surfaceDirty = true;
         }
-        inputs.push_back({it.id, i, !slot.cleanBody.empty(), slot.rawMeasuredBodyHeightDip});
+        slot.groupKey = gkey;
+        slot.groupCount = gcount;
+        slot.groupTop = gTop;
+        slot.groupExpanded = gExpanded;
+        slot.stackChromeDip = (gTop && !gExpanded && gcount > 1) ? 8.0f : 0.0f;
+        inputs.push_back({it.id, itemIndex, !slot.cleanBody.empty(), slot.rawMeasuredBodyHeightDip,
+                          slot.stackChromeDip});
         nextAlive.push_back(std::move(slot));
     }
 
-    const auto layout =
-        notif_layout::ComputeListLayout(inputs, 14.0f, cardWDip, NotifTopDip(), NotifBottomDip(),
-                                        m_scrollSpring.target);
-    m_maxScrollDip = layout.maxScrollDip;
+    // 流式布局：通知内容在上，组件紧跟其后共用同一滚动偏移；通知越多，组件被推得越低。
+    float notifContentH = 0.0f;
+    for (size_t i = 0; i < inputs.size(); ++i) {
+        notifContentH += notif_layout::ComputeCardTotalHeightDip(inputs[i].hasBody, inputs[i].measuredBodyHeightDip) +
+                         inputs[i].extraBottomDip;
+        if (i + 1 < inputs.size()) notifContentH += notif_layout::kCardGapDip;
+    }
+    if (m_items.empty()) notifContentH = 184.0f;  // 空态卡占位，组件跟在它下面
+    m_notifContentHeightDip = notifContentH;
+
+    const float widgetContentH = WidgetsContentHeightDip();
+    const float stackedContentH = notifContentH + (widgetContentH > 0.5f ? 14.0f + widgetContentH : 0.0f);
+    const float viewportH = std::max(1.0f, m_panelHDip - NotifTopDip());
+    m_maxScrollDip = std::max(0.0f, stackedContentH - viewportH + 4.0f);
+    const float requestedScroll = snapPositions
+                                      ? 0.0f
+                                      : mathx::Clamp(m_scrollSpring.target, 0.0f, m_maxScrollDip);
+
+    const auto layout = notif_layout::ComputeListLayout(inputs, 14.0f, cardWDip, NotifTopDip(), m_panelHDip,
+                                                        requestedScroll);
+    // 通知卡片只负责自身内容布局，滚动偏移统一由面板列控制（含紧跟其后的组件内容）
     if (snapPositions) {
-        m_scrollSpring.Snap(layout.clampedScrollDip);
+        m_scrollSpring.Snap(requestedScroll);
     } else {
-        m_scrollSpring.target = layout.clampedScrollDip;
+        m_scrollSpring.target = requestedScroll;
     }
 
     m_cardsViewport.Children().RemoveAll();
@@ -699,15 +812,31 @@ void NotificationCenterWindow::RedrawSingleCardSlot(CardVisualSlot& slot) {
         ctx->Clear(D2D1::ColorF(0, 0, 0, 0));
         ctx->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
 
-        winrt::com_ptr<ID2D1SolidColorBrush> textB, subB, redB, whiteB;
+        winrt::com_ptr<ID2D1SolidColorBrush> textB, subB, redB, whiteB, sheetB;
         ctx->CreateSolidColorBrush(m_theme.tooltipText.ToD2D(), textB.put());
         D2D1_COLOR_F sc = m_theme.tooltipText.ToD2D();
         sc.a *= 0.64f;
         ctx->CreateSolidColorBrush(sc, subB.put());
         ctx->CreateSolidColorBrush(D2D1::ColorF(1.0f, 69 / 255.0f, 58 / 255.0f, 0.95f), redB.put());
         ctx->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f), whiteB.put());
+        ctx->CreateSolidColorBrush(
+            m_theme.dark ? D2D1::ColorF(1, 1, 1, 0.10f) : D2D1::ColorF(0, 0, 0, 0.06f), sheetB.put());
 
-        const D2D1_RECT_F dr = D2D1::RectF(0.0f, 0.0f, wPx, hPx);
+        // 同应用组收起时：主卡片下方露出 1~2 层卡片边缘，提示「这是一叠」
+        const float chrome = slot.stackChromeDip;
+        const float mainH = std::max(1.0f, hDip - chrome);
+        if (chrome > 0.5f) {
+            const int layers = std::clamp(slot.groupCount - 1, 1, 2);
+            for (int j = layers; j >= 1; --j) {
+                const float inset = 6.0f * static_cast<float>(j);
+                const D2D1_RECT_F sheet =
+                    D2D1::RectF(inset * s, (mainH - 4.0f) * s, (wDip - inset) * s,
+                                std::min(hDip, mainH + 4.0f * static_cast<float>(j)) * s);
+                ctx->FillRoundedRectangle(D2D1::RoundedRect(sheet, 13.0f * s, 13.0f * s), sheetB.get());
+            }
+        }
+
+        const D2D1_RECT_F dr = D2D1::RectF(0.0f, 0.0f, wPx, mainH * s);
         LiquidGlass::DrawGlassCard(ctx, dr, 13.0f * s, slot.hovered && !slot.dismissing, m_theme.dark, s);
 
         // 左侧 36×36 DIP 真实圆角应用图标（0 阻塞两级提取）
@@ -715,15 +844,37 @@ void NotificationCenterWindow::RedrawSingleCardSlot(CardVisualSlot& slot) {
         DrawNotificationAppIcon(ctx, appIcon, slot.item.appName, iconRc, 9.0f * s, m_theme.dark, s, m_badgeFmt.get());
 
         const float textLeft = 56.0f;
-        const std::wstring appLbl = slot.item.appName.empty() ? L"系统通知" : slot.item.appName;
-        const bool showMutePill = slot.hovered && !slot.dismissing && !slot.item.appName.empty();
+        std::wstring appLbl = slot.item.appName.empty() ? L"系统通知" : slot.item.appName;
+        const bool isGroupTop = slot.groupTop && slot.groupCount > 1;
+        if (isGroupTop) {
+            appLbl += L" · " + std::to_wstring(slot.groupCount) + L" 条";
+        }
+        const bool showGroupPill = slot.hovered && !slot.dismissing && isGroupTop;
+        const bool showMutePill = slot.hovered && !slot.dismissing && !isGroupTop && !slot.item.appName.empty();
+        const bool showPill = showGroupPill || showMutePill;
         if (m_smallLeadFmt) {
-            const float appRight = showMutePill ? (wDip - 98.0f) : (wDip - 86.0f);
+            const float appRight = showPill ? (wDip - 98.0f) : (wDip - 86.0f);
             ctx->DrawTextW(appLbl.c_str(), static_cast<UINT32>(appLbl.size()), m_smallLeadFmt.get(),
                            D2D1::RectF(textLeft * s, 8.0f * s, appRight * s, 26.0f * s), subB.get(),
                            D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
-        if (showMutePill) {
+        if (showGroupPill) {
+            // 组顶悬停胶囊：收起组显示「全部清除」（清掉该应用整组），展开组显示「收起」
+            const D2D1_RECT_F groupRc = D2D1::RectF((wDip - 94.0f) * s, 8.0f * s, (wDip - 32.0f) * s, 26.0f * s);
+            if (slot.groupExpanded) {
+                LiquidGlass::DrawGlassPill(ctx, groupRc, 7.0f * s, slot.hoverMute, slot.hoverMute,
+                                           D2D1::ColorF(0, 0, 0, 0), m_theme.dark, s);
+            } else {
+                LiquidGlass::DrawGlassPill(ctx, groupRc, 7.0f * s, slot.hoverMute, slot.hoverMute,
+                                           D2D1::ColorF(1.0f, 69 / 255.0f, 58 / 255.0f, 0.95f), m_theme.dark, s);
+            }
+            if (m_smallFmt) {
+                const wchar_t* txt = slot.groupExpanded ? L"收起" : L"全部清除";
+                ctx->DrawTextW(txt, static_cast<UINT32>(wcslen(txt)), m_smallFmt.get(), groupRc,
+                               (slot.groupExpanded && !slot.hoverMute) ? textB.get() : whiteB.get(),
+                               D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            }
+        } else if (showMutePill) {
             // 悬停卡片时在 × 左侧显示一键「静默应用」胶囊（点击直接加入黑名单，如坚果云等不再弹窗）
             const D2D1_RECT_F muteRc = D2D1::RectF((wDip - 94.0f) * s, 8.0f * s, (wDip - 32.0f) * s, 26.0f * s);
             LiquidGlass::DrawGlassPill(ctx, muteRc, 7.0f * s, slot.hoverMute, slot.hoverMute,
@@ -746,11 +897,10 @@ void NotificationCenterWindow::RedrawSingleCardSlot(CardVisualSlot& slot) {
                            D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
         if (m_bodyFmt && slot.layoutBodyHeightDip > 0.5f && !slot.cleanBody.empty()) {
-            const D2D1_RECT_F bodyRc =
-                D2D1::RectF(textLeft * s, slot.bodyTopOffsetDip * s, (wDip - 14.0f) * s,
-                            std::min(hDip - 8.0f, slot.bodyTopOffsetDip + slot.layoutBodyHeightDip) * s);
             ctx->DrawTextW(slot.cleanBody.c_str(), static_cast<UINT32>(slot.cleanBody.size()), m_bodyFmt.get(),
-                           bodyRc, subB.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                           D2D1::RectF(textLeft * s, slot.bodyTopOffsetDip * s, (wDip - 14.0f) * s,
+                                       std::min(mainH - 8.0f, slot.bodyTopOffsetDip + slot.layoutBodyHeightDip) * s),
+                           subB.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
 
         // 右上角单条清除按钮 ×
@@ -787,7 +937,7 @@ void NotificationCenterWindow::ApplyCardSlotTransforms() {
             sc = 1.0f - 0.04f * easeOutCubic;
         }
         const float yDip = sl.yDip.value - scrollDip;
-        const bool inView = (yDip + sl.cardHeightDip >= 116.0f && yDip <= m_panelHDip + 20.0f);
+        const bool inView = (yDip + sl.cardHeightDip >= NotifTopDip() && yDip <= m_panelHDip + 20.0f);
         sl.visual.IsVisible(inView || sl.dismissing);
         if (inView || sl.dismissing) {
             sl.visual.CenterPoint({static_cast<float>(sl.surfWPx) * 0.5f,
@@ -856,12 +1006,12 @@ void NotificationCenterWindow::Show(const std::wstring& quickNote, HMONITOR moni
         m_cardsClip.LeftInset(padPx + 12.0f * m_dpiScale);
         m_cardsClip.TopInset(padPx + NotifTopDip() * m_dpiScale);
         m_cardsClip.RightInset(padPx + 12.0f * m_dpiScale);
-        m_cardsClip.BottomInset(padPx + (m_panelHDip - NotifBottomDip()) * m_dpiScale);
+        m_cardsClip.BottomInset(padPx);  // 流式布局：通知卡片可一直滚到面板底（组件在其下方接续）
     }
-    // 每次打开面板都从顶部开始展示（通知区与组件区各自归零）
-    m_widgetScrollSpring.Snap(0.0f);
-    m_widgetScrollingAnim = false;
-    m_widgetMaxScrollDip = 0.0f;
+    // 每次打开面板都从顶部开始展示；通知组默认全部收起
+    m_expandedGroups.clear();
+    m_scrollSpring.Snap(0.0f);
+    m_scrollingAnim = false;
     m_widgetDragCandidate = false;
     m_widgetDragging = false;
     m_widgetDragIndex = -1;
@@ -1145,21 +1295,28 @@ bool NotificationCenterWindow::Step(float dt) {
             }
         }
 
-        // 3. 通知中心独立卡片 240Hz 零重绘动画（滚轮惯性 + 单条/瀑布流左滑清除 + 剩余卡片丝滑上移补位）
-        if (!m_hasDetail && !m_cardSlots.empty()) {
-            bool cardsMoving = false;
-            if (m_scrollingAnim) {
-                const SpringParams scrSp = SpringParams::FromResponse(0.14f, 0.92f);
-                const bool sMov = m_scrollSpring.Step(clampedDt, scrSp, 0.25f);
-                if (!sMov) {
-                    m_scrollSpring.Snap(m_scrollSpring.target);
-                    m_scrollingAnim = false;
-                } else {
-                    cardsMoving = true;
-                }
+        // 3. 通知 + 组件共用一条滚动偏移（流式布局）：滚轮惯性统一推进；有组件时按帧重绘外壳层
+        bool scrollMoving = false;
+        if (m_scrollingAnim) {
+            const SpringParams scrSp = SpringParams::FromResponse(0.14f, 0.92f);
+            const bool sMov = m_scrollSpring.Step(clampedDt, scrSp, 0.25f);
+            if (!sMov) {
+                m_scrollSpring.Snap(m_scrollSpring.target);
+                m_scrollingAnim = false;
+                scrollMoving = true;  // 最后一帧仍在吸附，需要把卡片变换同步到最终位置
+            } else {
+                scrollMoving = true;
             }
+            if (scrollMoving) {
+                if (HasPanelWidgets() && !m_hasDetail) Redraw();
+            }
+            if (sMov) active = true;
+        }
 
+        // 4. 通知卡片 240Hz 零重绘动画（单条/瀑布流左滑清除 + 剩余卡片丝滑上移补位）
+        if (!m_hasDetail && !m_cardSlots.empty()) {
             const SpringParams ySp = SpringParams::FromResponse(0.20f, 0.86f);
+            bool cardsMoving = false;
             bool removedAny = false;
             for (auto it = m_cardSlots.begin(); it != m_cardSlots.end();) {
                 if (it->dismissing) {
@@ -1181,7 +1338,7 @@ bool NotificationCenterWindow::Step(float dt) {
                 ++it;
             }
 
-            if (cardsMoving || removedAny) {
+            if (cardsMoving || removedAny || scrollMoving) {
                 ApplyCardSlotTransforms();
                 if (removedAny && m_cardSlots.empty()) {
                     if (m_cardsViewport) m_cardsViewport.IsVisible(false);
@@ -1189,18 +1346,6 @@ bool NotificationCenterWindow::Step(float dt) {
                 }
             }
             active |= cardsMoving;
-        }
-
-        // 4. 面板内小组件区滚轮惯性（独立弹簧；滚轮位移后按帧重绘外壳层以重排组件网格）
-        if (m_widgetScrollingAnim) {
-            const SpringParams wSp = SpringParams::FromResponse(0.16f, 0.90f);
-            const bool wMov = m_widgetScrollSpring.Step(clampedDt, wSp, 0.25f);
-            if (!wMov) {
-                m_widgetScrollSpring.Snap(m_widgetScrollSpring.target);
-                m_widgetScrollingAnim = false;
-            }
-            if (HasPanelWidgets()) Redraw();
-            if (wMov) active = true;
         }
     }
 
@@ -1284,18 +1429,8 @@ void NotificationCenterWindow::Redraw() {
         ResolveNotificationIcon(m_detailItem, detailIcon);
     }
 
-    // 面板内小组件区滚动范围（超出可视高度才可滚动）
-    if (HasPanelWidgets()) {
-        const float availW = kPanelW - 28.0f;
-        const float contentH = m_panelWidgetsHeight ? m_panelWidgetsHeight(availW) : 0.0f;
-        const float viewH = WidgetsBottomDip() - WidgetsTopDip();
-        m_widgetMaxScrollDip = std::max(0.0f, contentH - viewH);
-        if (m_widgetScrollSpring.target > m_widgetMaxScrollDip) m_widgetScrollSpring.target = m_widgetMaxScrollDip;
-        if (m_widgetScrollSpring.value > m_widgetMaxScrollDip) m_widgetScrollSpring.Snap(m_widgetMaxScrollDip);
-    } else {
-        m_widgetMaxScrollDip = 0.0f;
-        m_widgetScrollSpring.Snap(0.0f);
-    }
+    // 组件区不再单独滚动：与通知共用面板列的统一滚动偏移（见 WidgetsTopDip）
+    const float widgetContentH = WidgetsContentHeightDip();
 
     m_glass.DrawForeground([&](ID2D1DeviceContext* ctx) {
         ctx->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
@@ -1414,7 +1549,7 @@ void NotificationCenterWindow::Redraw() {
                 m_maxScrollDip = 0.0f;
                 m_scrollSpring.Snap(0.0f);
                 const float emptyTop = NotifTopDip();
-                const float emptyBot = std::min(NotifBottomDip(), emptyTop + 184.0f);
+                const float emptyBot = emptyTop + 184.0f;
                 const D2D1_RECT_F emptyRc =
                     D2D1::RectF(14.0f * s, emptyTop * s, (kPanelW - 14.0f) * s, emptyBot * s);
                 ctx->FillRoundedRectangle(D2D1::RoundedRect(emptyRc, 14.0f * s, 14.0f * s), cardBg.get());
@@ -1439,17 +1574,17 @@ void NotificationCenterWindow::Redraw() {
             }
             // 有通知卡片时全部交由独立 GPU 卡片层 m_cardsViewport 渲染，本外壳层 0 卡片重绘！
         }
-        // 3. 面板内小组件网格（仅绘制被配置为「面板」的小组件；通知在上、组件在下，中间不加分组标题）
+        // 3. 面板内小组件网格（仅绘制被配置为「面板」的小组件；通知在上、组件紧跟其后，共用列滚动偏移）
         if (HasPanelWidgets() && !m_hasDetail) {
             const float availW = kPanelW - 28.0f;
             const float wx = 14.0f;
-            const float wyTop = WidgetsTopDip();
-            const float wyBot = WidgetsBottomDip();
+            const float wyTop = std::max(NotifTopDip(), WidgetsTopDip());
+            const float wyBot = std::min(WidgetsBottomDip(), WidgetsTopDip() + widgetContentH);
             if (m_panelWidgetsDraw && wyBot > wyTop + 4.0f) {
                 ctx->PushAxisAlignedClip(
                     D2D1::RectF(wx * s, wyTop * s, (wx + availW) * s, wyBot * s),
                     D2D1_ANTIALIAS_MODE_ALIASED);
-                m_panelWidgetsDraw(ctx, wx, wyTop, availW, m_widgetScrollSpring.value);
+                m_panelWidgetsDraw(ctx, wx, WidgetsTopDip(), availW, 0.0f);
                 ctx->PopAxisAlignedClip();
             }
         }
@@ -1599,22 +1734,19 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
             m_widgetDragCandidate = false;
             m_widgetDragging = false;
             m_widgetDragIndex = -1;
-            if (!m_hasDetail && HasPanelWidgets() && m_panelWidgetsHit) {
-                const float padDip = m_glass.ShadowPadPx() / m_dpiScale;
-                const float lx = static_cast<float>(GET_X_LPARAM(lParam)) / m_dpiScale - padDip;
-                const float ly = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale - padDip;
-                if (ly >= WidgetsTopDip() && ly <= WidgetsBottomDip()) {
-                    const float wx = 14.0f;
-                    const float availW = kPanelW - 28.0f;
-                    const int idx = m_panelWidgetsHit(lx - wx, ly - WidgetsTopDip(), availW,
-                                                      m_widgetScrollSpring.value);
-                    if (idx >= 0 && m_panelWidgetsMove) {
-                        m_widgetDragCandidate = true;
-                        m_widgetDragIndex = idx;
-                        m_widgetDragStartYDip = ly;
-                        GetCursorPos(&m_widgetDragStartScreen);
-                        SetCapture(hwnd);
-                    }
+            const float padDip = m_glass.ShadowPadPx() / m_dpiScale;
+            const float lx = static_cast<float>(GET_X_LPARAM(lParam)) / m_dpiScale - padDip;
+            const float ly = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale - padDip;
+            if (!m_hasDetail && m_panelWidgetsHit && InWidgetRegion(ly)) {
+                const float wx = 14.0f;
+                const float availW = kPanelW - 28.0f;
+                const int idx = m_panelWidgetsHit(lx - wx, ly - WidgetsTopDip(), availW, 0.0f);
+                if (idx >= 0 && m_panelWidgetsMove) {
+                    m_widgetDragCandidate = true;
+                    m_widgetDragIndex = idx;
+                    m_widgetDragStartYDip = ly;
+                    GetCursorPos(&m_widgetDragStartScreen);
+                    SetCapture(hwnd);
                 }
             }
             break;
@@ -1652,24 +1784,12 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
 
         case WM_MOUSEWHEEL: {
             const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
-            POINT wpt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-            ScreenToClient(hwnd, &wpt);
-            const float padDip = m_glass.ShadowPadPx() / m_dpiScale;
-            const float ly = static_cast<float>(wpt.y) / m_dpiScale - padDip;
-            if (!m_hasDetail) {
-                // 光标位于组件区则滚动组件网格；位于通知区则滚动通知列表；两区独立弹簧
-                if (HasPanelWidgets() && ly >= WidgetsTopDip() && ly <= WidgetsBottomDip()) {
-                    m_widgetScrollSpring.target = mathx::Clamp(
-                        m_widgetScrollSpring.target - (delta > 0 ? 54.0f : -54.0f), 0.0f,
-                        std::max(0.0f, m_widgetMaxScrollDip));
-                    m_widgetScrollingAnim = true;
-                    WakeAnimLoop();
-                } else if (!m_cardSlots.empty()) {
-                    m_scrollSpring.target = mathx::Clamp(m_scrollSpring.target - (delta > 0 ? 54.0f : -54.0f), 0.0f,
-                                                         std::max(0.0f, m_maxScrollDip));
-                    m_scrollingAnim = true;
-                    WakeAnimLoop();
-                }
+            if (!m_hasDetail && (!m_cardSlots.empty() || HasPanelWidgets())) {
+                // 通知与组件在一条列里：滚轮统一推进同一个偏移，越过通知就滚到组件
+                m_scrollSpring.target = mathx::Clamp(m_scrollSpring.target - (delta > 0 ? 54.0f : -54.0f), 0.0f,
+                                                     std::max(0.0f, m_maxScrollDip));
+                m_scrollingAnim = true;
+                WakeAnimLoop();
             }
             return 0;
         }
@@ -1693,10 +1813,11 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                     const float wx = 14.0f;
                     const float availW = kPanelW - 28.0f;
                     float hy = ly;
-                    if (hy < WidgetsTopDip() + 1.0f) hy = WidgetsTopDip() + 1.0f;
-                    if (hy > WidgetsBottomDip() - 1.0f) hy = WidgetsBottomDip() - 1.0f;
-                    const int target = m_panelWidgetsHit(lx - wx, hy - WidgetsTopDip(), availW,
-                                                         m_widgetScrollSpring.value);
+                    const float wTop = WidgetsTopDip();
+                    const float wBot = std::min(WidgetsBottomDip(), wTop + WidgetsContentHeightDip());
+                    if (hy < wTop + 1.0f) hy = wTop + 1.0f;
+                    if (hy > wBot - 1.0f) hy = wBot - 1.0f;
+                    const int target = m_panelWidgetsHit(lx - wx, hy - wTop, availW, 0.0f);
                     if (target >= 0 && target != m_widgetDragIndex &&
                         m_panelWidgetsMove(m_widgetDragIndex, target)) {
                         m_widgetDragIndex = target;
@@ -1711,12 +1832,13 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                 for (auto& sl : m_cardSlots) {
                     if (sl.dismissing) continue;
                     const float topY = sl.yDip.value - scrollDip;
-                    const bool insideClip = (ly >= NotifTopDip() && ly <= NotifBottomDip());
+                    const bool insideClip = (ly >= NotifTopDip() && ly <= m_panelHDip);
                     const bool hov = insideClip && (lx >= 14.0f && lx <= 14.0f + cardW && ly >= topY &&
                                                     ly <= topY + sl.cardHeightDip);
                     const bool hcl = hov && (lx >= 14.0f + cardW - 28.0f && lx <= 14.0f + cardW - 8.0f &&
                                              ly >= topY + 8.0f && ly <= topY + 28.0f);
-                    const bool hmu = hov && !sl.item.appName.empty() &&
+                    const bool pillable = (sl.groupTop && sl.groupCount > 1) || !sl.item.appName.empty();
+                    const bool hmu = hov && pillable &&
                                      (lx >= 14.0f + cardW - 94.0f && lx <= 14.0f + cardW - 32.0f &&
                                       ly >= topY + 8.0f && ly <= topY + 26.0f);
                     if (hov != sl.hovered || hcl != sl.hoverClose || hmu != sl.hoverMute) {
@@ -1758,8 +1880,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                 const float lx = static_cast<float>(GET_X_LPARAM(lParam)) / m_dpiScale - padDip;
                 const float ly = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale - padDip;
                 // 面板组件区右键菜单（拖拽排序之外的类型快捷动作）
-                if (HasPanelWidgets() && m_panelWidgetsContext && ly >= WidgetsTopDip() &&
-                    ly <= WidgetsBottomDip()) {
+                if (m_panelWidgetsContext && InWidgetRegion(ly)) {
                     const float wx = 14.0f;
                     const float availW = kPanelW - 28.0f;
                     // 自绘菜单（ContextMenuWindow）需要前台激活才能稳定展开：先把面板临时切为可激活窗口，
@@ -1775,8 +1896,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                     // 否则旧菜单的关闭回调会把标记清掉，随后面板自身的 WA_INACTIVE 就把面板隐藏了。
                     m_contextMenuOpen = true;
                     // 自绘菜单为异步弹出：菜单真正关闭时由 Dock 的可见性回调 SetContextMenuOpen(false) 复位
-                    const bool handled = m_panelWidgetsContext(lx - wx, ly - WidgetsTopDip(), availW,
-                                                               m_widgetScrollSpring.value, hwnd);
+                    const bool handled = m_panelWidgetsContext(lx - wx, ly - WidgetsTopDip(), availW, 0.0f, hwnd);
                     if (!handled) SetContextMenuOpen(false);
                     if (handled) {
                         if (m_panelWidgetsRefresh) m_panelWidgetsRefresh();
@@ -1784,7 +1904,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                         return 0;
                     }
                 }
-                if (ly >= NotifTopDip() && ly <= NotifBottomDip()) {
+                if (ly >= NotifTopDip() && ly <= m_panelHDip) {
                     const float cardW = kPanelW - 28.0f;
                     const float scrollDip = m_scrollSpring.value;
                     for (auto& sl : m_cardSlots) {
@@ -1850,7 +1970,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                 }
             }
             // 在组件区以外点击时结束面板内文本编辑（提交）
-            if (m_panelTextEdit != 0 && !(HasPanelWidgets() && ly >= WidgetsTopDip() && ly <= WidgetsBottomDip())) {
+            if (m_panelTextEdit != 0 && !InWidgetRegion(ly)) {
                 // 点击组件区以外：退出输入框，不确认（天气须回车才写回）
                 if (m_panelWidgetsTextCommit) m_panelWidgetsTextCommit(false);
                 m_panelTextEdit = 0;
@@ -1867,6 +1987,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
             if (clearOpen && hitClear) {
                 if (m_feed) m_feed->ClearAll();
                 m_items.clear();
+                m_expandedGroups.clear();
                 m_hasDetail = false;
                 m_clearAllExpanded = false;
                 if (!m_cardSlots.empty()) {
@@ -1897,12 +2018,11 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                 return 0;
             }
             // 面板内小组件点击（日历翻月 / 番茄钟 / 音乐 / AI 翻页 / 航班 / 文档 / 剪贴板等）
-            if (!m_hasDetail && HasPanelWidgets() && m_panelWidgetsClick && ly >= WidgetsTopDip() &&
-                ly <= WidgetsBottomDip()) {
+            if (!m_hasDetail && m_panelWidgetsClick && InWidgetRegion(ly)) {
                 const float wx = 14.0f;
                 const float availW = kPanelW - 28.0f;
                 const bool consumed =
-                    m_panelWidgetsClick(lx - wx, ly - WidgetsTopDip(), availW, m_widgetScrollSpring.value, hwnd);
+                    m_panelWidgetsClick(lx - wx, ly - WidgetsTopDip(), availW, 0.0f, hwnd);
                 if (m_panelWidgetsRefresh) m_panelWidgetsRefresh();
                 const int mode = m_panelWidgetsTextMode ? m_panelWidgetsTextMode() : 0;
                 if (mode != 0) {
@@ -1965,7 +2085,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                         Redraw();
                         return 0;
                     }
-                } else if (ly >= NotifTopDip() && ly <= NotifBottomDip()) {
+                } else if (ly >= NotifTopDip() && ly <= m_panelHDip) {
                     const float cardW = kPanelW - 28.0f;
                     const float scrollDip = m_scrollSpring.value;
                     for (auto& sl : m_cardSlots) {
@@ -1973,10 +2093,23 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                         const float topY = sl.yDip.value - scrollDip;
                         if (lx < 14.0f || lx > 14.0f + cardW || ly < topY || ly > topY + sl.cardHeightDip) continue;
 
-                        const bool hitMute = !sl.item.appName.empty() &&
-                                             (lx >= 14.0f + cardW - 94.0f && lx <= 14.0f + cardW - 32.0f &&
-                                              ly >= topY + 8.0f && ly <= topY + 26.0f);
-                        if (hitMute) {
+                        const bool hitPill = (((sl.groupTop && sl.groupCount > 1) || !sl.item.appName.empty()) &&
+                                              (lx >= 14.0f + cardW - 94.0f && lx <= 14.0f + cardW - 32.0f &&
+                                               ly >= topY + 8.0f && ly <= topY + 26.0f));
+                        if (hitPill) {
+                            if (sl.groupTop && sl.groupCount > 1) {
+                                if (sl.groupExpanded) {
+                                    // 展开组：收起回一叠（不删除通知）
+                                    m_expandedGroups.erase(sl.groupKey);
+                                    SyncCardSlots(false);
+                                    Redraw();
+                                    WakeAnimLoop();
+                                } else {
+                                    // 收起组：清掉该应用整组通知（每组 Clear All）
+                                    ClearNotificationGroup(sl.groupKey);
+                                }
+                                return 0;
+                            }
                             const std::wstring appToMute = sl.item.appName;
                             if (m_onMuteApp) m_onMuteApp(appToMute);
                             RefreshNotifications(false);
@@ -2002,6 +2135,14 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                             if (m_feed) m_feed->Dismiss(dismissId);
                             SyncCardSlots(false);
                             Redraw();  // 仅更新顶部未读计数，卡片全部保留各自 GPU 表面平滑滑出与上移
+                            WakeAnimLoop();
+                            return 0;
+                        }
+                        // 收起组：点卡片任意位置展开整组（macOS 点堆栈展开）；组顶展开后再点则走打开/详情
+                        if (sl.groupTop && sl.groupCount > 1 && !sl.groupExpanded) {
+                            m_expandedGroups.insert(sl.groupKey);
+                            SyncCardSlots(false);
+                            Redraw();
                             WakeAnimLoop();
                             return 0;
                         }
