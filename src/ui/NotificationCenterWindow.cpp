@@ -1216,10 +1216,6 @@ void NotificationCenterWindow::Redraw() {
     const float hPx = m_glass.CardHeightPx();
     const float rPx = std::round(22.0f * s);
 
-    SYSTEMTIME now{};
-    GetLocalTime(&now);
-    static const wchar_t* kDays[] = {L"星期日", L"星期一", L"星期二", L"星期三", L"星期四", L"星期五", L"星期六"};
-
     const bool showCardsLayer = (!m_hasDetail && !m_cardSlots.empty());
     if (m_cardsViewport) {
         m_cardsViewport.IsVisible(showCardsLayer);
@@ -1262,29 +1258,17 @@ void NotificationCenterWindow::Redraw() {
         ctx->CreateSolidColorBrush(D2D1::ColorF(1.0f, 69 / 255.0f, 58 / 255.0f, 0.95f), redB.put());
         ctx->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), whiteB.put());
 
-        // 顶部时间头卡仍使用 m_metrics（CPU/内存）之外的实时时钟
-
         LiquidGlass::DrawGlassShell(ctx, D2D1::RectF(0.0f, 0.0f, wPx, hPx), rPx, m_theme.dark, s);
 
-        // 1. 顶部实时时间与日期头卡
-        const D2D1_RECT_F hdrCard = D2D1::RectF(14.0f * s, 14.0f * s, (kPanelW - 14.0f) * s, 82.0f * s);
-        LiquidGlass::DrawGlassCard(ctx, hdrCard, 13.0f * s, false, m_theme.dark, s);
-        wchar_t timeBuf[32]{};
-        swprintf_s(timeBuf, L"%02u:%02u:%02u", now.wHour, now.wMinute, now.wSecond);
-        if (m_bigClockFmt) {
-            ctx->DrawTextW(timeBuf, static_cast<UINT32>(wcslen(timeBuf)), m_bigClockFmt.get(),
-                           D2D1::RectF(24.0f * s, 18.0f * s, 190.0f * s, 54.0f * s), textB.get());
+        // 顶部按钮区（已移除时间/日期头卡，避免与「时钟」小组件重复显示时间）
+        const float btnY0 = 24.0f, btnY1 = 54.0f;
+        const D2D1_RECT_F btnRef = D2D1::RectF(24.0f * s, btnY0 * s, 96.0f * s, btnY1 * s);
+        LiquidGlass::DrawGlassPill(ctx, btnRef, 8.0f * s, false, false,
+                                   D2D1::ColorF(10 / 255.0f, 132 / 255.0f, 1.0f, 0.94f), m_theme.dark, s);
+        if (m_centerFmt) {
+            ctx->DrawTextW(L"刷新", 2, m_centerFmt.get(), btnRef, textB.get());
         }
-        wchar_t dateBuf[64]{};
-        swprintf_s(dateBuf, L"%u年%u月%u日 %s", now.wYear, now.wMonth, now.wDay,
-                   kDays[std::clamp<int>(now.wDayOfWeek, 0, 6)]);
-        if (m_smallLeadFmt) {
-            ctx->DrawTextW(dateBuf, static_cast<UINT32>(wcslen(dateBuf)), m_smallLeadFmt.get(),
-                           D2D1::RectF(24.0f * s, 56.0f * s, 210.0f * s, 76.0f * s), subB.get());
-        }
-
-        // 右上角第一行：「刷新」与「全部清除」液态玻璃胶囊按钮
-        const D2D1_RECT_F btnClear = D2D1::RectF(252.0f * s, 20.0f * s, (kPanelW - 22.0f) * s, 44.0f * s);
+        const D2D1_RECT_F btnClear = D2D1::RectF(104.0f * s, btnY0 * s, 204.0f * s, btnY1 * s);
         LiquidGlass::DrawGlassPill(ctx, btnClear, 8.0f * s, false, !m_items.empty(),
                                    D2D1::ColorF(1.0f, 69 / 255.0f, 58 / 255.0f, 0.95f), m_theme.dark, s);
         if (m_centerFmt) {
@@ -1292,15 +1276,9 @@ void NotificationCenterWindow::Redraw() {
             ctx->DrawTextW(clrTxt, static_cast<UINT32>(wcslen(clrTxt)), m_centerFmt.get(), btnClear,
                            m_items.empty() ? subB.get() : whiteB.get());
         }
-        const D2D1_RECT_F btnRef = D2D1::RectF(202.0f * s, 20.0f * s, 246.0f * s, 44.0f * s);
-        LiquidGlass::DrawGlassPill(ctx, btnRef, 8.0f * s, false, false,
-                                   D2D1::ColorF(10 / 255.0f, 132 / 255.0f, 1.0f, 0.94f), m_theme.dark, s);
-        if (m_centerFmt) {
-            ctx->DrawTextW(L"刷新", 2, m_centerFmt.get(), btnRef, textB.get());
-        }
-        // 右上角第二行：「免打扰模式 / 静默时段中」一键开关胶囊（macOS 专注模式靛紫色）
+        // 「免打扰模式 / 静默时段中」一键开关胶囊（macOS 专注模式靛紫色）
         const bool silenceActive = m_dndEnabled || m_quietHoursActive;
-        const D2D1_RECT_F btnDnd = D2D1::RectF(202.0f * s, 50.0f * s, (kPanelW - 22.0f) * s, 74.0f * s);
+        const D2D1_RECT_F btnDnd = D2D1::RectF(212.0f * s, btnY0 * s, (kPanelW - 24.0f) * s, btnY1 * s);
         LiquidGlass::DrawGlassPill(ctx, btnDnd, 8.0f * s, false, silenceActive,
                                    D2D1::ColorF(94 / 255.0f, 92 / 255.0f, 230 / 255.0f, 0.95f), m_theme.dark, s);
         if (m_centerFmt) {
@@ -1732,7 +1710,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
             const float ly = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale - padDip;
 
             // 全部清除按钮（240Hz 纯 GPU 瀑布流交错左滑清除，0 次 D2D 重绘！）
-            if (lx >= 252.0f && lx <= kPanelW - 22.0f && ly >= 20.0f && ly <= 44.0f) {
+            if (lx >= 104.0f && lx <= 204.0f && ly >= 24.0f && ly <= 54.0f) {
                 if (m_feed) m_feed->ClearAll();
                 m_items.clear();
                 m_hasDetail = false;
@@ -1756,7 +1734,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                 return 0;
             }
             // 刷新按钮
-            if (lx >= 202.0f && lx <= 246.0f && ly >= 20.0f && ly <= 44.0f) {
+            if (lx >= 24.0f && lx <= 96.0f && ly >= 24.0f && ly <= 54.0f) {
                 RefreshNotifications(true);
                 SyncCardSlots(false);
                 Redraw();
@@ -1764,7 +1742,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                 return 0;
             }
             // 一键免打扰开关
-            if (lx >= 202.0f && lx <= kPanelW - 22.0f && ly >= 50.0f && ly <= 74.0f) {
+            if (lx >= 212.0f && lx <= kPanelW - 24.0f && ly >= 24.0f && ly <= 54.0f) {
                 if (m_onToggleDnd) m_onToggleDnd();
                 Redraw();
                 return 0;

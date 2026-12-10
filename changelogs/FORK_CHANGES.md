@@ -344,7 +344,8 @@
 
 提交：本提交
 
-- **去分段**：删除通知中心顶部的「通知中心 / 小组件与便签」分段切换栏及其月历、CPU/内存仪表、快捷便签视图与相关命中区域；面板固定为单列——顶部实时时间头卡、其下通知列表、最下「小组件」网格。
+- **去分段**：删除通知中心顶部的「通知中心 / 小组件与便签」分段切换栏及其月历、CPU/内存仪表、快捷便签视图与相关命中区域；面板固定为单列——顶部操作按钮行、其下通知列表、最下「小组件」网格。
+- **顶部头卡精简**：移除原头卡的时间与日期显示（避免与面板内「时钟」小组件重复显示时间），只保留「刷新 / 全部清除 / 免打扰」三个按钮，横向一排铺开。
 - **布局分区**：新增 `NotifTopDip()`（116）、`NotifBottomDip()`（有面板组件时占上部约 45%，无组件时到底）、`WidgetsTopDip()`、`WidgetsBottomDip()`。通知卡片层 `m_cardsClip` 的上下内缩与 `notif_layout::ComputeListLayout` 的上下界改用上述分区；无面板组件时通知区自动占满整个面板。
 - **面板内组件渲染**：`DesktopWidgetsWindow` 新增离屏组件库 API——`AttachOffscreenFormats` / `SetOffscreenCardMetrics`（在 `GlassSurfaceWindow`）让组件文本格式与卡片像素尺寸无需 HWND 即可建立；`ConfigurePanelWidgets` 按 `WidgetShownInPanel` 构建 `m_shelf`（以组件中尺寸为设计基准），`PanelWidgetsHeightDip` 量高，`DrawPanelWidgets` 单列大卡渲染：卡片铺满面板整行宽度、高度按设计宽高比等比放大，逐卡片 `Translation` 变换调用既有 `DrawWidgetForeground`。面板内强制不透明卡片底，并临时切换 DPI/透明度绘制后恢复，避免多显示器不同 DPI 污染桌面实例基准。
 - **数据接入**：面板内组件与桌面组件同源读取 `m_metrics`/`m_battery`/`m_mediaSnap`/`m_aviation` 等；`DockWindow` 注入 `SetPanelWidgetSource` 并在每次打开面板前重配组件库、`RefreshPanelWidgetData()` 拉取最新指标。组件区有独立滚动弹簧，滚轮按光标所在区（通知区/组件区）分别滚动。
