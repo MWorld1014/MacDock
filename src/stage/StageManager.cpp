@@ -595,6 +595,8 @@ void StageManager::Configure(bool enabled, bool autoHide, int maxGroups, HMONITO
         m_lastCardsSig.clear();
         m_desktopHiddenKeys.clear();
         m_desktopHiddenRebuildDueMs = 0;
+        m_restoringKeys.clear();
+        m_restoringDeadlineMs = 0;
         m_stripShownOnce = false;
         if (m_stripHwnd) ShowWindow(m_stripHwnd, SW_HIDE);
         if (m_triggerHwnd) ShowWindow(m_triggerHwnd, SW_HIDE);
@@ -748,6 +750,9 @@ void StageManager::NotifyShowDesktopHidden(const std::vector<HWND>& hwnds) {
 
 void StageManager::NotifyShowDesktopRestoring(const std::vector<HWND>& hwnds) {
     if (hwnds.empty()) return;
+    // 回显抑制持续到窗口真正离开最小化（见 RebuildCards 的 prune），另设 2s 兜底解除，
+    // 防止个别窗口恢复失败导致该应用卡片永久缺席。
+    m_restoringDeadlineMs = GetTickCount64() + 2000;
     for (const auto& app : m_apps) {
         for (const auto& w : app.windows) {
             if (!w.hwnd) continue;
@@ -774,9 +779,11 @@ void StageManager::NotifyShowDesktopRestored() {
     RestoreAllDwmTransitions();
     if (m_desktopHiddenKeys.empty() && m_restoringKeys.empty()) return;
     m_desktopHiddenKeys.clear();
-    m_restoringKeys.clear();
-    m_desktopHiddenRebuildDueMs = 0;
-    RebuildCards();
+    // 不在此处清空 m_restoringKeys：ExitShowDesktop 的 SW_RESTORE 是异步的，此刻窗口往往仍是 IsIconic。
+    // 若提前清空，紧接着的重建会把“正在回显、仍最小化”的应用当成普通最小化重新补一张卡插到首位，
+    // 把刚顶上来的下一张卡挤掉（日志表现为“卡片少一张、200ms 后又回来”）。
+    // 改由 RebuildCards 在窗口真正可见后逐键解除，m_restoringDeadlineMs 做兜底。
+    m_desktopHiddenRebuildDueMs = GetTickCount64() + 60;  // 尽快重建一次，窗口一经可见即解除抑制
     RequestWake();
 }
 
@@ -1520,6 +1527,31 @@ void StageManager::RebuildCards() {
         m_hoverIndex = -1;
         m_lastCardsSig.clear();
         return;
+    }
+    // 显示桌面回显是异步 SW_RESTORE：窗口真正可见（非 IsIconic）之前继续保持“不建卡”抑制，
+    // 否则会把仍在恢复中的应用当成刚被最小化而补卡，挤掉其它卡片。2s 兜底后强制解除，防止永久缺席。
+    if (!m_restoringKeys.empty()) {
+        if (m_restoringDeadlineMs != 0 && GetTickCount64() >= m_restoringDeadlineMs) {
+            m_restoringKeys.clear();
+            m_restoringDeadlineMs = 0;
+        } else {
+            for (auto rk = m_restoringKeys.begin(); rk != m_restoringKeys.end();) {
+                bool visibleNow = false;
+                for (const auto& app : m_apps) {
+                    if (app.key != *rk) continue;
+                    for (const auto& w : app.windows) {
+                        if (w.hwnd && IsWindow(w.hwnd) && IsWindowVisible(w.hwnd) && !IsIconic(w.hwnd)) {
+                            visibleNow = true;
+                            break;
+                        }
+                    }
+                    break;
+                }
+                if (visibleNow) rk = m_restoringKeys.erase(rk);
+                else ++rk;
+            }
+            if (m_restoringKeys.empty()) m_restoringDeadlineMs = 0;
+        }
     }
 
     auto inactiveKeys = m_logic.InactiveGroups(m_maxGroups);

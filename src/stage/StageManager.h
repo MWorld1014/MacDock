@@ -217,6 +217,7 @@ private:
     std::wstring m_lastStowedKey;     // 最近一次收纳的应用组：固定排在卡片列表首位，与飞入落点一致
     std::wstring m_forcedInactiveKey; // 收缩动画开始时预放行的应用：窗口尚未报告最小化也先建卡，保证让位与落点同步
     std::unordered_set<std::wstring> m_restoringKeys;  // 正在从显示桌面恢复的应用：本轮重建不画卡
+    ULONGLONG m_restoringDeadlineMs = 0;  // 回显抑制兜底截止：异步 SW_RESTORE 长期未落地时强制解除，避免卡片永久缺席
     ULONGLONG m_lastCaptureMs = 0;
     ULONGLONG m_activationGraceUntilMs = 0;
     std::wstring m_pendingActiveKey;

@@ -664,6 +664,18 @@
 
 ---
 
+## 55. 台前调度：显示桌面回显时卡片“丢一张再回来”的翻转修复
+
+提交：本提交
+
+- **现象**：手动最小化后点桌面回显，窗口能显示，但左侧条卡片会先少一张、约 200ms 后又回来（表现为“卡片丢了一个、没有更新”）。
+- **日志定位**（临时诊断，已移除）：`ExitShowDesktop` 的 `NotifyShowDesktopRestored` 在 `SW_RESTORE` 后立即清空 `m_restoringKeys` 并重建；但 `SW_RESTORE` 是异步的，此时窗口往往仍是 `IsIconic`。紧接着的重建把“正在回显、仍最小化”的领衔应用当成普通最小化重新补一张卡插到首位，把刚顶上来的下一张卡挤出（日志：`.513` 卡片={antumi+其余 4} → `.515` 变成={记事本+原来 4} → `.760` 才变回 5 其余）。
+- **改法**：回显抑制改为“持续到窗口真正可见”：`NotifyShowDesktopRestored` 只清 `m_desktopHiddenKeys`，保留 `m_restoringKeys` 并排一次 60ms 后的重建；`RebuildCards` 在应用任一窗口 `IsWindowVisible && !IsIconic` 后才逐键解除抑制；新增 `m_restoringDeadlineMs`（2s）兜底，防止恢复失败导致卡片永久缺席。关闭台前调度时一并清理这些状态。
+- **涉及文件**：`src/stage/StageManager.{h,cpp}`、`src/dock/DockWindow.cpp`（仅移除诊断日志后回到原逻辑）。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed。用热角（临时开启，验完已恢复配置）复现同一路径：修复前卡片集合在回显 2ms 后翻转，修复后 `restoring` 保持到窗口可见，卡片由 `{antumi+其余 4}` 直接变为 `{其余 5}`，不再插回被恢复应用、不再挤掉顶上的卡。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。
