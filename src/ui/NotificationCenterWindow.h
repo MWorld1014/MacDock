@@ -47,6 +47,11 @@ public:
     using PanelWidgetsCommitFn = std::function<void()>;
     using PanelWidgetsContextFn =
         std::function<bool(float xDipInRegion, float yDipInRegion, float availWDip, float scrollDip, HWND owner)>;
+    using PanelWidgetsTextModeFn = std::function<int()>;
+    using PanelWidgetsTextCharFn = std::function<void(wchar_t ch)>;
+    using PanelWidgetsTextKeyFn = std::function<void(int vk, bool ctrl, bool shift)>;
+    using PanelWidgetsTextImeFn = std::function<void(const std::wstring& text)>;
+    using PanelWidgetsTextCommitFn = std::function<void(bool commit)>;
 
     NotificationCenterWindow() = default;
     NotificationCenterWindow(const NotificationCenterWindow&) = delete;
@@ -70,6 +75,10 @@ public:
     // 面板内组件拖拽排序与右键菜单数据源（命中/移动/提交顺序/右键菜单）
     void SetPanelWidgetDragSource(PanelWidgetsHitFn hitFn, PanelWidgetsMoveFn moveFn, PanelWidgetsCommitFn commitFn,
                                   PanelWidgetsContextFn contextFn = {});
+    // 面板内组件文本输入数据源（便签 / 天气城市）
+    void SetPanelWidgetTextSource(PanelWidgetsTextModeFn modeFn, PanelWidgetsTextCharFn charFn,
+                                  PanelWidgetsTextKeyFn keyFn, PanelWidgetsTextImeFn imeFn,
+                                  PanelWidgetsTextCommitFn commitFn);
 
     // 接入主循环 240Hz VSync 硬件合成时钟（返回 true 表示仍有通知横幅/面板/卡片动画在进行中）
     bool Step(float dt);
@@ -234,6 +243,12 @@ private:
     PanelWidgetsMoveFn m_panelWidgetsMove;
     PanelWidgetsCommitFn m_panelWidgetsCommit;
     PanelWidgetsContextFn m_panelWidgetsContext;
+    PanelWidgetsTextModeFn m_panelWidgetsTextMode;
+    PanelWidgetsTextCharFn m_panelWidgetsTextChar;
+    PanelWidgetsTextKeyFn m_panelWidgetsTextKey;
+    PanelWidgetsTextImeFn m_panelWidgetsTextIme;
+    PanelWidgetsTextCommitFn m_panelWidgetsTextCommit;
+    int m_panelTextEdit = 0;  // 面板内文本编辑中：0 无 / 1 便签 / 2 天气城市
     std::function<void()> m_panelWidgetsRefresh;
     // 面板组件拖拽状态
     bool m_widgetDragCandidate = false;

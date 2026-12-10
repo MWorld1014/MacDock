@@ -394,6 +394,19 @@
 
 ---
 
+## 33. 面板内小组件交互（第 2 档：便签 / 天气城市文本输入）
+
+提交：本提交
+
+- **进入编辑**：面板内「便签」卡任意点击即进入编辑态（复用组件既有编辑 UI：标题变「正在编辑便签」、清空/完成按钮、光标）；「天气」卡点击头部城市区进入城市输入并全选旧城市、点击主体仍为刷新天气。`HandlePanelWidgetClick` 内切换到便签/天气编辑并记录 `m_panelTextEditKind`。
+- **键盘/IME 路由**：通知中心 `WM_CHAR` / `WM_KEYDOWN`（含 Ctrl+A 全选、Delete、Home/End/左右移动、Ctrl+V 粘贴、Esc/Enter）与 `WM_IME_COMPOSITION`（结果串）在 `m_panelTextEdit != 0` 时转发给 `DesktopWidgetsWindow::PanelWidgetTextChar/Key/ImeResult/Commit`，由组件实例的 `text_edit` 状态与缓冲区（便签 `m_quickNote`、天气 `w.weatherCityDraft`）处理；便签每次改动经 `onNoteChanged` 实时持久化，天气提交经 `onWeatherCityChanged` 写回 `weatherCity` 并刷新。
+- **焦点管理**：进入编辑时临时移除面板 `WS_EX_NOACTIVATE` 并 `SetForegroundWindow/SetFocus` + `ImmAssociateContextEx`，使面板可接收键盘与 IME；点击组件区以外或面板隐藏时提交并恢复 `WS_EX_NOACTIVATE`。
+- **涉及文件**：`src/ui/DesktopWidgetsWindow.{h,cpp}`、`src/ui/NotificationCenterWindow.{h,cpp}`、`src/dock/DockWindow.cpp`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed；隔离实例实测：面板便签点击后键入「ABC便签」正文变为「初始便签ABC便签」且显示编辑 UI 与光标，Esc 结束后 `config.quickNote` 持久化为「初始便签ABC便签」；天气卡点击头部键入「上海」回车后 `config.weatherCity` 持久化为「上海」。
+- **已知限制**：中文输入法候选框的定位仍沿用旧面板的近似固定坐标（未按当前卡片位置精确跟随），后续可细化；面板内未实现鼠标点选/拖选重定位光标。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。

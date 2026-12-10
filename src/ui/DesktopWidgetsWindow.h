@@ -105,6 +105,13 @@ public:
     // 面板内组件右键菜单：命中卡片则弹出原生菜单并分派快捷动作，返回是否已处理。
     bool HandlePanelWidgetContextMenu(float xDipInRegion, float yDipInRegion, float availWDip, float scrollDip,
                                       HWND owner);
+    // 面板内组件文本输入（便签 / 天气城市）：0=无，1=便签，2=天气城市。
+    // BeginTextEditAt 由 HandlePanelWidgetClick 内部触发；以下方法由通知中心转发键盘/IME 事件。
+    int PanelWidgetTextEditKind() const { return m_panelTextEditKind; }
+    void PanelWidgetTextChar(wchar_t ch);
+    void PanelWidgetTextKey(int vk, bool ctrl, bool shift);
+    void PanelWidgetTextImeResult(const std::wstring& text);
+    void PanelWidgetTextCommit(bool commit);
 
 private:
     struct PomodoroState {
@@ -275,4 +282,6 @@ private:
     // 面板内小组件库（离屏，无 HWND）：与桌面实例分开持有，仅用于向通知中心面板绘制。
     std::vector<std::unique_ptr<WidgetInstance>> m_shelf;
     float m_shelfDpi = 1.0f;
+    int m_panelTextEditKind = 0;          // 0 无 / 1 便签 / 2 天气城市
+    WidgetInstance* m_panelTextInst = nullptr;
 };

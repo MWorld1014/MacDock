@@ -1337,6 +1337,12 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
         [this](float x, float y, float availW, float scroll, HWND owner) {
             return m_desktopWidgets.HandlePanelWidgetContextMenu(x, y, availW, scroll, owner);
         });
+    m_notificationCenter.SetPanelWidgetTextSource(
+        [this]() { return m_desktopWidgets.PanelWidgetTextEditKind(); },
+        [this](wchar_t ch) { m_desktopWidgets.PanelWidgetTextChar(ch); },
+        [this](int vk, bool ctrl, bool shift) { m_desktopWidgets.PanelWidgetTextKey(vk, ctrl, shift); },
+        [this](const std::wstring& t) { m_desktopWidgets.PanelWidgetTextImeResult(t); },
+        [this](bool commit) { m_desktopWidgets.PanelWidgetTextCommit(commit); });
 
     m_hotkeys.Initialize(m_renderHwnd, [this](HotkeyAction act) { HandleHotkeyAction(act); });
 

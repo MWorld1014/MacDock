@@ -532,6 +532,16 @@ void NotificationCenterWindow::SetPanelWidgetDragSource(PanelWidgetsHitFn hitFn,
     m_panelWidgetsContext = std::move(contextFn);
 }
 
+void NotificationCenterWindow::SetPanelWidgetTextSource(PanelWidgetsTextModeFn modeFn, PanelWidgetsTextCharFn charFn,
+                                                        PanelWidgetsTextKeyFn keyFn, PanelWidgetsTextImeFn imeFn,
+                                                        PanelWidgetsTextCommitFn commitFn) {
+    m_panelWidgetsTextMode = std::move(modeFn);
+    m_panelWidgetsTextChar = std::move(charFn);
+    m_panelWidgetsTextKey = std::move(keyFn);
+    m_panelWidgetsTextIme = std::move(imeFn);
+    m_panelWidgetsTextCommit = std::move(commitFn);
+}
+
 bool NotificationCenterWindow::HasPanelWidgets() const {
     if (!m_panelWidgetsHeight) return false;
     return m_panelWidgetsHeight(kPanelW - 28.0f) > 0.5f;
@@ -807,6 +817,7 @@ void NotificationCenterWindow::Show(const std::wstring& quickNote, HMONITOR moni
     m_hasDetail = false;
     m_panelClosing = false;
     m_panelCloseSec = 0.0f;
+    m_panelTextEdit = 0;
     m_panelPointerOver = false;
 
     SYSTEMTIME st{};
@@ -883,6 +894,14 @@ void NotificationCenterWindow::FinishHideImmediate() {
     m_panelPointerOver = false;
     m_scrollingAnim = false;
     m_editingNote = false;
+    if (m_panelTextEdit) {
+        if (m_panelWidgetsTextCommit) m_panelWidgetsTextCommit(true);
+        m_panelTextEdit = 0;
+        if (m_hwnd) {
+            const LONG_PTR ex = GetWindowLongPtrW(m_hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(m_hwnd, GWL_EXSTYLE, ex | static_cast<LONG_PTR>(WS_EX_NOACTIVATE));
+        }
+    }
     m_hasDetail = false;
     if (m_hwnd) {
         KillTimer(m_hwnd, kTimerTick);
@@ -1810,6 +1829,13 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                     return 0;
                 }
             }
+            // 在组件区以外点击时结束面板内文本编辑（提交）
+            if (m_panelTextEdit != 0 && !(HasPanelWidgets() && ly >= WidgetsTopDip() && ly <= WidgetsBottomDip())) {
+                if (m_panelWidgetsTextCommit) m_panelWidgetsTextCommit(true);
+                m_panelTextEdit = 0;
+                const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | static_cast<LONG_PTR>(WS_EX_NOACTIVATE));
+            }
 
             // 全部清除按钮（240Hz 纯 GPU 瀑布流交错左滑清除，0 次 D2D 重绘！）
             if (lx >= 104.0f && lx <= 204.0f && ly >= 24.0f && ly <= 54.0f) {
@@ -1856,6 +1882,20 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                 const float availW = kPanelW - 28.0f;
                 if (m_panelWidgetsClick(lx - wx, ly - WidgetsTopDip(), availW, m_widgetScrollSpring.value, hwnd)) {
                     if (m_panelWidgetsRefresh) m_panelWidgetsRefresh();
+                    // 便签 / 天气城市点击后进入文本编辑态，激活面板以接收键盘与 IME
+                    if (m_panelWidgetsTextMode) {
+                        const int mode = m_panelWidgetsTextMode();
+                        if (mode != 0) {
+                            m_panelTextEdit = mode;
+                            const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                            SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
+                                              ex & ~static_cast<LONG_PTR>(WS_EX_NOACTIVATE));
+                            SetForegroundWindow(hwnd);
+                            SetActiveWindow(hwnd);
+                            SetFocus(hwnd);
+                            ImmAssociateContextEx(hwnd, nullptr, IACE_DEFAULT);
+                        }
+                    }
                     Redraw();
                     return 0;
                 }
@@ -1953,7 +1993,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
         }
 
         case WM_IME_STARTCOMPOSITION:
-            if (m_editingNote) {
+            if (m_editingNote || m_panelTextEdit) {
                 if (HIMC himc = ImmGetContext(hwnd)) {
                     COMPOSITIONFORM cf{};
                     cf.dwStyle = CFS_POINT;
@@ -1966,6 +2006,21 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
             break;
 
         case WM_IME_COMPOSITION:
+            if (m_panelTextEdit) {
+                if ((lParam & GCS_RESULTSTR) != 0) {
+                    if (HIMC himc = ImmGetContext(hwnd)) {
+                        const LONG bytes = ImmGetCompositionStringW(himc, GCS_RESULTSTR, nullptr, 0);
+                        if (bytes > 0) {
+                            std::wstring res(static_cast<size_t>(bytes) / sizeof(wchar_t), L'\0');
+                            ImmGetCompositionStringW(himc, GCS_RESULTSTR, res.data(), static_cast<DWORD>(bytes));
+                            if (m_panelWidgetsTextIme) m_panelWidgetsTextIme(res);
+                        }
+                        ImmReleaseContext(hwnd, himc);
+                    }
+                    Redraw();
+                }
+                return 0;
+            }
             if (m_editingNote) {
                 if (HIMC himc = ImmGetContext(hwnd)) {
                     if ((lParam & GCS_COMPSTR) != 0) {
@@ -1999,6 +2054,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
             break;
 
         case WM_IME_ENDCOMPOSITION:
+            if (m_panelTextEdit) return 0;
             if (!m_noteImeComp.empty()) {
                 m_noteImeComp.clear();
                 Redraw();
@@ -2006,6 +2062,11 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
             break;
 
         case WM_CHAR:
+            if (m_panelTextEdit) {
+                if (m_panelWidgetsTextChar) m_panelWidgetsTextChar(static_cast<wchar_t>(wParam));
+                Redraw();
+                return 0;
+            }
             if (m_editingNote) {
                 const wchar_t ch = static_cast<wchar_t>(wParam);
                 bool changed = false;
@@ -2028,6 +2089,36 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
             break;
 
         case WM_KEYDOWN:
+            if (m_panelTextEdit) {
+                const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+                const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                if (ctrl && wParam == 'V') {
+                    if (OpenClipboard(hwnd)) {
+                        if (HANDLE hData = GetClipboardData(CF_UNICODETEXT)) {
+                            if (const wchar_t* ptr = static_cast<const wchar_t*>(GlobalLock(hData))) {
+                                std::wstring clip;
+                                for (const wchar_t* p = ptr; *p; ++p) {
+                                    if (*p == L'\r') continue;
+                                    if (*p == L'\n' || *p == L'\t' || *p >= 0x20) clip.push_back(*p);
+                                }
+                                GlobalUnlock(hData);
+                                if (!clip.empty() && m_panelWidgetsTextIme) m_panelWidgetsTextIme(clip);
+                            }
+                        }
+                        CloseClipboard();
+                    }
+                    Redraw();
+                    return 0;
+                }
+                if (m_panelWidgetsTextKey) m_panelWidgetsTextKey(static_cast<int>(wParam), ctrl, shift);
+                if (!m_panelWidgetsTextMode || m_panelWidgetsTextMode() == 0) {
+                    m_panelTextEdit = 0;
+                    const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | static_cast<LONG_PTR>(WS_EX_NOACTIVATE));
+                }
+                Redraw();
+                return 0;
+            }
             if (wParam == VK_ESCAPE) {
                 if (m_editingNote) {
                     m_editingNote = false;

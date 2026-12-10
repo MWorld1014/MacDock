@@ -1137,6 +1137,8 @@ void DesktopWidgetsWindow::ConfigurePanelWidgets(const std::vector<WidgetConfig>
                                                  const std::wstring& quickNote,
                                                  const std::wstring& docFolderPath) {
     m_shelf.clear();
+    m_panelTextEditKind = 0;
+    m_panelTextInst = nullptr;
     if (!m_gfx) return;
     // 面板库与桌面实例共享主题/透明度/便签/文档目录等控制器级数据（绘制体统一读取这些成员）。
     m_theme = theme;
@@ -1441,10 +1443,39 @@ bool DesktopWidgetsWindow::HandlePanelWidgetClick(float xDipInRegion, float yDip
             return true;
         }
         if (w.cfg.type == L"weather" && m_weather) {
-            // 面板内暂不做内联城市输入（文本输入在后续步骤处理），点击头部以外区域即刷新天气
-            if (!(ly >= 6.0f && ly <= 36.0f)) {
+            // 头部区域进入城市文本输入；主体区域立即刷新天气
+            if (ly >= 6.0f && ly <= 36.0f) {
+                w.editingWeatherCity = true;
+                w.caretVisible = true;
+                w.weatherCityDraft = m_weatherCity;
+                w.weatherEdit.ResetToEnd(w.weatherCityDraft.size());
+                text_edit::SelectAll(w.weatherCityDraft, w.weatherEdit);
+                if (!w.weatherEditFmt) {
+                    w.weatherEditFmt = w.glass.CreateTextFormat(11.6f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                                                                DWRITE_TEXT_ALIGNMENT_LEADING, false);
+                }
+                m_panelTextEditKind = 2;
+                m_panelTextInst = &w;
+            } else {
                 m_weather->RequestRefresh(m_weatherCity, true);
             }
+            return true;
+        }
+        if (w.cfg.type == L"note") {
+            w.editingNote = true;
+            w.caretVisible = true;
+            w.selectingNote = false;
+            if (!w.noteEditFmt) {
+                w.noteEditFmt = w.glass.CreateTextFormat(12.2f, DWRITE_FONT_WEIGHT_NORMAL,
+                                                         DWRITE_TEXT_ALIGNMENT_LEADING, false);
+                if (w.noteEditFmt) {
+                    w.noteEditFmt->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+                    w.noteEditFmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+                }
+            }
+            w.noteEdit.ResetToEnd(m_quickNote.size());
+            m_panelTextEditKind = 1;
+            m_panelTextInst = &w;
             return true;
         }
         if (w.cfg.type == L"battery") {
@@ -1561,6 +1592,102 @@ bool DesktopWidgetsWindow::HandlePanelWidgetContextMenu(float xDipInRegion, floa
         if (m_callbacks.onOpenWidgetManager) m_callbacks.onOpenWidgetManager();
     }
     return true;
+}
+
+void DesktopWidgetsWindow::PanelWidgetTextChar(wchar_t ch) {
+    if (!m_panelTextInst) {
+        m_panelTextEditKind = 0;
+        return;
+    }
+    WidgetInstance& w = *m_panelTextInst;
+    if (m_panelTextEditKind == 1) {
+        bool changed = false;
+        if (ch == L'\r') {
+            changed = text_edit::InsertText(m_quickNote, w.noteEdit, L"\n", 4096);
+        } else if (ch == L'\b') {
+            changed = text_edit::Backspace(m_quickNote, w.noteEdit);
+        } else if (ch >= 0x20 && ch != 127) {
+            changed = text_edit::InsertText(m_quickNote, w.noteEdit, std::wstring(1, ch), 4096);
+        }
+        if (changed && m_callbacks.onNoteChanged) m_callbacks.onNoteChanged(m_quickNote);
+    } else if (m_panelTextEditKind == 2) {
+        if (ch == L'\r') {
+            PanelWidgetTextCommit(true);
+            return;
+        }
+        if (ch == L'\b') {
+            text_edit::Backspace(w.weatherCityDraft, w.weatherEdit);
+        } else if (ch >= 0x20 && ch != 127) {
+            text_edit::InsertText(w.weatherCityDraft, w.weatherEdit, std::wstring(1, ch), 64);
+        }
+    }
+}
+
+void DesktopWidgetsWindow::PanelWidgetTextKey(int vk, bool ctrl, bool shift) {
+    if (!m_panelTextInst) {
+        m_panelTextEditKind = 0;
+        return;
+    }
+    WidgetInstance& w = *m_panelTextInst;
+    if (m_panelTextEditKind == 2 && vk == VK_RETURN) {
+        PanelWidgetTextCommit(true);
+        return;
+    }
+    if (vk == VK_ESCAPE) {
+        PanelWidgetTextCommit(true);
+        return;
+    }
+    std::wstring& buf = (m_panelTextEditKind == 1) ? m_quickNote : w.weatherCityDraft;
+    text_edit::TextEditState& st = (m_panelTextEditKind == 1) ? w.noteEdit : w.weatherEdit;
+    if (ctrl && vk == 'A') {
+        text_edit::SelectAll(buf, st);
+    } else if (vk == VK_LEFT) {
+        text_edit::MoveLeft(buf, st, shift);
+    } else if (vk == VK_RIGHT) {
+        text_edit::MoveRight(buf, st, shift);
+    } else if (vk == VK_HOME) {
+        text_edit::MoveHome(buf, st, shift);
+    } else if (vk == VK_END) {
+        text_edit::MoveEnd(buf, st, shift);
+    } else if (vk == VK_DELETE) {
+        if (text_edit::DeleteForward(buf, st) && m_panelTextEditKind == 1 && m_callbacks.onNoteChanged) {
+            m_callbacks.onNoteChanged(m_quickNote);
+        }
+    }
+}
+
+void DesktopWidgetsWindow::PanelWidgetTextImeResult(const std::wstring& text) {
+    if (!m_panelTextInst || text.empty()) return;
+    WidgetInstance& w = *m_panelTextInst;
+    if (m_panelTextEditKind == 1) {
+        if (text_edit::InsertText(m_quickNote, w.noteEdit, text, 4096) && m_callbacks.onNoteChanged) {
+            m_callbacks.onNoteChanged(m_quickNote);
+        }
+    } else if (m_panelTextEditKind == 2) {
+        text_edit::InsertText(w.weatherCityDraft, w.weatherEdit, text, 64);
+    }
+}
+
+void DesktopWidgetsWindow::PanelWidgetTextCommit(bool commit) {
+    if (m_panelTextInst && m_panelTextEditKind == 2) {
+        WidgetInstance& w = *m_panelTextInst;
+        w.editingWeatherCity = false;
+        w.weatherEdit.imeComp.clear();
+        if (commit) {
+            const std::wstring nextCity = Str::Trim(w.weatherCityDraft);
+            m_weatherCity = nextCity;
+            w.lastWeatherSig.clear();
+            if (m_weather) m_weather->RequestRefresh(m_weatherCity, true);
+            if (m_callbacks.onWeatherCityChanged) m_callbacks.onWeatherCityChanged(m_weatherCity);
+        }
+    } else if (m_panelTextInst && m_panelTextEditKind == 1) {
+        WidgetInstance& w = *m_panelTextInst;
+        w.editingNote = false;
+        w.selectingNote = false;
+        w.noteEdit.imeComp.clear();
+    }
+    m_panelTextEditKind = 0;
+    m_panelTextInst = nullptr;
 }
 
 void DesktopWidgetsWindow::CreateInstance(const std::vector<WidgetConfig>& groupMembers) {
