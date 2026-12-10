@@ -1579,7 +1579,9 @@ void StageManager::RebuildCards() {
         }
     }
 
-    auto inactiveKeys = m_logic.InactiveGroups(m_maxGroups);
+    // 多取一些候选（多取 8 个），以便在下面过滤掉重复/失效键后仍能补足上限；
+    // InactiveGroups 仅做“排序取前 N”，不感知应用是否真有窗口，重复键会白占名额。
+    auto inactiveKeys = m_logic.InactiveGroups(m_maxGroups + 8);
     // 收缩动画一开始就预放行正在收纳的应用：此刻窗口可能尚未报告 IsIconic，窗口同步也被飞行期间跳过，
     // 若不预先建卡，卡片会等到落点后才出现并整组重排（“落点后又跳一下”）。这里把它并入非活动列表，
     // 后续的“钉到首位 + 上限截断”会把它放到最终槽位，其余卡片同时让位。
@@ -1671,10 +1673,27 @@ void StageManager::RebuildCards() {
         }
     }
 
-    // 补卡（显示桌面托管 / 全最小化活动应用）可能让总数超过设置上限，这里统一截断：
-    // 优先保留刚补进来的“可点回”卡片，再按最近使用顺序保留其余卡片。
-    if (m_maxGroups > 0 && static_cast<int>(inactiveKeys.size()) > m_maxGroups) {
-        inactiveKeys.resize(static_cast<size_t>(m_maxGroups));
+    // 关键修复：按“能真正建成卡片的应用”过滤并去重后，再截到上限。
+    // 否则 recentOrder 里的重复键（同一应用出现两次）或已无存活窗口的失效键会白占名额，
+    // 使左侧条实际卡片数比设置上限少一张、且每次重建都少（即用户反馈的“少一个且不更新”）。
+    {
+        std::vector<std::wstring> finalKeys;
+        finalKeys.reserve(inactiveKeys.size());
+        std::unordered_set<std::wstring> keptApps;
+        for (const auto& key : inactiveKeys) {
+            auto it = std::find_if(m_apps.begin(), m_apps.end(),
+                                   [&](const TrackedApp& a) { return a.key == key; });
+            if (it == m_apps.end() || it->windows.empty()) continue;
+            bool alive = false;
+            for (const auto& w : it->windows) {
+                if (w.hwnd && IsWindow(w.hwnd)) { alive = true; break; }
+            }
+            if (!alive) continue;
+            if (!keptApps.insert(it->key).second) continue;  // 同一应用只保留一张卡
+            finalKeys.push_back(it->key);
+            if (m_maxGroups > 0 && static_cast<int>(finalKeys.size()) >= m_maxGroups) break;
+        }
+        inactiveKeys.swap(finalKeys);
     }
 
     if (inactiveKeys.empty()) {

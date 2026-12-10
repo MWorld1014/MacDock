@@ -132,7 +132,7 @@ struct StageSelectionLogic {
 
     std::vector<std::wstring> InactiveGroups(int maxGroups) const {
         std::vector<std::wstring> out;
-        const int limit = std::clamp(maxGroups, 1, 8);
+        const int limit = std::clamp(maxGroups, 1, 64);
         for (const auto& k : recentOrder) {
             if (!IsActive(k)) {
                 out.push_back(k);

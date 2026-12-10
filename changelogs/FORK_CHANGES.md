@@ -691,6 +691,21 @@
 
 ---
 
+## 57. 台前调度：左侧条“少一张且不更新”的真正根因——重复键占满上限名额
+
+提交：本提交
+
+- **背景**：第 56 条把回显路径接入 `m_restoringKeys` 抑制后，用户坚持“必定复现”，要求用真实点桌面流程复测。用真实入口 `ToggleShowDesktop()`（等价空白桌面点击，走 `ShowDesktop/ExitShowDesktop/RestoreOrActivateWindow` 全状态机）加临时日志复现，抓到决定性证据：`RebuildCards` 里 `inactive={code.exe,code.exe,idea64.exe,typora.exe,feishu.exe}`——**同一应用 `code.exe` 在 `recentOrder` 里出现两次**，`InactiveGroups(5)` 按“排序取前 5”把它算成两个名额，但建卡循环按应用去重，第二个重复项只能建一张卡（或该键已失效直接跳过），于是 `cards` 只有 4 张。每次重建都如此 → “少一张且不更新”。
+- **根因**：`StageSelectionLogic::InactiveGroups(maxGroups)` 只做“按 recentOrder 排序取前 N”，不感知应用是否真有窗口、也不去重；`recentOrder` 里一旦出现重复/失效键（同一应用两个 key 变体，或历史残留键），它就会占掉一个显示名额却产不出卡片，使左侧条永远比上限少一张。
+- **改法**：
+  1. `RebuildCards` 取候选时改为 `InactiveGroups(m_maxGroups + 8)`（多取 8 个余量），随后新增“按可建卡的应用过滤并去重、再截到上限”的一步：逐键解析到 `TrackedApp`，要求存在至少一个存活窗口（`IsWindow`），并按应用 `key` 去重，取满 `m_maxGroups` 个唯一应用为止。这样重复/失效键不再占用名额，被挤掉的真实后台卡会被补回。
+  2. `StageSelectionLogic::InactiveGroups` 的内部上限由 `clamp(...,1,8)` 放宽到 `clamp(...,1,64)`，允许调用方索取足够多的候选（其余调用仍传 `maxGroups`，行为不变；单测 `InactiveGroups(5)` 不受影响）。
+- **与第 56 条的关系**：56 条的抑制仍保留（防止慢速 `SW_RESTORE` 期间给正在恢复的应用多补一张卡，属另一类瞬态），但用户所见的**持续少一张**是本次的重复键问题，已由本条修正。
+- **涉及文件**：`src/stage/StageManager.cpp`、`src/stage/StageLogic.h`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed（含 `InactiveGroups` 相关用例）。用真实入口 `ToggleShowDesktop()` 复测：修复前日志 `inactive` 有重复 `code.exe`、`cards` 仅 4 张；修复后 `inactive` 与 `cards` 均为 5 个不重复应用（`explorer,code,idea64,typora,feishu`），截图确认左侧条为 5 张。真实鼠标点桌面受本机 Antumi 常驻前台与桌面图标影响不稳定，故以 `ToggleShowDesktop()` 这一真实入口驱动同一状态机复测。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。
