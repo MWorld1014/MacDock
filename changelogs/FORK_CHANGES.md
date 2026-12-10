@@ -626,6 +626,19 @@
 
 ---
 
+## 52. 台前调度最小化：收缩开始即插入卡片、落点与卡片位置逐帧一致
+
+提交：本提交
+
+- **条目 51 为什么没生效**：51 只是把 `UpdateApps` 的飞行守卫改成“收缩时允许重建”，但真正的问题在更上层——`DockWindow` 的窗口同步定时器在 `IsFlyAnimating()` 时**整段跳过** `SyncRunningApps()`（`DockWindow.cpp` 的 `kTimerWindowSync` 分支），`UpdateApps` 根本不会被调用。于是卡片仍要等落点后（`FinishFlySwapAndCommit`）才重建，表现为“最下面一张先消失 → 窗口缩成卡片落到最上面 → 落点后又整组重算高度掉一下”。
+- **收缩一开始就插入卡片**：`AnimateMinimizeToStage` 在启动动画时立即把该应用按最终槽位并入左侧条模型（新增 `m_forcedInactiveKey` 预先放行正在收纳的应用），其余卡片同时弹簧让位；起飞卡片本身由 `launchingKey` 在栏目里隐身，不会与飞行层分身。
+- **落点与卡片逐帧一致**：收缩期间在 `Step` 内把这张卡每帧钉死在它的 `targetYDip`（它隐身、弹簧没有观感价值），`RedrawFlyOverlay` 的飞行终点改用 `targetYDip` 而非弹簧当前值，保证缩窗图像落到的就是卡片最终所在位置。新建卡片时也不再给收纳卡加“从上一格滑入”的起始偏移（`snapStowed`）。
+- **卡片不丢兜底**：`RebuildCards` 增加兜底——刚收纳的应用若因窗口同步延迟/新开窗口保护仍被当成活动组，只要其窗口确实都已最小化，也保留一张可点回的卡片，避免落点交接后卡片突然消失。
+- **涉及文件**：`src/stage/StageManager.{h,cpp}`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed。真机脚本驱动（2560×1600@150%、上限 5 卡）：单窗口应用（mspaint）最小化，日志显示飞行全程 `yDip == targetYDip == 197.3`、终点 `top == 350.0`，提交时 `stowedY == 197.3` 且卡片保留；已有卡片的应用（Antumi）同样由旧的 73.9（比目标高一整格）收敛到 197.3。注：多窗口应用只最小化其中一个窗口时不出卡（另一个窗口仍可见，属正确行为）。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。

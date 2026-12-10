@@ -393,6 +393,7 @@ void StageManager::RestoreAllDwmTransitions() {
 
 void StageManager::FinishFlySwapAndCommit() {
     const bool wasShrinkToStage = m_fly.shrinkToStage;
+    m_forcedInactiveKey.clear();
     // 若动画中途被打断，确保待恢复目标窗口一定被恢复激活，不丢失窗口！
     if (m_fly.active && !m_fly.restoreTriggered) {
         m_fly.restoreTriggered = true;
@@ -878,10 +879,7 @@ void StageManager::UpdateApps(const std::vector<TrackedApp>& apps) {
     }
 
     // 飞入过渡动画播放期间暂缓重建卡片与 CheckAutoHide，彻底杜绝 45ms 后中断动画导致左栏重绘闪跳与 Z 序倒置！
-    // 例外：最小化收缩（shrinkToStage）要求卡片模型与“落到左侧条”动画同步——新卡入位、其余卡片让位、
-    // 超限的最旧卡移除必须在收缩过程中就完成；否则会先飞到占位、落点后再整组重排（用户看到“落下又跳一下”）。
-    // 普通点卡片切换舞台的飞入（shrinkToStage=false）仍保持延迟，不受影响。
-    if (m_fly.active && !m_fly.shrinkToStage) {
+    if (m_fly.active) {
         m_deferredUpdateAfterFly = true;
         return;
     }
@@ -1179,6 +1177,16 @@ bool StageManager::AnimateMinimizeToStage(HWND hwnd) {
     m_recentlyMinimizedByStageMs[hwnd] = GetTickCount64();
     m_lastStowedHwnd = hwnd;
     m_lastStowedKey = owner->key;
+    // 收缩动画期间这张卡在左侧条隐身（见 Redraw），它“从上一格滑入”的入场弹簧没有观感价值，
+    // 却会让动画进行中卡片尚未落到最终槽位，落点交接后再回弹一下。这里直接把它的 y 钉到最终槽位。
+    if (auto ait = m_cardAnims.find(owner->key); ait != m_cardAnims.end()) {
+        ait->second.yDip.Snap(targetYDip);
+        ait->second.yDip.target = targetYDip;
+    }
+    // 立即把该应用按最终槽位插入左侧条模型，其余卡片同步让位；起飞卡片此刻已在栏目隐身（launchingKey）。
+    // 不再等窗口同步（飞行期间被整体跳过），避免“先飞到占位、落点后再整组重排”。
+    m_forcedInactiveKey = owner->key;
+    RebuildCards();
 
     // 起飞的卡片在左侧条立即隐身，避免飞行途中与栏内新卡片同时出现“分身”重影
     if (m_stripHwnd && IsWindowVisible(m_stripHwnd)) {
@@ -1405,6 +1413,13 @@ void StageManager::RebuildCards() {
     }
 
     auto inactiveKeys = m_logic.InactiveGroups(m_maxGroups);
+    // 收缩动画一开始就预放行正在收纳的应用：此刻窗口可能尚未报告 IsIconic，窗口同步也被飞行期间跳过，
+    // 若不预先建卡，卡片会等到落点后才出现并整组重排（“落点后又跳一下”）。这里把它并入非活动列表，
+    // 后续的“钉到首位 + 上限截断”会把它放到最终槽位，其余卡片同时让位。
+    if (!m_forcedInactiveKey.empty() &&
+        std::find(inactiveKeys.begin(), inactiveKeys.end(), m_forcedInactiveKey) == inactiveKeys.end()) {
+        inactiveKeys.insert(inactiveKeys.begin(), m_forcedInactiveKey);
+    }
     // 显示桌面藏下去、但台前调度仍视为活动的应用：补进卡片列表，用户可点卡恢复。
     // 仅当该应用所有窗口都已最小化才补卡，避免给仍在桌面的应用多画一张卡。
     // 这批卡片要优先占用显示名额（插到最前），否则在卡片已满时会被上限直接截掉，
@@ -1457,6 +1472,24 @@ void StageManager::RebuildCards() {
         // 最近退场的应用排在最上，与 macOS 左侧条“最近使用在上”的顺序一致
         for (auto it = minimizedActiveKeys.rbegin(); it != minimizedActiveKeys.rend(); ++it) {
             inactiveKeys.insert(inactiveKeys.begin(), *it);
+        }
+    }
+
+    // 兜底：刚被收纳进左栏的应用，若窗口同步延迟把它仍判为活动组（如新开窗口保护期），
+    // 只要其窗口确实都已最小化，也保留一张可点回的卡片，避免落点后卡片突然消失。
+    if (!m_lastStowedKey.empty() &&
+        std::find(inactiveKeys.begin(), inactiveKeys.end(), m_lastStowedKey) == inactiveKeys.end()) {
+        auto appIt = std::find_if(m_apps.begin(), m_apps.end(),
+                                  [&](const TrackedApp& a) { return a.key == m_lastStowedKey; });
+        if (appIt != m_apps.end() && !appIt->windows.empty()) {
+            bool anyVisible = false;
+            for (const auto& w : appIt->windows) {
+                if (w.hwnd && IsWindow(w.hwnd) && IsWindowVisible(w.hwnd) && !IsIconic(w.hwnd)) {
+                    anyVisible = true;
+                    break;
+                }
+            }
+            if (!anyVisible) inactiveKeys.insert(inactiveKeys.begin(), m_lastStowedKey);
         }
     }
 
@@ -1643,7 +1676,8 @@ void StageManager::RebuildCards() {
             if (entryIdx < oldKeysForEntry.size() && oldKeysForEntry[entryIdx] != card.appKey) {
                 pushDown = std::find(inactiveKeys.begin(), inactiveKeys.end(), oldKeysForEntry[entryIdx]) != inactiveKeys.end();
             }
-            const float startY = pushDown ? (curY - pitch) : curY;
+            const bool snapStowed = (card.appKey == m_lastStowedKey);
+            const float startY = (pushDown && !snapStowed) ? (curY - pitch) : curY;
             anim.yDip.Snap(startY);
             anim.yDip.target = curY;
             anim.hover.Snap(0.0f);
@@ -1757,6 +1791,19 @@ bool StageManager::Step(float dt) {
         auto& anim = m_cardAnims[c.appKey];
         anim.hover.target = (!m_menuOverlayActive && static_cast<int>(i) == m_hoverIndex) ? 1.0f : 0.0f;
         anim.yDip.target = c.targetYDip;
+
+        // 收缩动画期间，正被收纳的那张卡在栏目里隐身（由飞行层代表），它自身的重排/入场弹簧没有观感价值，
+        // 却会让它在落点交接时还没到位（曾出现 yDip 比目标高一整格的“先更靠上再落下”）。这里每帧把它钉死在目标槽位。
+        if (m_fly.active && m_fly.shrinkToStage && !m_fly.waitingRestoreCommit && !m_lastStowedKey.empty() &&
+            c.appKey == m_lastStowedKey) {
+            anim.yDip.Snap(c.targetYDip);
+            anim.appear.Snap(1.0f);
+            c.yDip = c.targetYDip;
+            c.appearVal = 1.0f;
+            stripDirty = true;
+            animating = true;
+            continue;
+        }
 
         const bool m1 = anim.hover.Step(safeDt, hoverSp, 0.002f);
         const bool m2 = anim.yDip.Step(safeDt, moveSp, 0.04f);
@@ -2026,7 +2073,7 @@ void StageManager::RedrawFlyOverlay() {
                                [&](const GroupCard& c) { return c.appKey == m_lastStowedKey; });
         if (it != m_cards.end()) {
             const float leftPx = static_cast<float>(m_stripScreenX - m_monLeftPx) + it->xDip * m_dpiScale;
-            const float topPx = static_cast<float>(m_stripScreenY - m_monTopPx) + it->yDip * m_dpiScale;
+            const float topPx = static_cast<float>(m_stripScreenY - m_monTopPx) + it->targetYDip * m_dpiScale;
             m_fly.outEndPx = D2D1::RectF(leftPx, topPx, leftPx + it->wDip * m_dpiScale,
                                          topPx + it->hDip * m_dpiScale);
         }
