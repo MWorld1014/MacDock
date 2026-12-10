@@ -1277,6 +1277,30 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
             SaveConfigSync(m_config);
             m_settings.SyncConfig(m_config);
         },
+        // 面板内组件拖拽排序后：按给定 id 顺序重排 m_config.widgets 中「面板」组件的相对次序并持久化。
+        [this](const std::vector<std::wstring>& orderedPanelIds) {
+            std::vector<size_t> panelSlots;
+            for (size_t i = 0; i < m_config.widgets.size(); ++i) {
+                if (WidgetShownInPanel(m_config.widgets[i])) panelSlots.push_back(i);
+            }
+            if (panelSlots.size() != orderedPanelIds.size()) return;
+            std::vector<WidgetConfig> reordered;
+            reordered.reserve(orderedPanelIds.size());
+            for (const auto& id : orderedPanelIds) {
+                for (const auto& w : m_config.widgets) {
+                    if (w.id == id) {
+                        reordered.push_back(w);
+                        break;
+                    }
+                }
+            }
+            if (reordered.size() != orderedPanelIds.size()) return;
+            for (size_t j = 0; j < panelSlots.size(); ++j) {
+                m_config.widgets[panelSlots[j]] = reordered[j];
+            }
+            SaveConfigSync(m_config);
+            m_settings.SyncConfig(m_config);
+        },
     }, &m_clipboardService);
 
     m_desktopBoxes.Initialize(hInst, m_comp, m_gfx, m_contextMenu, {
@@ -1303,6 +1327,15 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
         [this]() { m_desktopWidgets.RefreshPanelWidgetData(); },
         [this](float x, float y, float availW, float scroll, HWND owner) {
             return m_desktopWidgets.HandlePanelWidgetClick(x, y, availW, scroll, owner);
+        });
+    m_notificationCenter.SetPanelWidgetDragSource(
+        [this](float x, float y, float availW, float scroll) {
+            return m_desktopWidgets.PanelWidgetHitIndex(x, y, availW, scroll);
+        },
+        [this](int from, int to) { return m_desktopWidgets.PanelWidgetMoveDrag(from, to); },
+        [this]() { m_desktopWidgets.PanelWidgetCommitOrder(); },
+        [this](float x, float y, float availW, float scroll, HWND owner) {
+            return m_desktopWidgets.HandlePanelWidgetContextMenu(x, y, availW, scroll, owner);
         });
 
     m_hotkeys.Initialize(m_renderHwnd, [this](HotkeyAction act) { HandleHotkeyAction(act); });

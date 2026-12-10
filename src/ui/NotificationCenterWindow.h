@@ -41,6 +41,12 @@ public:
     using PanelWidgetsClickFn =
         std::function<bool(float xDipInRegion, float yDipInRegion, float availWDip, float scrollDip,
                            HWND dialogOwner)>;
+    using PanelWidgetsHitFn = std::function<int(float xDipInRegion, float yDipInRegion, float availWDip,
+                                                float scrollDip)>;
+    using PanelWidgetsMoveFn = std::function<bool(int fromIndex, int toIndex)>;
+    using PanelWidgetsCommitFn = std::function<void()>;
+    using PanelWidgetsContextFn =
+        std::function<bool(float xDipInRegion, float yDipInRegion, float availWDip, float scrollDip, HWND owner)>;
 
     NotificationCenterWindow() = default;
     NotificationCenterWindow(const NotificationCenterWindow&) = delete;
@@ -61,6 +67,9 @@ public:
     // heightFn 量内容高度，drawFn 绘制网格，refreshFn 在面板打开期间按定时器拉取最新数据
     void SetPanelWidgetSource(PanelWidgetsHeightFn heightFn, PanelWidgetsDrawFn drawFn,
                               std::function<void()> refreshFn = {}, PanelWidgetsClickFn clickFn = {});
+    // 面板内组件拖拽排序与右键菜单数据源（命中/移动/提交顺序/右键菜单）
+    void SetPanelWidgetDragSource(PanelWidgetsHitFn hitFn, PanelWidgetsMoveFn moveFn, PanelWidgetsCommitFn commitFn,
+                                  PanelWidgetsContextFn contextFn = {});
 
     // 接入主循环 240Hz VSync 硬件合成时钟（返回 true 表示仍有通知横幅/面板/卡片动画在进行中）
     bool Step(float dt);
@@ -221,7 +230,17 @@ private:
     PanelWidgetsHeightFn m_panelWidgetsHeight;
     PanelWidgetsDrawFn m_panelWidgetsDraw;
     PanelWidgetsClickFn m_panelWidgetsClick;
+    PanelWidgetsHitFn m_panelWidgetsHit;
+    PanelWidgetsMoveFn m_panelWidgetsMove;
+    PanelWidgetsCommitFn m_panelWidgetsCommit;
+    PanelWidgetsContextFn m_panelWidgetsContext;
     std::function<void()> m_panelWidgetsRefresh;
+    // 面板组件拖拽状态
+    bool m_widgetDragCandidate = false;
+    bool m_widgetDragging = false;
+    int m_widgetDragIndex = -1;
+    POINT m_widgetDragStartScreen{};
+    float m_widgetDragStartYDip = 0.0f;
     bool m_hasDetail = false;
     SystemNotificationItem m_detailItem{};
 

@@ -381,6 +381,19 @@
 
 ---
 
+## 32. 面板内小组件交互（第 3 档：拖拽排序 + 右键菜单）
+
+提交：本提交
+
+- **拖拽排序**：`NotificationCenterWindow` 新增组件区拖拽状态机——`WM_LBUTTONDOWN` 命中卡片即记录起点并 `SetCapture`，`WM_MOUSEMOVE` 超过 5 DIP 阈值后进入拖拽、按光标所在卡片实时就地移动（`m_panelWidgetsMove`），`WM_LBUTTONUP` 松手时提交顺序（`m_panelWidgetsCommit`）并消费本次抬起；未拖动则继续走点击交互。`WM_CAPTURECHANGED` 清理拖拽状态，`Show` 打开时重置。
+- **顺序持久化**：`DesktopWidgetsWindow` 新增 `PanelWidgetHitIndex` / `PanelWidgetMoveDrag`（`std::rotate` 就地换位）/ `PanelWidgetCommitOrder`，并通过新回调 `onPanelWidgetOrderChanged(orderedPanelIds)` 交给 `DockWindow`：按 id 顺序重排 `m_config.widgets` 中「面板」组件所在槽位并 `SaveConfigSync`，面板顺序与设置页 ▲▼ 共用同一份配置。
+- **右键菜单**：`DesktopWidgetsWindow::HandlePanelWidgetContextMenu` 命中卡片后弹出原生菜单，按组件类型给出快捷动作（天气刷新 / AI 设置 / 文档切换与打开 / 剪贴板清空分类与全部 / 音乐播放器）以及「在设置中管理小组件…」；`NotificationCenterWindow` 在组件区 `WM_RBUTTONUP` 用 `m_contextMenuOpen` 包裹弹出过程，避免菜单激活导致面板失活自动隐藏。
+- **取舍**：按确认，面板内**不做**组件堆叠组合（组合仅保留在桌面组件），面板排序只做整卡上下拖动。
+- **涉及文件**：`src/ui/DesktopWidgetsWindow.{h,cpp}`、`src/ui/NotificationCenterWindow.{h,cpp}`、`src/dock/DockWindow.cpp`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed；隔离实例（clock/weather/calendar/pomodoro 设为面板）实测把「时钟」卡向下拖到「天气」卡下方后，面板即时变为「天气在上、时钟在下」，且配置 `widgets` 顺序同步为 weather/clock 并跨重开面板保持；右键组件弹出菜单窗口（原生 `#32768`）出现后按 Esc 关闭，进程保持响应。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。

@@ -1464,6 +1464,105 @@ bool DesktopWidgetsWindow::HandlePanelWidgetClick(float xDipInRegion, float yDip
     return false;
 }
 
+int DesktopWidgetsWindow::PanelWidgetHitIndex(float xDipInRegion, float yDipInRegion, float availWDip,
+                                              float scrollDip) const {
+    if (m_shelf.empty() || availWDip <= 1.0f) return -1;
+    const float gap = kPanelWidgetGap;
+    float yDip = -scrollDip;
+    for (size_t i = 0; i < m_shelf.size(); ++i) {
+        const auto& inst = m_shelf[i];
+        if (!inst) continue;
+        const float k = availWDip / std::max(1.0f, inst->widthDip);
+        const float hDip = inst->heightDip * k;
+        const float top = yDip;
+        const float bot = yDip + hDip;
+        if (yDipInRegion >= top && yDipInRegion <= bot) {
+            if (xDipInRegion < 0.0f || xDipInRegion > availWDip) return -1;
+            return static_cast<int>(i);
+        }
+        yDip += hDip + gap;
+    }
+    return -1;
+}
+
+bool DesktopWidgetsWindow::PanelWidgetMoveDrag(int fromIndex, int toIndex) {
+    const int n = static_cast<int>(m_shelf.size());
+    if (fromIndex < 0 || toIndex < 0 || fromIndex >= n || toIndex >= n || fromIndex == toIndex) return false;
+    auto it = m_shelf.begin();
+    if (fromIndex < toIndex) {
+        std::rotate(it + fromIndex, it + fromIndex + 1, it + toIndex + 1);
+    } else {
+        std::rotate(it + toIndex, it + fromIndex, it + fromIndex + 1);
+    }
+    return true;
+}
+
+void DesktopWidgetsWindow::PanelWidgetCommitOrder() {
+    if (!m_callbacks.onPanelWidgetOrderChanged) return;
+    std::vector<std::wstring> ids;
+    ids.reserve(m_shelf.size());
+    for (auto& inst : m_shelf) {
+        if (inst) ids.push_back(inst->cfg.id);
+    }
+    m_callbacks.onPanelWidgetOrderChanged(ids);
+}
+
+bool DesktopWidgetsWindow::HandlePanelWidgetContextMenu(float xDipInRegion, float yDipInRegion, float availWDip,
+                                                        float scrollDip, HWND owner) {
+    const int idx = PanelWidgetHitIndex(xDipInRegion, yDipInRegion, availWDip, scrollDip);
+    if (idx < 0 || idx >= static_cast<int>(m_shelf.size()) || !m_shelf[idx]) return false;
+    WidgetInstance& w = *m_shelf[idx];
+    const std::wstring type = w.cfg.type;
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return false;
+    bool hasAny = false;
+    auto add = [&](UINT id, const wchar_t* lbl) {
+        AppendMenuW(menu, MF_STRING, id, lbl);
+        hasAny = true;
+    };
+    if (type == L"weather") add(1, L"↻ 立即刷新实时天气");
+    if (type == L"ai") add(5, L"配置 AI 额度服务商…");
+    if (type == L"docs") {
+        add(6, L"📂 切换文档映射文件夹…");
+        add(7, L"↗ 在资源管理器中打开映射目录");
+    }
+    if (type == L"clipboard" && m_clipboard) {
+        add(8, L"🧹 清空当前分类未置顶记录");
+        add(9, L"🗑 清空全部未置顶剪贴板历史");
+    }
+    if (type == L"music") add(20, L"打开音乐播放器");
+    if (hasAny) AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, 99, L"在设置中管理小组件…");
+    POINT pt{};
+    GetCursorPos(&pt);
+    const UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, pt.x, pt.y, 0, owner,
+                                    nullptr);
+    DestroyMenu(menu);
+    if (cmd == 0) return true;
+    if (cmd == 1 && m_weather) {
+        m_weather->RequestRefresh(m_weatherCity, true);
+    } else if (cmd == 5) {
+        if (m_callbacks.onOpenAiSettings) m_callbacks.onOpenAiSettings();
+    } else if (cmd == 6) {
+        if (owner) ChooseDocsMappedFolder(owner);
+    } else if (cmd == 7) {
+        Launcher::Launch(EffectiveDocFolderPath());
+    } else if (cmd == 8 && m_clipboard) {
+        m_clipboard->ClearCategory(w.clipCategory);
+        w.clipThumbGpu.clear();
+        RefreshClipboardWidgets();
+    } else if (cmd == 9 && m_clipboard) {
+        m_clipboard->ClearCategory(clipboard_logic::ClipboardCategory::All);
+        w.clipThumbGpu.clear();
+        RefreshClipboardWidgets();
+    } else if (cmd == 20) {
+        if (m_callbacks.onOpenMusicPlayer) m_callbacks.onOpenMusicPlayer();
+    } else if (cmd == 99) {
+        if (m_callbacks.onOpenWidgetManager) m_callbacks.onOpenWidgetManager();
+    }
+    return true;
+}
+
 void DesktopWidgetsWindow::CreateInstance(const std::vector<WidgetConfig>& groupMembers) {
     if (!m_hInst || !m_host || !m_gfx || groupMembers.empty()) return;
     auto inst = std::make_unique<WidgetInstance>();

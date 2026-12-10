@@ -523,6 +523,15 @@ void NotificationCenterWindow::SetPanelWidgetSource(PanelWidgetsHeightFn heightF
     m_panelWidgetsClick = std::move(clickFn);
 }
 
+void NotificationCenterWindow::SetPanelWidgetDragSource(PanelWidgetsHitFn hitFn, PanelWidgetsMoveFn moveFn,
+                                                        PanelWidgetsCommitFn commitFn,
+                                                        PanelWidgetsContextFn contextFn) {
+    m_panelWidgetsHit = std::move(hitFn);
+    m_panelWidgetsMove = std::move(moveFn);
+    m_panelWidgetsCommit = std::move(commitFn);
+    m_panelWidgetsContext = std::move(contextFn);
+}
+
 bool NotificationCenterWindow::HasPanelWidgets() const {
     if (!m_panelWidgetsHeight) return false;
     return m_panelWidgetsHeight(kPanelW - 28.0f) > 0.5f;
@@ -834,6 +843,9 @@ void NotificationCenterWindow::Show(const std::wstring& quickNote, HMONITOR moni
     m_widgetScrollSpring.Snap(0.0f);
     m_widgetScrollingAnim = false;
     m_widgetMaxScrollDip = 0.0f;
+    m_widgetDragCandidate = false;
+    m_widgetDragging = false;
+    m_widgetDragIndex = -1;
 
     // 严密夹紧在显示器边界以内（VIS-09）：安全保证 hi >= lo，防止超低分辨率下 std::clamp 断言/溢画
     const int minLeft = static_cast<int>(mi.rcMonitor.left);
@@ -1555,6 +1567,32 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
             if (LOWORD(wParam) == WA_INACTIVE && !m_contextMenuOpen) Hide(true);
             return 0;
 
+        case WM_LBUTTONDOWN: {
+            // 记录面板组件区按下点，供拖拽排序使用（未超过阈值则按普通点击在 WM_LBUTTONUP 处理）
+            m_widgetDragCandidate = false;
+            m_widgetDragging = false;
+            m_widgetDragIndex = -1;
+            if (!m_hasDetail && HasPanelWidgets() && m_panelWidgetsHit) {
+                const float padDip = m_glass.ShadowPadPx() / m_dpiScale;
+                const float lx = static_cast<float>(GET_X_LPARAM(lParam)) / m_dpiScale - padDip;
+                const float ly = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale - padDip;
+                if (ly >= WidgetsTopDip() && ly <= WidgetsBottomDip()) {
+                    const float wx = 14.0f;
+                    const float availW = kPanelW - 28.0f;
+                    const int idx = m_panelWidgetsHit(lx - wx, ly - WidgetsTopDip(), availW,
+                                                      m_widgetScrollSpring.value);
+                    if (idx >= 0 && m_panelWidgetsMove) {
+                        m_widgetDragCandidate = true;
+                        m_widgetDragIndex = idx;
+                        m_widgetDragStartYDip = ly;
+                        GetCursorPos(&m_widgetDragStartScreen);
+                        SetCapture(hwnd);
+                    }
+                }
+            }
+            break;
+        }
+
         case WM_TIMER:
             if (wParam == kTimerIdleGpuTrim) {
                 KillTimer(hwnd, kTimerIdleGpuTrim);
@@ -1618,6 +1656,28 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
             const float padDip = m_glass.ShadowPadPx() / m_dpiScale;
             const float lx = static_cast<float>(GET_X_LPARAM(lParam)) / m_dpiScale - padDip;
             const float ly = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale - padDip;
+            // 面板组件拖拽排序：超过阈值后按光标所在卡片实时就地移动
+            if (m_widgetDragCandidate) {
+                const float dyDip = ly - m_widgetDragStartYDip;
+                if (!m_widgetDragging && (dyDip > 5.0f || dyDip < -5.0f)) {
+                    m_widgetDragging = true;
+                }
+                if (m_widgetDragging && m_panelWidgetsHit && m_panelWidgetsMove) {
+                    const float wx = 14.0f;
+                    const float availW = kPanelW - 28.0f;
+                    float hy = ly;
+                    if (hy < WidgetsTopDip() + 1.0f) hy = WidgetsTopDip() + 1.0f;
+                    if (hy > WidgetsBottomDip() - 1.0f) hy = WidgetsBottomDip() - 1.0f;
+                    const int target = m_panelWidgetsHit(lx - wx, hy - WidgetsTopDip(), availW,
+                                                         m_widgetScrollSpring.value);
+                    if (target >= 0 && target != m_widgetDragIndex &&
+                        m_panelWidgetsMove(m_widgetDragIndex, target)) {
+                        m_widgetDragIndex = target;
+                        Redraw();
+                    }
+                    return 0;
+                }
+            }
             if (!m_hasDetail) {
                 const float cardW = kPanelW - 28.0f;
                 const float scrollDip = m_scrollSpring.value;
@@ -1658,11 +1718,33 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
             }
             return 0;
 
+        case WM_CAPTURECHANGED:
+            // 捕获被抢走（切窗/右键菜单等）时放弃本次拖拽，避免状态卡死
+            m_widgetDragCandidate = false;
+            m_widgetDragging = false;
+            m_widgetDragIndex = -1;
+            return 0;
+
         case WM_RBUTTONUP: {
             if (!m_hasDetail) {
                 const float padDip = m_glass.ShadowPadPx() / m_dpiScale;
                 const float lx = static_cast<float>(GET_X_LPARAM(lParam)) / m_dpiScale - padDip;
                 const float ly = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale - padDip;
+                // 面板组件区右键菜单（拖拽排序之外的类型快捷动作）
+                if (HasPanelWidgets() && m_panelWidgetsContext && ly >= WidgetsTopDip() &&
+                    ly <= WidgetsBottomDip()) {
+                    const float wx = 14.0f;
+                    const float availW = kPanelW - 28.0f;
+                    m_contextMenuOpen = true;
+                    const bool handled = m_panelWidgetsContext(lx - wx, ly - WidgetsTopDip(), availW,
+                                                               m_widgetScrollSpring.value, hwnd);
+                    m_contextMenuOpen = false;
+                    if (handled) {
+                        if (m_panelWidgetsRefresh) m_panelWidgetsRefresh();
+                        Redraw();
+                        return 0;
+                    }
+                }
                 if (ly >= NotifTopDip() && ly <= NotifBottomDip()) {
                     const float cardW = kPanelW - 28.0f;
                     const float scrollDip = m_scrollSpring.value;
@@ -1715,6 +1797,19 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
             const float padDip = m_glass.ShadowPadPx() / m_dpiScale;
             const float lx = static_cast<float>(GET_X_LPARAM(lParam)) / m_dpiScale - padDip;
             const float ly = static_cast<float>(GET_Y_LPARAM(lParam)) / m_dpiScale - padDip;
+
+            // 面板组件拖拽结束：真正拖动则提交顺序并消费本此抬起；未拖动则继续走普通点击
+            if (m_widgetDragCandidate || m_widgetDragging) {
+                const bool wasDragging = m_widgetDragging;
+                m_widgetDragCandidate = false;
+                m_widgetDragging = false;
+                if (GetCapture() == hwnd) ReleaseCapture();
+                if (wasDragging) {
+                    if (m_panelWidgetsCommit) m_panelWidgetsCommit();
+                    Redraw();
+                    return 0;
+                }
+            }
 
             // 全部清除按钮（240Hz 纯 GPU 瀑布流交错左滑清除，0 次 D2D 重绘！）
             if (lx >= 104.0f && lx <= 204.0f && ly >= 24.0f && ly <= 54.0f) {

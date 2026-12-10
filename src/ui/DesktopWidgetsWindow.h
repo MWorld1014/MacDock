@@ -54,6 +54,8 @@ public:
         std::function<void(const std::wstring& id, bool toggleGlobal)> onToggleTransparent;
         // 批次3：桌面右键切换单个小组件尺寸档位（small/medium/large）后回调，供上层同步持久化 widgets[].size
         std::function<void(const std::wstring& id, const std::wstring& size)> onWidgetSizeChanged;
+        // 面板内组件拖拽排序后回调：按面板显示顺序给出 widgets[].id，供上层同步持久化面板顺序
+        std::function<void(const std::vector<std::wstring>& orderedPanelIds)> onPanelWidgetOrderChanged;
     };
 
     DesktopWidgetsWindow() = default;
@@ -96,6 +98,13 @@ public:
     // 宽度（与 DrawPanelWidgets 一致），scrollDip 为当前滚动偏移。命中并处理返回 true，调用方负责整体重绘。
     bool HandlePanelWidgetClick(float xDipInRegion, float yDipInRegion, float availWDip, float scrollDip,
                                 HWND dialogOwner);
+    // 面板内拖拽排序：命中返回卡片下标（-1 表示未命中）；moveDrag 就地移动卡片；commit 触发顺序持久化回调。
+    int PanelWidgetHitIndex(float xDipInRegion, float yDipInRegion, float availWDip, float scrollDip) const;
+    bool PanelWidgetMoveDrag(int fromIndex, int toIndex);
+    void PanelWidgetCommitOrder();
+    // 面板内组件右键菜单：命中卡片则弹出原生菜单并分派快捷动作，返回是否已处理。
+    bool HandlePanelWidgetContextMenu(float xDipInRegion, float yDipInRegion, float availWDip, float scrollDip,
+                                      HWND owner);
 
 private:
     struct PomodoroState {
