@@ -2553,9 +2553,6 @@ beginContent();
                 dimC.a *= 0.32f;
                 ctx->CreateSolidColorBrush(dimC, dimB.put());
             }
-            // 选中日期底色（今天之外的选中日：低饱和蓝底，与今天胶囊区分）
-            winrt::com_ptr<ID2D1SolidColorBrush> selB;
-            ctx->CreateSolidColorBrush(D2D1::ColorF(10 / 255.0f, 132 / 255.0f, 1.0f, 0.22f), selB.put());
             const float rowH = (kCalGridBottom - kCalGridTop) / 6.0f;
             for (int cell = 0; cell < 42; ++cell) {
                 const int r = cell / 7;
@@ -2567,19 +2564,19 @@ beginContent();
                     (cd.year == now.wYear && cd.month == now.wMonth && cd.day == now.wDay);
                 const bool isSelected = (cd.year == w.calSelYear && cd.month == w.calSelMonth &&
                                          cd.day == w.calSelDay);
-                if (isToday) {
-                    // “今天”统一为 Dock 同款蓝色圆角胶囊 + 白字（仅包裹日期数字，与参考样式一致）
-                    const float chipW = std::min(colW - 6.0f, 22.0f);
+                if (isToday || isSelected) {
+                    // 与 macOS 参考一致：底色/描边覆盖「日期 + 农历」两行。今天=实心蓝胶囊，
+                    // 选中的其他日期=同样的轮廓但只描边不填充，避免和今天混淆。
+                    const float chipW = std::min(colW - 8.0f, 26.0f);
                     const float chipX = (14.0f + c * colW + (colW - chipW) * 0.5f) * s;
                     const D2D1_RECT_F tr =
-                        D2D1::RectF(chipX, y0 + 0.5f * s, chipX + chipW * s, y0 + 16.0f * s);
-                    ctx->FillRoundedRectangle(D2D1::RoundedRect(tr, 6.5f * s, 6.5f * s), blueB.get());
-                } else if (isSelected) {
-                    const float chipW = std::min(colW - 6.0f, 22.0f);
-                    const float chipX = (14.0f + c * colW + (colW - chipW) * 0.5f) * s;
-                    const D2D1_RECT_F tr =
-                        D2D1::RectF(chipX, y0 + 0.5f * s, chipX + chipW * s, y0 + 16.0f * s);
-                    ctx->FillRoundedRectangle(D2D1::RoundedRect(tr, 6.5f * s, 6.5f * s), selB.get());
+                        D2D1::RectF(chipX, y0 + 0.5f * s, chipX + chipW * s, y0 + 24.5f * s);
+                    const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(tr, 7.0f * s, 7.0f * s);
+                    if (isToday) {
+                        ctx->FillRoundedRectangle(rr, blueB.get());
+                    } else {
+                        ctx->DrawRoundedRectangle(rr, blueB.get(), 1.2f * s);
+                    }
                 }
                 const std::wstring ds = std::to_wstring(cd.day);
                 if (w.calDayFmt) {
@@ -2594,8 +2591,10 @@ beginContent();
                 if (w.lunarFmt && !lunar.cellLabel.empty()) {
                     ID2D1Brush* lb =
                         isToday ? whiteB.get()
-                                : (!cd.inMonth ? dimB.get()
-                                               : (!lunar.festival.empty() ? redB.get() : subB.get()));
+                                : (!cd.inMonth
+                                       ? dimB.get()
+                                       : (isSelected ? blueB.get()
+                                                     : (!lunar.festival.empty() ? redB.get() : subB.get())));
                     ctx->DrawTextW(lunar.cellLabel.c_str(), static_cast<UINT32>(lunar.cellLabel.size()),
                                    w.lunarFmt.get(),
                                    D2D1::RectF(x0, y0 + 13.0f * s, x0 + colW * s, y0 + 25.0f * s), lb,
