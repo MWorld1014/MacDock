@@ -22,7 +22,10 @@ namespace {
 constexpr wchar_t kNotifClass[] = L"MacDockNotificationCenter";
 constexpr wchar_t kBannerClass[] = L"MacDockNotificationBanner";
 constexpr float kPanelW = 352.0f;
-constexpr float kPanelH = 640.0f;
+// macOS 通知中心形态：卡片从菜单栏下沿一直贴到屏幕底部，右缘贴屏幕右边（右侧圆角藏到屏幕外，
+// 只保留左侧圆角）。kPanelTopDip 为卡片顶相对显示器顶部的距离。
+constexpr float kPanelTopDip = 34.0f;
+constexpr float kPanelCornerDip = 14.0f;
 constexpr float kShadowPad = 14.0f;
 constexpr float kPanelSlideDip = 64.0f;
 constexpr float kBannerW = 334.0f;
@@ -836,10 +839,12 @@ void NotificationCenterWindow::Show(const std::wstring& quickNote, HMONITOR moni
     }
 
     const float monHDip = static_cast<float>(mi.rcMonitor.bottom - mi.rcMonitor.top) / m_dpiScale;
-    m_panelHDip = std::clamp(monHDip - 64.0f, 320.0f, kPanelH);
+    // 整屏高：卡片顶在菜单栏下沿（kPanelTopDip），底边贴到屏幕底部
+    m_panelHDip = std::max(320.0f, monHDip - kPanelTopDip);
 
-    m_glass.ConfigureCard(kPanelW, m_panelHDip, kShadowPad, 22.0f, m_dpiScale, m_theme, 30.0f,
-                          m_theme.dark ? 0.36f : 0.48f);
+    // 卡片宽度额外多出一个圆角半径，右缘贴屏幕右边后右侧圆角落在屏幕外，视觉上只剩左侧圆角
+    m_glass.ConfigureCard(kPanelW + kPanelCornerDip, m_panelHDip, kShadowPad, kPanelCornerDip, m_dpiScale,
+                          m_theme, 48.0f, m_theme.dark ? 0.56f : 0.62f);
     m_panelConfigured = true;
     EnsurePanelFormats();
 
@@ -858,17 +863,18 @@ void NotificationCenterWindow::Show(const std::wstring& quickNote, HMONITOR moni
     m_widgetDragging = false;
     m_widgetDragIndex = -1;
 
-    // 严密夹紧在显示器边界以内（VIS-09）：安全保证 hi >= lo，防止超低分辨率下 std::clamp 断言/溢画
+    // macOS 形态：卡片右缘贴屏幕右边（右侧多出的圆角半径落在屏幕外），底边贴屏幕底部；
+    // 窗口本身可以超出显示器右下边界。这里只夹住左/上边界，防止超低分辨率下整体跑出屏幕。
     const int minLeft = static_cast<int>(mi.rcMonitor.left);
-    const int maxLeft = std::max(minLeft, static_cast<int>(mi.rcMonitor.right) - m_glass.WindowWidthPx());
-    int left = static_cast<int>(mi.rcMonitor.right) - m_glass.WindowWidthPx() + static_cast<int>(padPx) -
-               static_cast<int>(12.0f * m_dpiScale);
-    left = std::clamp(left, minLeft, maxLeft);
+    const int edgeClipPx = static_cast<int>(std::lround(kPanelCornerDip * m_dpiScale));
+    int left = static_cast<int>(mi.rcMonitor.right) + edgeClipPx - m_glass.WindowWidthPx() +
+               static_cast<int>(padPx);
+    left = std::max(left, minLeft);
 
     const int minTop = static_cast<int>(mi.rcMonitor.top);
-    const int maxTop = std::max(minTop, static_cast<int>(mi.rcMonitor.bottom) - m_glass.WindowHeightPx());
-    int top = static_cast<int>(mi.rcMonitor.top) + static_cast<int>(34.0f * m_dpiScale) - static_cast<int>(padPx);
-    top = std::clamp(top, minTop, maxTop);
+    int top = static_cast<int>(mi.rcMonitor.top) + static_cast<int>(std::lround(kPanelTopDip * m_dpiScale)) -
+              static_cast<int>(padPx);
+    top = std::max(top, minTop);
 
     SyncCardSlots(true);
     Redraw();
@@ -1263,7 +1269,7 @@ void NotificationCenterWindow::Redraw() {
     const float s = m_dpiScale;
     const float wPx = m_glass.CardWidthPx();
     const float hPx = m_glass.CardHeightPx();
-    const float rPx = std::round(22.0f * s);
+    const float rPx = std::round(kPanelCornerDip * s);
 
     const bool showCardsLayer = (!m_hasDetail && !m_cardSlots.empty());
     if (m_cardsViewport) {
