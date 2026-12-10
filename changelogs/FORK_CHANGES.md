@@ -614,6 +614,18 @@
 
 ---
 
+## 51. 台前调度最小化：收缩期间同步卡片布局并按真实卡片位置驱动落点
+
+提交：本提交
+
+- **原因**：最小化的“卡片模型重建”和“缩窗飞向左栏动画”是两条不同步的流程——飞行中 `UpdateApps` 直接延迟重建，`AnimateMinimizeToStage` 只在启动时算一次冻结的预测终点，`RedrawFlyOverlay` 每帧往这个固定坐标插值。于是最旧卡先被移除、其余卡让位，与缩窗图像落位发生在不同时刻，表现为“落点后又重新计算高度掉一下”。
+- **收缩期间提交模型**：`UpdateApps` 的飞行守卫改为 `m_fly.active && !m_fly.shrinkToStage`，收缩动画进行中就允许重建（新卡插首位、超上限删最旧、其余卡片弹簧同步让位）；普通点卡片切换舞台的飞入（`shrinkToStage=false`）仍保持延迟，不受影响。
+- **终点每帧对齐真实卡片**：`RedrawFlyOverlay` 在收缩分支里用 `m_lastStowedKey` 对应卡片的实时 `xDip/yDip` 现算 `outEndPx`，让缩窗图像与卡片落位在同一段运动、同一帧重合，不再“落点后再重排”。
+- **涉及文件**：`src/stage/StageManager.cpp`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed。动画观感需真机最小化复验（见待办）；被挤出的最旧卡目前仍为瞬间移除，淡出效果留作后续（方案 B）。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。

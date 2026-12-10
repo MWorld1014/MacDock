@@ -878,7 +878,10 @@ void StageManager::UpdateApps(const std::vector<TrackedApp>& apps) {
     }
 
     // 飞入过渡动画播放期间暂缓重建卡片与 CheckAutoHide，彻底杜绝 45ms 后中断动画导致左栏重绘闪跳与 Z 序倒置！
-    if (m_fly.active) {
+    // 例外：最小化收缩（shrinkToStage）要求卡片模型与“落到左侧条”动画同步——新卡入位、其余卡片让位、
+    // 超限的最旧卡移除必须在收缩过程中就完成；否则会先飞到占位、落点后再整组重排（用户看到“落下又跳一下”）。
+    // 普通点卡片切换舞台的飞入（shrinkToStage=false）仍保持延迟，不受影响。
+    if (m_fly.active && !m_fly.shrinkToStage) {
         m_deferredUpdateAfterFly = true;
         return;
     }
@@ -2014,6 +2017,20 @@ void StageManager::RedrawFlyOverlay() {
     if (!m_host || !m_flySurface) return;
     const float t = mathx::Clamp(m_fly.progress.value, 0.0f, 1.0f);
     const float fade = mathx::Clamp(m_fly.handoffFade, 0.0f, 1.0f);
+
+    // 收缩到台前调度条：飞行终点不是一次性预测坐标，而是每帧对齐该卡片当前的真实位置。
+    // 收缩期间卡片模型已提交（见 UpdateApps 的 shrinkToStage 例外分支），其 yDip 由弹簧逐帧逼近最终槽位；
+    // 这里读实时 yDip，让缩窗图像与卡片落位在同一段运动、同一帧重合，杜绝“落点后再重排”的跳变。
+    if (m_fly.shrinkToStage && !m_fly.waitingRestoreCommit && !m_lastStowedKey.empty()) {
+        auto it = std::find_if(m_cards.begin(), m_cards.end(),
+                               [&](const GroupCard& c) { return c.appKey == m_lastStowedKey; });
+        if (it != m_cards.end()) {
+            const float leftPx = static_cast<float>(m_stripScreenX - m_monLeftPx) + it->xDip * m_dpiScale;
+            const float topPx = static_cast<float>(m_stripScreenY - m_monTopPx) + it->yDip * m_dpiScale;
+            m_fly.outEndPx = D2D1::RectF(leftPx, topPx, leftPx + it->wDip * m_dpiScale,
+                                         topPx + it->hDip * m_dpiScale);
+        }
+    }
 
     m_host->Draw(m_flySurface, m_flyW, m_flyH, [&](ID2D1DeviceContext* ctx) {
         if (!m_fly.outGpuBmp && !m_fly.outSnap.Empty()) {
