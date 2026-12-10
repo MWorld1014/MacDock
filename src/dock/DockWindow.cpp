@@ -1300,7 +1300,10 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
         [this](ID2D1DeviceContext* ctx, float ox, float oy, float availW, float scroll) {
             m_desktopWidgets.DrawPanelWidgets(ctx, ox, oy, availW, scroll);
         },
-        [this]() { m_desktopWidgets.RefreshPanelWidgetData(); });
+        [this]() { m_desktopWidgets.RefreshPanelWidgetData(); },
+        [this](float x, float y, float availW, float scroll, HWND owner) {
+            return m_desktopWidgets.HandlePanelWidgetClick(x, y, availW, scroll, owner);
+        });
 
     m_hotkeys.Initialize(m_renderHwnd, [this](HotkeyAction act) { HandleHotkeyAction(act); });
 

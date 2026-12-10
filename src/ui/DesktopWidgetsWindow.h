@@ -92,6 +92,10 @@ public:
     void DrawPanelWidgets(ID2D1DeviceContext* ctx, float originXDip, float originYDip, float availWDip,
                           float scrollDip);
     bool HasPanelWidgets() const { return !m_shelf.empty(); }
+    // 面板内小组件点击命中处理：xDipInRegion/yDipInRegion 为相对组件区左上角的 DIP 坐标，availWDip 为可用
+    // 宽度（与 DrawPanelWidgets 一致），scrollDip 为当前滚动偏移。命中并处理返回 true，调用方负责整体重绘。
+    bool HandlePanelWidgetClick(float xDipInRegion, float yDipInRegion, float availWDip, float scrollDip,
+                                HWND dialogOwner);
 
 private:
     struct PomodoroState {

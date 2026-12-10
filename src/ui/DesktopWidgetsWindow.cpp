@@ -1189,13 +1189,10 @@ void DesktopWidgetsWindow::RefreshPanelWidgetData() {
     m_metrics = m_sampler.SampleMetrics();
     m_battery = SystemAudio::QueryBattery();
     if (m_media) m_mediaSnap = m_media->Snapshot();
-    SYSTEMTIME now{};
-    GetLocalTime(&now);
     bool hasAviation = false;
     for (auto& inst : m_shelf) {
         if (!inst) continue;
-        inst->calYear = now.wYear;
-        inst->calMonth = now.wMonth;
+        // 日历不在此处重置年月：保留用户在面板内的翻月状态，否则每秒刷新会把月份拉回当月。
         if (inst->cfg.type == L"aviation") hasAviation = true;
         if (inst->cfg.type == L"docs") {
             // 非强制刷新：目录签名未变时直接复用缓存，避免面板打开期间每秒重扫磁盘
@@ -1269,6 +1266,202 @@ void DesktopWidgetsWindow::DrawPanelWidgets(ID2D1DeviceContext* ctx, float origi
     m_globalTransparent = savedGlobalTransparent;
     m_widgetOpacity = savedOpacity;
     m_dpiScale = savedDpi;
+}
+
+bool DesktopWidgetsWindow::HandlePanelWidgetClick(float xDipInRegion, float yDipInRegion, float availWDip,
+                                                  float scrollDip, HWND dialogOwner) {
+    if (m_shelf.empty() || availWDip <= 1.0f) return false;
+    const float gap = kPanelWidgetGap;
+    float yDip = -scrollDip;  // 当前卡片顶部（相对组件区原点）
+    for (auto& inst : m_shelf) {
+        if (!inst) continue;
+        // 与 DrawPanelWidgets/PanelWidgetsHeightDip 完全一致的布局：单列大卡按设计宽高比等比放大
+        const float k = availWDip / std::max(1.0f, inst->widthDip);
+        const float wDip = availWDip;
+        const float hDip = inst->heightDip * k;
+        const float cardTop = yDip;
+        const float cardBot = yDip + hDip;
+        yDip += hDip + gap;
+        if (yDipInRegion < cardTop || yDipInRegion > cardBot) continue;
+        if (xDipInRegion < 0.0f || xDipInRegion > wDip) return false;
+        // 区域坐标 → 组件设计空间 DIP（命中逻辑以中尺寸设计基准书写，除以放大系数还原）
+        const float lx = xDipInRegion / k;
+        const float ly = (yDipInRegion - cardTop) / k;
+        WidgetInstance& w = *inst;
+        const float rightSafe = (w.members.size() > 1) ? 18.0f : 14.0f;
+
+        if (w.cfg.type == L"calendar") {
+            if (ly >= 10.0f && ly <= 36.0f) {
+                const float calR = w.widthDip - rightSafe;
+                if (lx >= calR - 52.0f && lx <= calR - 26.0f) {
+                    if (w.calYear > 1900 || w.calMonth > 1) {
+                        if (--w.calMonth < 1) {
+                            w.calMonth = 12;
+                            w.calYear = std::max(1900, w.calYear - 1);
+                        }
+                    }
+                    return true;
+                }
+                if (lx >= calR - 25.0f && lx <= calR + 2.0f) {
+                    if (w.calYear < 2100 || w.calMonth < 12) {
+                        if (++w.calMonth > 12) {
+                            w.calMonth = 1;
+                            w.calYear = std::min(2100, w.calYear + 1);
+                        }
+                    }
+                    return true;
+                }
+            }
+            return true;
+        }
+        if (w.cfg.type == L"pomodoro") {
+            if (ly >= 56.0f && ly <= 94.0f) {
+                const float pomoR = w.widthDip - rightSafe;
+                if (lx >= 102.0f && lx <= pomoR - 58.0f) {
+                    if (w.pomoRunning) {
+                        SyncPomodoroFromClock(w);
+                        w.pomoRunning = false;
+                        w.pomoEndTickMs = 0;
+                    } else {
+                        if (w.pomoRemainSec <= 0) w.pomoRemainSec = 25 * 60;
+                        w.pomoRunning = true;
+                        w.pomoEndTickMs = GetTickCount64() + static_cast<ULONGLONG>(w.pomoRemainSec) * 1000ULL;
+                    }
+                    SavePomodoroState(w);
+                    return true;
+                }
+                if (lx >= pomoR - 56.0f && lx <= pomoR + 2.0f) {
+                    w.pomoRunning = false;
+                    w.pomoRemainSec = 25 * 60;
+                    w.pomoEndTickMs = 0;
+                    SavePomodoroState(w);
+                    return true;
+                }
+            }
+            return true;
+        }
+        if (w.cfg.type == L"music") {
+            if (ly >= 94.0f && ly <= 136.0f && m_media) {
+                const float barL = 18.0f;
+                const float barR = w.widthDip - rightSafe - 2.0f;
+                const float barCx = (barL + barR) * 0.5f;
+                const float halfStep = (barR - barL) * 0.135f;
+                if (lx >= barL && lx <= barCx - halfStep) {
+                    m_media->PrevTrack();
+                } else if (lx > barCx - halfStep && lx <= barCx + halfStep) {
+                    m_media->TogglePlayPause();
+                    m_mediaSnap.playing = !m_mediaSnap.playing;
+                } else if (lx > barCx + halfStep && lx <= barR) {
+                    m_media->NextTrack();
+                }
+                m_media->RequestRefresh();
+            }
+            return true;
+        }
+        if (w.cfg.type == L"ai") {
+            if (ly >= 8.0f && ly <= 35.0f) {
+                const float aiR = w.widthDip - rightSafe - 2.0f;
+                if (lx >= aiR - 32.0f && lx <= aiR + 2.0f) {
+                    if (m_callbacks.onOpenAiSettings) m_callbacks.onOpenAiSettings();
+                    return true;
+                }
+                if (lx >= aiR - 84.0f && lx <= aiR - 33.0f) {
+                    const std::vector<AiQuotaStatusItem> list = BuildEffectiveAiList();
+                    const int totalPages = std::max(1, static_cast<int>((list.size() + 2) / 3));
+                    w.aiPage = (w.aiPage + 1) % totalPages;
+                    return true;
+                }
+            }
+            return true;
+        }
+        if (w.cfg.type == L"aviation") {
+            const int kDotToPage[4] = {1, 3, 2, 0};
+            if (ly >= 274.0f && ly <= 296.0f && lx >= 72.0f && lx <= 146.0f) {
+                const int di = std::clamp(static_cast<int>(std::lround((lx - 84.0f) / 15.0f)), 0, 3);
+                w.aviationPage = kDotToPage[di];
+            } else if (lx >= 204.0f && ly >= 166.0f && ly <= 292.0f) {
+                const int ri = std::clamp(static_cast<int>((ly - 169.0f) / 30.0f), 0, 3);
+                w.aviationPage = kDotToPage[ri];
+            }
+            return true;
+        }
+        if (w.cfg.type == L"docs") {
+            const float rowRightSafe = (w.members.size() > 1) ? 18.0f : 12.0f;
+            if (ly >= 9.0f && ly <= 34.0f) {
+                const float docsR = w.widthDip - rightSafe;
+                if (lx >= docsR - 100.0f && lx <= docsR - 54.0f) {
+                    if (dialogOwner) ChooseDocsMappedFolder(dialogOwner);
+                    return true;
+                }
+                if (lx >= docsR - 53.0f && lx <= docsR + 2.0f) {
+                    Launcher::Launch(EffectiveDocFolderPath());
+                    return true;
+                }
+            }
+            if (ly >= 38.0f && ly <= w.heightDip - 10.0f && lx >= 12.0f && lx <= w.widthDip - rowRightSafe) {
+                const int row = static_cast<int>(std::floor((ly - 38.0f + w.docScrollDip) / kDocsRowHeightDip));
+                if (row >= 0 && static_cast<size_t>(row) < w.docEntries.size()) {
+                    Launcher::Launch(w.docEntries[row].fullPath);
+                }
+            }
+            return true;
+        }
+        if (w.cfg.type == L"clipboard" && m_clipboard) {
+            const float rowRightSafe = (w.members.size() > 1) ? 18.0f : 12.0f;
+            if (ly >= 34.0f && ly <= 60.0f && lx >= 12.0f && lx <= w.widthDip - rowRightSafe) {
+                const float tabW = (w.widthDip - rowRightSafe - 12.0f - 15.0f) / 6.0f;
+                const int ti = std::clamp(static_cast<int>((lx - 12.0f) / (tabW + 3.0f)), 0, 5);
+                w.clipCategory = static_cast<clipboard_logic::ClipboardCategory>(ti);
+                w.clipScrollDip = 0.0f;
+                return true;
+            }
+            if (ly >= 64.0f && ly <= w.heightDip - 10.0f && lx >= 12.0f && lx <= w.widthDip - rowRightSafe) {
+                const auto items = m_clipboard->Items(w.clipCategory);
+                const int row = static_cast<int>(std::floor((ly - 64.0f + w.clipScrollDip) / kClipRowHeightDip));
+                if (row >= 0 && static_cast<size_t>(row) < items.size()) {
+                    const auto& it = items[row];
+                    const float actRight = w.widthDip - rowRightSafe - 4.0f;
+                    if (lx >= actRight - 56.0f && lx <= actRight) {
+                        const int ai = std::clamp(static_cast<int>((lx - (actRight - 56.0f)) / 19.0f), 0, 2);
+                        if (ai == 0) {
+                            m_clipboard->TogglePin(it.id);
+                        } else if (ai == 1) {
+                            m_clipboard->OpenItem(it.id);
+                        } else {
+                            w.clipThumbGpu.erase(it.id);
+                            m_clipboard->RemoveItem(it.id);
+                            RefreshClipboardWidgets();
+                        }
+                    } else if (m_clipboard->CopyItemToClipboard(it.id)) {
+                        w.clipJustCopiedId = it.id;
+                        w.clipJustCopiedUntilMs = GetTickCount64() + 1600;
+                    }
+                }
+            }
+            return true;
+        }
+        if (w.cfg.type == L"weather" && m_weather) {
+            // 面板内暂不做内联城市输入（文本输入在后续步骤处理），点击头部以外区域即刷新天气
+            if (!(ly >= 6.0f && ly <= 36.0f)) {
+                m_weather->RequestRefresh(m_weatherCity, true);
+            }
+            return true;
+        }
+        if (w.cfg.type == L"battery") {
+            const float psBtnR = w.widthDip - rightSafe - 2.0f;
+            const float psBtnL = psBtnR - 66.0f;
+            if (lx >= psBtnL && lx <= psBtnR + 4.0f && ly >= 16.0f && ly <= 52.0f) {
+                SystemAudio::SetPowerSaverEnabled(!m_battery.powerSaver);
+                RefreshBatteryWidgets();
+                if (m_callbacks.onBatteryPowerSaverToggled) m_callbacks.onBatteryPowerSaverToggled();
+                return true;
+            }
+            return true;
+        }
+        // clock/sysmon/note 等暂无点击行为
+        return false;
+    }
+    return false;
 }
 
 void DesktopWidgetsWindow::CreateInstance(const std::vector<WidgetConfig>& groupMembers) {

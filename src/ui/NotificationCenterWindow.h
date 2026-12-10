@@ -37,6 +37,10 @@ public:
     using PanelWidgetsHeightFn = std::function<float(float availWDip)>;
     using PanelWidgetsDrawFn = std::function<void(ID2D1DeviceContext* ctx, float originXDip, float originYDip,
                                                   float availWDip, float scrollDip)>;
+    // 点击命中处理：区域坐标(相对组件区左上角)、可用宽度、滚动偏移、对话框父窗口；返回是否已消费该点击。
+    using PanelWidgetsClickFn =
+        std::function<bool(float xDipInRegion, float yDipInRegion, float availWDip, float scrollDip,
+                           HWND dialogOwner)>;
 
     NotificationCenterWindow() = default;
     NotificationCenterWindow(const NotificationCenterWindow&) = delete;
@@ -56,7 +60,7 @@ public:
     // 注入面板内小组件数据源（打开面板前由 DockWindow 保证已按当前配置/DPI/主题配置好离屏组件）
     // heightFn 量内容高度，drawFn 绘制网格，refreshFn 在面板打开期间按定时器拉取最新数据
     void SetPanelWidgetSource(PanelWidgetsHeightFn heightFn, PanelWidgetsDrawFn drawFn,
-                              std::function<void()> refreshFn = {});
+                              std::function<void()> refreshFn = {}, PanelWidgetsClickFn clickFn = {});
 
     // 接入主循环 240Hz VSync 硬件合成时钟（返回 true 表示仍有通知横幅/面板/卡片动画在进行中）
     bool Step(float dt);
@@ -216,6 +220,7 @@ private:
     bool m_widgetScrollingAnim = false;
     PanelWidgetsHeightFn m_panelWidgetsHeight;
     PanelWidgetsDrawFn m_panelWidgetsDraw;
+    PanelWidgetsClickFn m_panelWidgetsClick;
     std::function<void()> m_panelWidgetsRefresh;
     bool m_hasDetail = false;
     SystemNotificationItem m_detailItem{};

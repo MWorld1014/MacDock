@@ -367,6 +367,20 @@
 
 ---
 
+## 31. 面板内小组件交互（第 1 档：点击交互）
+
+提交：本提交
+
+- **命中与坐标还原**：`DesktopWidgetsWindow` 新增 `HandlePanelWidgetClick(xDipInRegion, yDipInRegion, availWDip, scrollDip, HWND dialogOwner)`。它按 `DrawPanelWidgets`/`PanelWidgetsHeightDip` 完全一致的单列大卡布局逐卡求卡片矩形，命中后把区域坐标除以放大系数 `k = availWDip / widthDip` 还原为组件「中尺寸设计空间」DIP，再复用与桌面组件一致的命中矩形分派动作（桌面逻辑本就按中尺寸设计 DIP 书写，故可直接搬迁）。
+- **已接入动作**：日历翻月（上/下月，年份夹紧 1900–2100）、番茄钟开始/暂停与重置（含 `SyncPomodoroFromClock`/`SavePomodoroState`）、音乐上一首/播放暂停/下一首、AI 卡片翻页与 ⚙ 打开 AI 设置、航空分页圆点/右侧指标行切页、文档打开文件夹/选择映射目录/打开条目、剪贴板分类页签与复制/固定/打开/删除、天气点击刷新、电池省电模式开关。
+- **事件接入**：`NotificationCenterWindow` 新增 `PanelWidgetsClickFn` 回调，`SetPanelWidgetSource` 增加第 4 个参数（DockWindow 注入 `HandlePanelWidgetClick`）；`WM_LBUTTONUP` 在顶部按钮之后、通知卡片逻辑之前，对落在组件区（`WidgetsTopDip..WidgetsBottomDip`）内的点击做命中，命中即 `RefreshPanelWidgetData()+Redraw()` 并消费事件，避免穿透。
+- **顺带修复**：`RefreshPanelWidgetData` 不再每秒把 `calYear/calMonth` 重置为当月（否则用户在面板内翻到的月份会被 1 秒刷新拉回）；日历年月只在 `ConfigurePanelWidgets` 初始化。
+- **涉及文件**：`src/ui/DesktopWidgetsWindow.{h,cpp}`、`src/ui/NotificationCenterWindow.{h,cpp}`、`src/dock/DockWindow.cpp`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed；隔离实例（calendar 设为面板）实测点击右上「>」后月历从「2026年12月」翻到「2027年1月」，点击命中链路（区域坐标→设计 DIP→分派）经临时日志核对 `lx/ly` 落在期望命中矩形内。
+- **后续**：③ 拖拽/智能堆叠/右键菜单；② 便签与天气城市文本输入（需把键盘/IME 路由到面板离屏组件）。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。

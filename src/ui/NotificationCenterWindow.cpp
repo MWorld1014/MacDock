@@ -516,10 +516,11 @@ void NotificationCenterWindow::ClearCardSlotVisuals() {
 }
 
 void NotificationCenterWindow::SetPanelWidgetSource(PanelWidgetsHeightFn heightFn, PanelWidgetsDrawFn drawFn,
-                                                    std::function<void()> refreshFn) {
+                                                    std::function<void()> refreshFn, PanelWidgetsClickFn clickFn) {
     m_panelWidgetsHeight = std::move(heightFn);
     m_panelWidgetsDraw = std::move(drawFn);
     m_panelWidgetsRefresh = std::move(refreshFn);
+    m_panelWidgetsClick = std::move(clickFn);
 }
 
 bool NotificationCenterWindow::HasPanelWidgets() const {
@@ -1752,6 +1753,17 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                 if (m_onToggleDnd) m_onToggleDnd();
                 Redraw();
                 return 0;
+            }
+            // 面板内小组件点击（日历翻月 / 番茄钟 / 音乐 / AI 翻页 / 航班 / 文档 / 剪贴板等）
+            if (!m_hasDetail && HasPanelWidgets() && m_panelWidgetsClick && ly >= WidgetsTopDip() &&
+                ly <= WidgetsBottomDip()) {
+                const float wx = 14.0f;
+                const float availW = kPanelW - 28.0f;
+                if (m_panelWidgetsClick(lx - wx, ly - WidgetsTopDip(), availW, m_widgetScrollSpring.value, hwnd)) {
+                    if (m_panelWidgetsRefresh) m_panelWidgetsRefresh();
+                    Redraw();
+                    return 0;
+                }
             }
             // 分段切换栏已移除：面板固定单列（通知在上、组件在下）
             {
