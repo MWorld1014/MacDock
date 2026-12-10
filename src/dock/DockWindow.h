@@ -226,6 +226,7 @@ private:
     size_t PinnedCount() const;
     size_t PinnedRegionEndIndex() const;  // 固定区（含穿插其间的启动台槽位）之后的下标
     int FindRightAnchorIndex() const;
+    int RecentRegionEndIndex() const;  // 运行区（未固定应用）结束位置：尾部分隔条或右侧内容起点
     int FindTrashIndex() const;
     int FindMusicIndex() const;
     int FindTrayIndex() const;

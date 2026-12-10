@@ -39,6 +39,21 @@ void SyncGlobalDwmSuppressedSet(const std::vector<HWND>& hwnds) {
     g_stageDwmSuppressedHwnds = hwnds;
 }
 
+// 左侧卡片组首卡的纵向位置（与 RebuildCards 的整屏居中算法保持一致，供“最小化飞向左侧条”动画复用）
+float StageFirstCardTopYDip(bool menuBarVisible, int cardCount, float dpiScale, const MONITORINFO& mi) {
+    constexpr float kCardH = 104.0f;
+    constexpr float kCardGap = 20.0f;
+    constexpr float kTopPad = 12.0f;
+    const float topOffsetDip = menuBarVisible ? 36.0f : 14.0f;
+    const float safeDpi = std::max(0.01f, dpiScale);
+    const float monHDip = static_cast<float>(mi.rcMonitor.bottom - mi.rcMonitor.top) / safeDpi;
+    const float availHDip = std::max(260.0f, monHDip - topOffsetDip - 82.0f);
+    const int n = std::max(0, cardCount);
+    const float cardsSpanDip = n > 0 ? (n * kCardH + (n - 1) * kCardGap) : 0.0f;
+    float startTopDip = std::max(kTopPad, monHDip * 0.5f - topOffsetDip - cardsSpanDip * 0.5f);
+    return std::min(startTopDip, std::max(kTopPad, availHDip - cardsSpanDip));
+}
+
 IconBitmap CaptureWindowThumb(HWND hwnd, bool allowPrintWindow, int maxWidth = 640) {
     if (!hwnd || !IsWindow(hwnd) || IsIconic(hwnd) || !IsWindowVisible(hwnd) || IsHungAppWindow(hwnd)) {
         return {};
@@ -292,7 +307,7 @@ void DrawTiltedWindowQuadGpu(ID2D1DeviceContext* ctx, ID2D1Bitmap1* bmp, int bmp
         ctx->SetTarget(prevTarget.get());
         ctx->SetTransform(savedXf);
 
-        const float depth = std::max(w, h) * 2.55f;
+        const float depth = std::max(w, h) * 12.0f;
         perspFx->SetInput(0, cmdList.get());
         perspFx->SetValue(D2D1_3DPERSPECTIVETRANSFORM_PROP_INTERPOLATION_MODE,
                           D2D1_3DPERSPECTIVETRANSFORM_INTERPOLATION_MODE_ANISOTROPIC);
@@ -397,6 +412,7 @@ void StageManager::FinishFlySwapAndCommit() {
     m_fly.handoffFade = 1.0f;
     m_fly.pendingRestoreHwnds.clear();
     m_fly.launchingKey.clear();
+    m_fly.shrinkToStage = false;
     m_fly.outGpuBmp = nullptr;
     m_fly.inGpuBmp = nullptr;
     if (m_flyHwnd) ShowWindow(m_flyHwnd, SW_HIDE);
@@ -469,6 +485,10 @@ void StageManager::Initialize(HINSTANCE hInst, CompositionHost& host, GraphicsDe
         WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST |
             WS_EX_NOACTIVATE,
         kStageFlyClass, L"MacDockStageFly", WS_POPUP, 0, 0, 100, 100, nullptr, nullptr, hInst, this);
+    if (m_flyHwnd) {
+        // 分层窗口必须显式设置 LWA_ALPHA 才会显示 DComp 内容（默认全透明，导致飞入动画不可见）
+        SetLayeredWindowAttributes(m_flyHwnd, 0, 255, LWA_ALPHA);
+    }
 
     const auto& c = host.GetCompositor();
     if (m_stripHwnd) {
@@ -876,11 +896,7 @@ bool StageManager::StartFlySwapTransition(const GroupCard& clickedCard, const Tr
     MONITORINFO mi{};
     mi.cbSize = sizeof(mi);
     if (!GetMonitorInfoW(mon, &mi)) return false;
-
-    m_monLeftPx = mi.rcMonitor.left;
-    m_monTopPx = mi.rcMonitor.top;
-    m_flyW = std::max(320, static_cast<int>(mi.rcMonitor.right - mi.rcMonitor.left));
-    m_flyH = std::max(240, static_cast<int>(mi.rcMonitor.bottom - mi.rcMonitor.top));
+    if (!EnsureFlySurfaceForMonitor(mon)) return false;
 
     m_fly.outGpuBmp = nullptr;
     m_fly.inGpuBmp = nullptr;
@@ -889,6 +905,7 @@ bool StageManager::StartFlySwapTransition(const GroupCard& clickedCard, const Tr
     m_fly.pendingRestoreHwnds.clear();
     m_fly.pendingTargetKey = targetApp.key;
     m_fly.launchingKey = clickedCard.appKey;
+    m_fly.shrinkToStage = false;
     m_fly.restoreTriggered = false;
     m_fly.waitingRestoreCommit = false;
     m_fly.handoffFade = 1.0f;
@@ -967,19 +984,6 @@ bool StageManager::StartFlySwapTransition(const GroupCard& clickedCard, const Tr
 
     if (m_fly.inSnap.Empty() && m_fly.outSnap.Empty()) return false;
 
-    if (!m_flySurface) {
-        m_flySurface = m_host->CreateDrawingSurface(m_flyW, m_flyH);
-        m_flySurfaceW = m_flyW;
-        m_flySurfaceH = m_flyH;
-        auto sb = m_host->GetCompositor().CreateSurfaceBrush(m_flySurface);
-        sb.Stretch(wuc::CompositionStretch::Fill);
-        m_flyCanvas.Brush(sb);
-    } else if (m_flySurfaceW != m_flyW || m_flySurfaceH != m_flyH) {
-        m_flySurface.Resize({m_flyW, m_flyH});
-        m_flySurfaceW = m_flyW;
-        m_flySurfaceH = m_flyH;
-    }
-
     m_fly.progress.Snap(0.0f);
     m_fly.progress.target = 1.0f;
     m_fly.active = true;
@@ -994,6 +998,151 @@ bool StageManager::StartFlySwapTransition(const GroupCard& clickedCard, const Tr
         (m_menuOverlayActive && m_menuOverlayHwnd && IsWindow(m_menuOverlayHwnd)) ? m_menuOverlayHwnd : HWND_TOPMOST;
     SetWindowPos(m_flyHwnd, insertAfter, m_monLeftPx, m_monTopPx, m_flyW, m_flyH,
                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    RequestWake();
+    return true;
+}
+
+bool StageManager::EnsureFlySurfaceForMonitor(HMONITOR mon) {
+    if (!m_flyHwnd || !m_host || m_fullscreenHidden) return false;
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(mon, &mi)) return false;
+
+    m_monLeftPx = mi.rcMonitor.left;
+    m_monTopPx = mi.rcMonitor.top;
+    m_flyW = std::max(320, static_cast<int>(mi.rcMonitor.right - mi.rcMonitor.left));
+    m_flyH = std::max(240, static_cast<int>(mi.rcMonitor.bottom - mi.rcMonitor.top));
+
+    if (!m_flySurface) {
+        m_flySurface = m_host->CreateDrawingSurface(m_flyW, m_flyH);
+        m_flySurfaceW = m_flyW;
+        m_flySurfaceH = m_flyH;
+        auto sb = m_host->GetCompositor().CreateSurfaceBrush(m_flySurface);
+        sb.Stretch(wuc::CompositionStretch::Fill);
+        m_flyCanvas.Brush(sb);
+    } else if (m_flySurfaceW != m_flyW || m_flySurfaceH != m_flyH) {
+        m_flySurface.Resize({m_flyW, m_flyH});
+        m_flySurfaceW = m_flyW;
+        m_flySurfaceH = m_flyH;
+    }
+    return true;
+}
+
+bool StageManager::AnimateMinimizeToStage(HWND hwnd) {
+    if (!m_enabled || m_fullscreenHidden || !m_flyHwnd || !m_host || !hwnd || !IsWindow(hwnd)) return false;
+
+    // 只处理当前台前调度监视器纳管的应用窗口，避免副屏/无关窗口被错误飞向左栏
+    const TrackedApp* owner = nullptr;
+    for (const auto& a : m_apps) {
+        for (const auto& w : a.windows) {
+            if (w.hwnd == hwnd) {
+                owner = &a;
+                break;
+            }
+        }
+        if (owner) break;
+    }
+    if (!owner) return false;
+    // “显示桌面”是整批隐藏，由显示桌面卡片托管，不逐窗飞向左栏（避免多窗同时飞向同一槽位）
+    if (m_desktopHiddenKeys.count(owner->key) > 0) return false;
+
+    HMONITOR mon = m_monitor ? m_monitor : MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(mon, &mi)) return false;
+    if (m_fly.active) FinishFlySwapAndCommit();
+    if (!EnsureFlySurfaceForMonitor(mon)) return false;
+
+    // 外部最小化事件到达时窗口可能已经是 IsIconic：此时用最小化前缓存帧，并沿 WINDOWPLACEMENT 还原真实矩形
+    const bool iconic = (IsIconic(hwnd) != FALSE);
+    IconBitmap snap;
+    RECT wr{};
+    bool rectOk = false;
+    if (!iconic) {
+        snap = CaptureWindowThumb(hwnd, /*allowPrintWindow=*/true, 1120);
+        if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &wr, sizeof(wr)))) {
+            GetWindowRect(hwnd, &wr);
+        }
+        rectOk = (wr.right - wr.left >= 60 && wr.bottom - wr.top >= 45);
+    }
+    if (snap.Empty()) {
+        if (auto it = m_liveWindowSnapshots.find(hwnd); it != m_liveWindowSnapshots.end()) snap = it->second;
+    }
+    if (!rectOk) {
+        WINDOWPLACEMENT wp{sizeof(wp)};
+        if (GetWindowPlacement(hwnd, &wp)) {
+            HMONITOR wmon = MonitorFromRect(&wp.rcNormalPosition, MONITOR_DEFAULTTONEAREST);
+            MONITORINFO wmi{};
+            wmi.cbSize = sizeof(wmi);
+            if (wmon && GetMonitorInfoW(wmon, &wmi)) {
+                if ((wp.flags & WPF_RESTORETOMAXIMIZED) != 0 || wp.showCmd == SW_SHOWMAXIMIZED) {
+                    wr = wmi.rcWork;
+                } else {
+                    const int offX = wmi.rcWork.left - wmi.rcMonitor.left;
+                    const int offY = wmi.rcWork.top - wmi.rcMonitor.top;
+                    wr = {wp.rcNormalPosition.left + offX, wp.rcNormalPosition.top + offY,
+                          wp.rcNormalPosition.right + offX, wp.rcNormalPosition.bottom + offY};
+                }
+                rectOk = (wr.right - wr.left >= 60 && wr.bottom - wr.top >= 45);
+            }
+        }
+    }
+    if (snap.Empty() || !rectOk) {
+        return false;
+    }
+
+    const auto cardIt = std::find_if(m_cards.begin(), m_cards.end(),
+                                     [&](const GroupCard& c) { return c.appKey == owner->key; });
+    const bool hasCard = (cardIt != m_cards.end());
+    const int cardCount = static_cast<int>(m_cards.size()) + (hasCard ? 0 : 1);
+    const float targetYDip =
+        hasCard ? cardIt->targetYDip : StageFirstCardTopYDip(m_menuBarVisible, cardCount, m_dpiScale, mi);
+    constexpr float kCardWDip = 144.0f;
+    constexpr float kCardHDip = 104.0f;
+    const float slotLeftPx = static_cast<float>(m_stripScreenX - m_monLeftPx) + 14.0f * m_dpiScale;
+    const float slotTopPx = static_cast<float>(m_stripScreenY - m_monTopPx) + targetYDip * m_dpiScale;
+
+    m_fly.outGpuBmp = nullptr;
+    m_fly.inGpuBmp = nullptr;
+    m_fly.inSnap = {};
+    m_fly.outSnap = std::move(snap);
+    m_fly.pendingRestoreHwnds.clear();
+    m_fly.pendingTargetKey.clear();
+    m_fly.launchingKey = owner->key;
+    m_fly.shrinkToStage = true;
+    m_fly.restoreTriggered = true;  // 最小化单向过渡，没有需要恢复的真实窗口
+    m_fly.waitingRestoreCommit = false;
+    m_fly.handoffFade = 1.0f;
+    m_fly.outStartPx = D2D1::RectF(static_cast<float>(wr.left - m_monLeftPx),
+                                   static_cast<float>(wr.top - m_monTopPx),
+                                   static_cast<float>(wr.right - m_monLeftPx),
+                                   static_cast<float>(wr.bottom - m_monTopPx));
+    m_fly.outEndPx = D2D1::RectF(slotLeftPx, slotTopPx, slotLeftPx + kCardWDip * m_dpiScale,
+                                 slotTopPx + kCardHDip * m_dpiScale);
+    m_fly.progress.Snap(0.0f);
+    m_fly.progress.target = 1.0f;
+    m_fly.active = true;
+
+    if (!m_fly.outSnap.Empty()) {
+        m_liveWindowSnapshots[hwnd] = m_fly.outSnap;
+        ++m_snapshotRev;
+    }
+
+    SuppressDwmTransitionFor(hwnd);
+    // 记录“台前调度收纳”时间戳：Dock 的窗口事件回声（EVENT_SYSTEM_MINIMIZESTART）不会再补播底部沙漏
+    m_recentlyMinimizedByStageMs[hwnd] = GetTickCount64();
+
+    // 起飞的卡片在左侧条立即隐身，避免飞行途中与栏内新卡片同时出现“分身”重影
+    if (m_stripHwnd && IsWindowVisible(m_stripHwnd)) {
+        Redraw();
+    }
+    RedrawFlyOverlay();
+    const HWND insertAfter =
+        (m_menuOverlayActive && m_menuOverlayHwnd && IsWindow(m_menuOverlayHwnd)) ? m_menuOverlayHwnd : HWND_TOPMOST;
+    SetWindowPos(m_flyHwnd, insertAfter, m_monLeftPx, m_monTopPx, m_flyW, m_flyH,
+                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    if (!iconic) ShowWindowAsync(hwnd, SW_MINIMIZE);  // 外部最小化事件到达时窗口已是最小化态，无需重复
+    m_deferredUpdateAfterFly = true;
     RequestWake();
     return true;
 }
@@ -1053,8 +1202,9 @@ bool StageManager::ActivateAppGroup(const std::wstring& appKey, bool addToStage,
         if (cardIt != m_cards.end()) {
             const GroupCard clickedCopy = *cardIt;
             startedFly = StartFlySwapTransition(clickedCopy, *it);
-        } else if (!m_logic.IsActive(resolvedKey)) {
+        } else if (!m_logic.IsActive(resolvedKey) || (preferredHwnd && IsIconic(preferredHwnd))) {
             // 从 Dock 图标点击非活跃台前调度应用时，同样合成卡片起点播放丝滑 3D 飞入切换！
+            // 活动组若只剩最小化窗口（左侧条卡片尚未重建），也从左侧虚拟卡位飞入，避免无动画直接弹出。
             GroupCard synth;
             synth.appKey = it->key;
             synth.appName = it->displayName;
@@ -1213,6 +1363,33 @@ void StageManager::RebuildCards() {
             inactiveKeys.push_back(*it);
         ++it;
     }
+
+    // macOS 台前调度：活动应用的全部窗口都被最小化时，应用离开舞台、缩略图仍留在左侧最近应用条。
+    // 保留 activeKeys 以免打乱舞台选择状态机，仅在左侧条补一张卡，供点击/Dock 恢复时从左侧飞入。
+    {
+        const ULONGLONG now = GetTickCount64();
+        std::vector<std::wstring> minimizedActiveKeys;
+        for (const auto& activeKey : m_logic.activeKeys) {
+            if (std::find(inactiveKeys.begin(), inactiveKeys.end(), activeKey) != inactiveKeys.end()) continue;
+            if (m_logic.IsProtectedNewWindow(activeKey, now)) continue;  // 新开窗口尚未拿到前台时不要误补“最小化卡片”
+            auto appIt = std::find_if(m_apps.begin(), m_apps.end(),
+                                      [&](const TrackedApp& a) { return a.key == activeKey; });
+            if (appIt == m_apps.end() || appIt->windows.empty()) continue;
+            bool anyVisible = false;
+            for (const auto& w : appIt->windows) {
+                if (w.hwnd && IsWindow(w.hwnd) && !IsIconic(w.hwnd) && IsWindowVisible(w.hwnd)) {
+                    anyVisible = true;
+                    break;
+                }
+            }
+            if (!anyVisible) minimizedActiveKeys.push_back(activeKey);
+        }
+        // 最近退场的应用排在最上，与 macOS 左侧条“最近使用在上”的顺序一致
+        for (auto it = minimizedActiveKeys.rbegin(); it != minimizedActiveKeys.rend(); ++it) {
+            inactiveKeys.insert(inactiveKeys.begin(), *it);
+        }
+    }
+
     if (inactiveKeys.empty()) {
         m_cards.clear();
         m_hoverIndex = -1;
@@ -1288,7 +1465,6 @@ void StageManager::RebuildCards() {
     m_hoverIndex = -1;
 
     constexpr float kLeftPad = 14.0f;
-    constexpr float kTopPad = 12.0f;
     constexpr float kCardW = 144.0f;
     constexpr float kCardH = 104.0f;
     constexpr float kCardGap = 20.0f;
@@ -1317,15 +1493,9 @@ void StageManager::RebuildCards() {
         }
         if (hasAlive) ++validCardCount;
     }
-    const float cardsSpanDip =
-        (validCardCount > 0) ? (static_cast<float>(validCardCount) * kCardH +
-                                static_cast<float>(validCardCount - 1) * kCardGap)
-                             : 0.0f;
     // 整组垂直居中到「整屏」：以屏幕物理中心为基准（而非仅居中在“菜单栏下方~程序坞上方”这块画布内）。
-    // 推导：卡片组中心(屏幕) = topOffsetDip + startTopDip + cardsSpanDip/2，令其等于 monHDip/2 即真正居中。
-    float startTopDip = std::max(kTopPad, monHDip * 0.5f - topOffsetDip - cardsSpanDip * 0.5f);
-    // 防御：卡片过多时不得超出画布底部（保持完整显示，极端情况下退化为贴顶）
-    startTopDip = std::min(startTopDip, std::max(kTopPad, m_canvasHDip - cardsSpanDip));
+    // 与“最小化飞向左侧条”动画共用同一套定位算法，保证终帧落点与卡片实际位置一致。
+    float startTopDip = StageFirstCardTopYDip(m_menuBarVisible, static_cast<int>(validCardCount), m_dpiScale, mi);
 
     const int iconPx = std::clamp(static_cast<int>(std::lround(48.0f * m_dpiScale)), 48, 128);
     float curY = startTopDip;
@@ -1779,7 +1949,7 @@ void StageManager::RedrawFlyOverlay() {
                                          m_fly.outEndPx.right - m_fly.outEndPx.left, t);
             const float oh = mathx::Lerp(m_fly.outStartPx.bottom - m_fly.outStartPx.top,
                                          m_fly.outEndPx.bottom - m_fly.outEndPx.top, t);
-            const float yawDeg = mathx::Lerp(0.0f, 21.0f, t);
+            const float yawDeg = m_fly.shrinkToStage ? 0.0f : mathx::Lerp(0.0f, 21.0f, t);
             const float rad = mathx::Lerp(8.0f, 12.0f, t) * m_dpiScale;
             const float outAlpha = (t < 0.82f) ? 1.0f : mathx::Clamp((1.0f - t) / 0.18f, 0.0f, 1.0f);
             DrawTiltedWindowQuadGpu(ctx, m_fly.outGpuBmp.get(), m_fly.outSnap.width, m_fly.outSnap.height,

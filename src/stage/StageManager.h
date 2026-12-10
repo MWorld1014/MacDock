@@ -42,6 +42,9 @@ public:
     void UpdateApps(const std::vector<TrackedApp>& apps);
     bool ActivateAppGroup(const std::wstring& appKey, bool addToStage = false, bool skipFlyAnim = false,
                           HWND preferredHwnd = nullptr);
+    // macOS 台前调度语义：窗口最小化应收进左侧最近应用条，而不是 Dock。
+    // 捕获窗口快照后播放“旧窗口飞向左侧卡片槽位”的单向过渡，并同步最小化真窗口；返回 false 表示不适用（调用方回退）。
+    bool AnimateMinimizeToStage(HWND hwnd);
     // Item 1：将左侧台前调度卡片拖入桌面后与当前前台应用合并同屏双窗并排显示（且不被自动最小化或右推）
     void MergeAndSnapCardWithForeground(const std::wstring& cardAppKey, bool placeDraggedOnLeft);
     // 注册已被快捷分屏贴靠的窗口，豁免台前调度 176 DIP 左避让右推
@@ -104,6 +107,9 @@ private:
         std::vector<HWND> pendingRestoreHwnds;
         std::wstring pendingTargetKey;
         std::wstring launchingKey;
+        // 最小化收纳用单向收缩：真窗口尺寸大，3D 透视会让卡片严重变形；
+        // 此处改为纯缩放平移，保持与 macOS 一致的干净“缩进左侧条”观感。
+        bool shrinkToStage = false;
     };
 
     static LRESULT CALLBACK StripWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -122,6 +128,7 @@ private:
     void RebuildCards();
     void ApplyStageVisibility();
     bool StartFlySwapTransition(const GroupCard& clickedCard, const TrackedApp& targetApp);
+    bool EnsureFlySurfaceForMonitor(HMONITOR mon);
     void Redraw();
     void RedrawFlyOverlay();
     void UpdateStripPlacement();

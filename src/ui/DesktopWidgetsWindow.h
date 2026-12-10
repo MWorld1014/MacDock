@@ -114,6 +114,8 @@ private:
         winrt::com_ptr<IDWriteTextFormat> smallFmt;
         winrt::com_ptr<IDWriteTextFormat> tinyFmt;
         winrt::com_ptr<IDWriteTextFormat> centerFmt;
+        winrt::com_ptr<IDWriteTextFormat> calDayFmt;
+        winrt::com_ptr<IDWriteTextFormat> lunarFmt;
         winrt::com_ptr<IDWriteTextFormat> avTitleFmt;
         winrt::com_ptr<IDWriteTextFormat> avValFmt;
         winrt::com_ptr<IDWriteTextFormat> avBotValFmt;

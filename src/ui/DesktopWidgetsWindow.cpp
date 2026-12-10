@@ -14,6 +14,7 @@
 #include "ui/DesktopZOrder.h"
 #include "ui/MacAppIcons.h"
 #include "ui/MacIcons.h"
+#include "ui/LunarCalendarLogic.h"
 #include "ui/WidgetLayoutLogic.h"
 
 #ifndef DWMWA_USE_HOSTBACKDROPBRUSH
@@ -1157,6 +1158,11 @@ void DesktopWidgetsWindow::CreateInstance(const std::vector<WidgetConfig>& group
         inst->glass.CreateTextFormat(10.0f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_LEADING, true);
     inst->centerFmt =
         inst->glass.CreateTextFormat(11.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, false);
+    // 月历格：公历数字 + 农历/节气/节日小字（与 Dock 日历、通知中心月历一致）
+    inst->calDayFmt =
+        inst->glass.CreateTextFormat(9.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, false);
+    inst->lunarFmt =
+        inst->glass.CreateTextFormat(7.5f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
 
     if (inst->cfg.type == L"docs") {
         RefreshDocsWidgetEntries(*inst, true);
@@ -1816,7 +1822,7 @@ beginContent();
                     ctx->DrawTextW(kWk[c], 1, w.centerFmt.get(),
                                    D2D1::RectF((14.0f + c * colW) * s, 40.0f * s,
                                                (14.0f + (c + 1) * colW) * s, 58.0f * s),
-                                   subB.get());
+                                   (c == 0 || c == 6) ? redB.get() : subB.get());
                 }
             }
             const int firstWd = FirstWeekdayOfMonth(w.calYear, w.calMonth);
@@ -1829,16 +1835,25 @@ beginContent();
                 const float y0 = (60.0f + r * 24.5f) * s;
                 const bool isToday = (w.calYear == now.wYear && w.calMonth == now.wMonth && d == now.wDay);
                 if (isToday) {
-                    ctx->FillEllipse(
-                        D2D1::Ellipse(D2D1::Point2F(x0 + colW * 0.5f * s, y0 + 10.5f * s), 9.5f * s,
-                                      9.5f * s),
-                        redB.get());
+                    // “今天”统一为 Dock 同款蓝色圆角底 + 白字
+                    const D2D1_RECT_F tr =
+                        D2D1::RectF(x0 + 1.5f * s, y0 - 1.0f * s, x0 + colW * s - 1.5f * s, y0 + 21.0f * s);
+                    ctx->FillRoundedRectangle(D2D1::RoundedRect(tr, 6.0f * s, 6.0f * s), blueB.get());
                 }
-                if (w.centerFmt) {
-                    const std::wstring ds = std::to_wstring(d);
-                    ctx->DrawTextW(ds.c_str(), static_cast<UINT32>(ds.size()), w.centerFmt.get(),
-                                   D2D1::RectF(x0, y0, x0 + colW * s, y0 + 21.0f * s),
-                                   isToday ? whiteB.get() : textB.get());
+                const std::wstring ds = std::to_wstring(d);
+                if (w.calDayFmt) {
+                    ctx->DrawTextW(ds.c_str(), static_cast<UINT32>(ds.size()), w.calDayFmt.get(),
+                                   D2D1::RectF(x0, y0 - 1.0f * s, x0 + colW * s, y0 + 12.5f * s),
+                                   isToday ? whiteB.get() : textB.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                }
+                const auto lunar = lunar_calendar::SolarToLunar(w.calYear, w.calMonth, d);
+                if (w.lunarFmt && !lunar.cellLabel.empty()) {
+                    ID2D1Brush* lb = isToday ? whiteB.get()
+                                             : (!lunar.festival.empty() ? redB.get() : subB.get());
+                    ctx->DrawTextW(lunar.cellLabel.c_str(), static_cast<UINT32>(lunar.cellLabel.size()),
+                                   w.lunarFmt.get(),
+                                   D2D1::RectF(x0, y0 + 11.5f * s, x0 + colW * s, y0 + 24.0f * s), lb,
+                                   D2D1_DRAW_TEXT_OPTIONS_CLIP);
                 }
             }
         } else if (w.cfg.type == L"sysmon") {

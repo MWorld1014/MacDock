@@ -160,6 +160,8 @@ private:
     winrt::com_ptr<IDWriteTextFormat> m_centerFmt;
     winrt::com_ptr<IDWriteTextFormat> m_smallFmt;
     winrt::com_ptr<IDWriteTextFormat> m_smallLeadFmt;
+    winrt::com_ptr<IDWriteTextFormat> m_calDayFmt;
+    winrt::com_ptr<IDWriteTextFormat> m_lunarFmt;
     winrt::com_ptr<IDWriteTextFormat> m_badgeFmt;
     winrt::com_ptr<IDWriteTextFormat> m_bannerTitleFmt;
     winrt::com_ptr<IDWriteTextFormat> m_bannerBodyFmt;
