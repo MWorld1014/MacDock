@@ -187,6 +187,46 @@ CalNavRects CalendarNavRects(float calR) {
     return r;
 }
 
+// 6 × 7 网格中第 cellIndex（0..41）格对应的公历日期；相邻月日期一并给出（inMonth=false）
+struct CalCellDate {
+    int year = 2026;
+    int month = 1;
+    int day = 1;
+    bool inMonth = true;
+};
+CalCellDate CalendarCellDate(int calYear, int calMonth, int cellIndex) {
+    CalCellDate out{};
+    out.year = calYear;
+    out.month = calMonth;
+    int prevYear = calYear, prevMonth = calMonth - 1;
+    if (prevMonth < 1) {
+        prevMonth = 12;
+        prevYear -= 1;
+    }
+    int nextYear = calYear, nextMonth = calMonth + 1;
+    if (nextMonth > 12) {
+        nextMonth = 1;
+        nextYear += 1;
+    }
+    const int firstWd = FirstWeekdayOfMonth(calYear, calMonth);
+    const int days = DaysInMonth(calYear, calMonth);
+    const int inMonthDay = cellIndex - firstWd + 1;
+    if (inMonthDay <= 0) {
+        out.inMonth = false;
+        out.year = prevYear;
+        out.month = prevMonth;
+        out.day = DaysInMonth(prevYear, prevMonth) + inMonthDay;
+    } else if (inMonthDay > days) {
+        out.inMonth = false;
+        out.year = nextYear;
+        out.month = nextMonth;
+        out.day = inMonthDay - days;
+    } else {
+        out.day = inMonthDay;
+    }
+    return out;
+}
+
 void DrawProgressRing(ID2D1DeviceContext* ctx, float cx, float cy, float rad, float stroke, float ratio,
                       ID2D1Brush* trackB, ID2D1Brush* fillB) {
     ctx->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rad, rad), trackB, stroke);
@@ -1196,6 +1236,9 @@ void DesktopWidgetsWindow::ConfigurePanelWidgets(const std::vector<WidgetConfig>
         EnsureInstanceFormats(*inst);
         inst->calYear = now.wYear;
         inst->calMonth = now.wMonth;
+        inst->calSelYear = now.wYear;
+        inst->calSelMonth = now.wMonth;
+        inst->calSelDay = now.wDay;
         if (wc.type == L"weather") hasWeather = true;
         if (wc.type == L"pomodoro") {
             LoadPomodoroState(*inst);
@@ -1348,13 +1391,32 @@ bool DesktopWidgetsWindow::HandlePanelWidgetClick(float xDipInRegion, float yDip
                     return true;
                 }
                 if (lx >= nav.todayX0 && lx <= nav.todayX1) {
-                    // 今天：跳回当前月份
+                    // 今天：跳回当前月份并选中今天
                     SYSTEMTIME now{};
                     GetLocalTime(&now);
                     w.calYear = now.wYear;
                     w.calMonth = now.wMonth;
+                    w.calSelYear = now.wYear;
+                    w.calSelMonth = now.wMonth;
+                    w.calSelDay = now.wDay;
                     return true;
                 }
+            }
+            // 日期格子点击：选中该日；点到相邻月日期时自动翻到那个月（与菜单栏日历一致）
+            const float colW = (w.widthDip - 28.0f) / 7.0f;
+            const float rowH = (kCalGridBottom - kCalGridTop) / 6.0f;
+            if (lx >= 14.0f && lx <= 14.0f + colW * 7.0f && ly >= kCalGridTop && ly <= kCalGridBottom) {
+                const int c = std::clamp(static_cast<int>((lx - 14.0f) / colW), 0, 6);
+                const int r = std::clamp(static_cast<int>((ly - kCalGridTop) / rowH), 0, 5);
+                const CalCellDate cd = CalendarCellDate(w.calYear, w.calMonth, r * 7 + c);
+                w.calSelYear = cd.year;
+                w.calSelMonth = cd.month;
+                w.calSelDay = cd.day;
+                if (!cd.inMonth) {
+                    w.calYear = cd.year;
+                    w.calMonth = cd.month;
+                }
+                return true;
             }
             return true;
         }
@@ -1785,6 +1847,9 @@ void DesktopWidgetsWindow::CreateInstance(const std::vector<WidgetConfig>& group
     GetLocalTime(&now);
     inst->calYear = now.wYear;
     inst->calMonth = now.wMonth;
+    inst->calSelYear = now.wYear;
+    inst->calSelMonth = now.wMonth;
+    inst->calSelDay = now.wDay;
 
     inst->hwnd = CreateWindowExW(
         WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_ACCEPTFILES, kWidgetsClass,
@@ -2488,41 +2553,20 @@ beginContent();
                 dimC.a *= 0.32f;
                 ctx->CreateSolidColorBrush(dimC, dimB.put());
             }
-            const int firstWd = FirstWeekdayOfMonth(w.calYear, w.calMonth);
-            const int days = DaysInMonth(w.calYear, w.calMonth);
-            int prevYear = w.calYear, prevMonth = w.calMonth - 1;
-            if (prevMonth < 1) {
-                prevMonth = 12;
-                prevYear -= 1;
-            }
-            const int prevDays = DaysInMonth(prevYear, prevMonth);
-            int nextYear = w.calYear, nextMonth = w.calMonth + 1;
-            if (nextMonth > 12) {
-                nextMonth = 1;
-                nextYear += 1;
-            }
+            // 选中日期底色（今天之外的选中日：低饱和蓝底，与今天胶囊区分）
+            winrt::com_ptr<ID2D1SolidColorBrush> selB;
+            ctx->CreateSolidColorBrush(D2D1::ColorF(10 / 255.0f, 132 / 255.0f, 1.0f, 0.22f), selB.put());
             const float rowH = (kCalGridBottom - kCalGridTop) / 6.0f;
             for (int cell = 0; cell < 42; ++cell) {
                 const int r = cell / 7;
                 const int c = cell % 7;
-                const int inMonthDay = cell - firstWd + 1;
-                bool inMonth = true;
-                int d = inMonthDay;
-                int gy = w.calYear, gm = w.calMonth;
-                if (inMonthDay <= 0) {
-                    inMonth = false;
-                    d = prevDays + inMonthDay;
-                    gy = prevYear;
-                    gm = prevMonth;
-                } else if (inMonthDay > days) {
-                    inMonth = false;
-                    d = inMonthDay - days;
-                    gy = nextYear;
-                    gm = nextMonth;
-                }
+                const CalCellDate cd = CalendarCellDate(w.calYear, w.calMonth, cell);
                 const float x0 = (14.0f + c * colW) * s;
                 const float y0 = (kCalGridTop + r * rowH) * s;
-                const bool isToday = (gy == now.wYear && gm == now.wMonth && d == now.wDay);
+                const bool isToday =
+                    (cd.year == now.wYear && cd.month == now.wMonth && cd.day == now.wDay);
+                const bool isSelected = (cd.year == w.calSelYear && cd.month == w.calSelMonth &&
+                                         cd.day == w.calSelDay);
                 if (isToday) {
                     // “今天”统一为 Dock 同款蓝色圆角胶囊 + 白字（仅包裹日期数字，与参考样式一致）
                     const float chipW = std::min(colW - 6.0f, 22.0f);
@@ -2530,19 +2574,28 @@ beginContent();
                     const D2D1_RECT_F tr =
                         D2D1::RectF(chipX, y0 + 0.5f * s, chipX + chipW * s, y0 + 16.0f * s);
                     ctx->FillRoundedRectangle(D2D1::RoundedRect(tr, 6.5f * s, 6.5f * s), blueB.get());
+                } else if (isSelected) {
+                    const float chipW = std::min(colW - 6.0f, 22.0f);
+                    const float chipX = (14.0f + c * colW + (colW - chipW) * 0.5f) * s;
+                    const D2D1_RECT_F tr =
+                        D2D1::RectF(chipX, y0 + 0.5f * s, chipX + chipW * s, y0 + 16.0f * s);
+                    ctx->FillRoundedRectangle(D2D1::RoundedRect(tr, 6.5f * s, 6.5f * s), selB.get());
                 }
-                const std::wstring ds = std::to_wstring(d);
+                const std::wstring ds = std::to_wstring(cd.day);
                 if (w.calDayFmt) {
-                    ID2D1Brush* db = isToday ? whiteB.get() : (inMonth ? textB.get() : dimB.get());
+                    ID2D1Brush* db = isToday ? whiteB.get()
+                                             : (cd.inMonth ? (isSelected ? blueB.get() : textB.get())
+                                                           : dimB.get());
                     ctx->DrawTextW(ds.c_str(), static_cast<UINT32>(ds.size()), w.calDayFmt.get(),
                                    D2D1::RectF(x0, y0 + 1.0f * s, x0 + colW * s, y0 + 14.0f * s), db,
                                    D2D1_DRAW_TEXT_OPTIONS_CLIP);
                 }
-                const auto lunar = lunar_calendar::SolarToLunar(gy, gm, d);
+                const auto lunar = lunar_calendar::SolarToLunar(cd.year, cd.month, cd.day);
                 if (w.lunarFmt && !lunar.cellLabel.empty()) {
-                    ID2D1Brush* lb = isToday ? whiteB.get()
-                                             : (!inMonth ? dimB.get()
-                                                         : (!lunar.festival.empty() ? redB.get() : subB.get()));
+                    ID2D1Brush* lb =
+                        isToday ? whiteB.get()
+                                : (!cd.inMonth ? dimB.get()
+                                               : (!lunar.festival.empty() ? redB.get() : subB.get()));
                     ctx->DrawTextW(lunar.cellLabel.c_str(), static_cast<UINT32>(lunar.cellLabel.size()),
                                    w.lunarFmt.get(),
                                    D2D1::RectF(x0, y0 + 13.0f * s, x0 + colW * s, y0 + 25.0f * s), lb,
@@ -4195,9 +4248,30 @@ LRESULT DesktopWidgetsWindow::HandleMessage(HWND hwnd, WidgetInstance& w, UINT m
                         GetLocalTime(&nowCal);
                         w.calYear = nowCal.wYear;
                         w.calMonth = nowCal.wMonth;
+                        w.calSelYear = nowCal.wYear;
+                        w.calSelMonth = nowCal.wMonth;
+                        w.calSelDay = nowCal.wDay;
                         RedrawWidget(w);
                         return 0;
                     }
+                }
+                // 日期格子点击：选中该日；点到相邻月日期时自动翻到那个月
+                const float colW = (calDim.width - 28.0f) / 7.0f;
+                const float rowH = (kCalGridBottom - kCalGridTop) / 6.0f;
+                if (calx >= 14.0f && calx <= 14.0f + colW * 7.0f && caly >= kCalGridTop &&
+                    caly <= kCalGridBottom) {
+                    const int c = std::clamp(static_cast<int>((calx - 14.0f) / colW), 0, 6);
+                    const int r = std::clamp(static_cast<int>((caly - kCalGridTop) / rowH), 0, 5);
+                    const CalCellDate cd = CalendarCellDate(w.calYear, w.calMonth, r * 7 + c);
+                    w.calSelYear = cd.year;
+                    w.calSelMonth = cd.month;
+                    w.calSelDay = cd.day;
+                    if (!cd.inMonth) {
+                        w.calYear = cd.year;
+                        w.calMonth = cd.month;
+                    }
+                    RedrawWidget(w);
+                    return 0;
                 }
             }
 

@@ -162,6 +162,9 @@ private:
         POINT dragOffset{};
         int calYear = 2026;
         int calMonth = 1;
+        int calSelYear = -1;  // 月历选中日期（-1 表示未选；默认选中今天）
+        int calSelMonth = -1;
+        int calSelDay = -1;
         int aiPage = 0;
         int aviationPage = 0;  // 0: 内存, 1: 处理器, 2: 独显, 3: 集显
 
