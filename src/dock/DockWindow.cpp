@@ -7677,7 +7677,17 @@ void DockWindow::ShowDesktop() {
     if (m_showDesktopActive) return;
     m_windowTracker.Refresh();
     auto hwnds = CollectShowDesktopWindows();
-    if (hwnds.empty()) return;  // 桌面上没有可隐藏的普通窗口
+    if (hwnds.empty()) {
+        // 台前调度：桌面已经无可隐藏的窗口时，点桌面回显最后一个被收进左栏的窗口，
+        // 而不是什么都不发生（macOS 卡片/最小化窗口的回显语义）。
+        if (m_config.stageManagerEnabled) {
+            HWND last = m_stageManager.LastStowedWindow();
+            if (last && IsWindow(last) && IsIconic(last)) {
+                RestoreOrActivateWindow(last, 0, 0, nullptr);
+            }
+        }
+        return;
+    }
     m_showDesktopHwnds = std::move(hwnds);
     m_showDesktopForeHwnd = m_windowTracker.ForegroundWindow();
     if (!m_showDesktopForeHwnd ||
@@ -7703,6 +7713,8 @@ void DockWindow::ExitShowDesktop(HWND preferredForeHwnd) {
     if (!m_showDesktopActive) return;
     HWND fore = preferredForeHwnd;
     if (!fore || !IsWindow(fore) || !IsWindowVisible(fore)) fore = m_showDesktopForeHwnd;
+    // 先撤下这批应用的左侧条卡片，再异步恢复窗口：避免卡片在 SW_RESTORE 落地前闪一下。
+    m_stageManager.NotifyShowDesktopRestoring(m_showDesktopHwnds);
     for (HWND h : m_showDesktopHwnds) {
         if (h && IsWindow(h) && IsIconic(h)) ShowWindowAsync(h, SW_RESTORE);
     }

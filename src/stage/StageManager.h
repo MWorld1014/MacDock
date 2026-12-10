@@ -53,11 +53,15 @@ public:
     void RestoreAllManagedWindows();
     // 显示桌面托管：壁纸点击藏下去的应用也要在左侧条建卡（点卡即可恢复），不混入常规最小化账本。
     void NotifyShowDesktopHidden(const std::vector<HWND>& hwnds);
+    // 回显开始：先把这批应用的卡片从左侧条撤下，避免异步 SW_RESTORE 期间卡片先留后删闪一下。
+    void NotifyShowDesktopRestoring(const std::vector<HWND>& hwnds);
     void NotifyShowDesktopRestored();
 
     bool IsEnabled() const { return m_enabled; }
     bool IsFlyAnimating() const { return m_fly.active; }
     bool WasRecentlyMinimizedByStage(HWND hwnd) const;
+    // 最近一次被用户/台前调度收进左侧条、且仍处于最小化态的窗口（用于“无可见窗口时点桌面回显”）。
+    HWND LastStowedWindow() const;
     static void EmergencyRestoreWindows();
 
 private:
@@ -209,6 +213,8 @@ private:
     ULONGLONG m_desktopHiddenRebuildDueMs = 0;  // 壁纸藏窗是异步最小化，卡片补建截止时间（0=无事等）
     std::unordered_set<HWND> m_snappedBypassNudgeHwnds;
     std::unordered_map<HWND, ULONGLONG> m_recentlyMinimizedByStageMs;
+    HWND m_lastStowedHwnd = nullptr;  // 最近一次飞向左栏的窗口，供“桌面无可隐藏窗口”时回显
+    std::unordered_set<std::wstring> m_restoringKeys;  // 正在从显示桌面恢复的应用：本轮重建不画卡
     ULONGLONG m_lastCaptureMs = 0;
     ULONGLONG m_activationGraceUntilMs = 0;
     std::wstring m_pendingActiveKey;

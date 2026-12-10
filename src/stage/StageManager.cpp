@@ -652,6 +652,11 @@ bool StageManager::WasRecentlyMinimizedByStage(HWND hwnd) const {
     return (GetTickCount64() - it->second) < 1600;
 }
 
+HWND StageManager::LastStowedWindow() const {
+    if (!m_lastStowedHwnd || !IsWindow(m_lastStowedHwnd)) return nullptr;
+    return m_lastStowedHwnd;
+}
+
 void StageManager::RestoreAllManagedWindows() {
     for (HWND h : m_minimizedByUs) {
         if (h && IsWindow(h) && IsIconic(h)) {
@@ -693,9 +698,25 @@ void StageManager::NotifyShowDesktopHidden(const std::vector<HWND>& hwnds) {
     RequestWake();
 }
 
+void StageManager::NotifyShowDesktopRestoring(const std::vector<HWND>& hwnds) {
+    if (hwnds.empty()) return;
+    for (const auto& app : m_apps) {
+        for (const auto& w : app.windows) {
+            if (!w.hwnd) continue;
+            if (std::find(hwnds.begin(), hwnds.end(), w.hwnd) != hwnds.end()) {
+                m_restoringKeys.insert(app.key);
+                break;
+            }
+        }
+    }
+    RebuildCards();
+    RequestWake();
+}
+
 void StageManager::NotifyShowDesktopRestored() {
-    if (m_desktopHiddenKeys.empty()) return;
+    if (m_desktopHiddenKeys.empty() && m_restoringKeys.empty()) return;
     m_desktopHiddenKeys.clear();
+    m_restoringKeys.clear();
     m_desktopHiddenRebuildDueMs = 0;
     RebuildCards();
     RequestWake();
@@ -1153,6 +1174,7 @@ bool StageManager::AnimateMinimizeToStage(HWND hwnd) {
     SuppressDwmTransitionFor(hwnd);
     // 记录“台前调度收纳”时间戳：Dock 的窗口事件回声（EVENT_SYSTEM_MINIMIZESTART）不会再补播底部沙漏
     m_recentlyMinimizedByStageMs[hwnd] = GetTickCount64();
+    m_lastStowedHwnd = hwnd;
 
     // 起飞的卡片在左侧条立即隐身，避免飞行途中与栏内新卡片同时出现“分身”重影
     if (m_stripHwnd && IsWindowVisible(m_stripHwnd)) {
@@ -1234,9 +1256,23 @@ bool StageManager::ActivateAppGroup(const std::wstring& appKey, bool addToStage,
             synth.yDip = 12.0f;
             synth.wDip = 144.0f;
             synth.hDip = 104.0f;
-            if (!it->windows.empty()) {
-                if (auto sIt = m_liveWindowSnapshots.find(it->windows[0].hwnd); sIt != m_liveWindowSnapshots.end()) {
+            // 卡片总数受显示上限约束：不在显示列表里的应用，按“第一张卡片槽位”合成起点，
+            // 保证仍从左侧条位置飞入，而不是屏幕左上角或无动画直出。
+            HMONITOR synthMon = m_monitor ? m_monitor : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+            MONITORINFO synthMi{sizeof(synthMi)};
+            if (GetMonitorInfoW(synthMon, &synthMi)) {
+                const int count =
+                    std::min(m_maxGroups, static_cast<int>(m_cards.size()) + 1);
+                synth.yDip = StageFirstCardTopYDip(m_menuBarVisible, count, m_dpiScale, synthMi);
+                m_stripScreenX = synthMi.rcMonitor.left + static_cast<int>(std::lround(4.0f * m_dpiScale));
+                m_stripScreenY =
+                    synthMi.rcMonitor.top + static_cast<int>(std::lround((m_menuBarVisible ? 36.0f : 14.0f) * m_dpiScale));
+            }
+            for (const auto& w : it->windows) {
+                if (!w.hwnd) continue;
+                if (auto sIt = m_liveWindowSnapshots.find(w.hwnd); sIt != m_liveWindowSnapshots.end()) {
                     synth.windowSnap = sIt->second;
+                    break;
                 }
             }
             startedFly = StartFlySwapTransition(synth, *it);
@@ -1367,6 +1403,9 @@ void StageManager::RebuildCards() {
     auto inactiveKeys = m_logic.InactiveGroups(m_maxGroups);
     // 显示桌面藏下去、但台前调度仍视为活动的应用：补进卡片列表，用户可点卡恢复。
     // 仅当该应用所有窗口都已最小化才补卡，避免给仍在桌面的应用多画一张卡。
+    // 这批卡片要优先占用显示名额（插到最前），否则在卡片已满时会被上限直接截掉，
+    // 点桌面藏下去的窗口就会没有卡片、回显时左侧条闪一下。
+    std::vector<std::wstring> desktopHiddenCards;
     for (auto it = m_desktopHiddenKeys.begin(); it != m_desktopHiddenKeys.end();) {
         auto appIt = std::find_if(m_apps.begin(), m_apps.end(),
                                   [&](const TrackedApp& a) { return a.key == *it; });
@@ -1381,9 +1420,13 @@ void StageManager::RebuildCards() {
                 break;
             }
         }
-        if (!anyVisible && std::find(inactiveKeys.begin(), inactiveKeys.end(), *it) == inactiveKeys.end())
-            inactiveKeys.push_back(*it);
+        if (!anyVisible && !m_restoringKeys.count(*it) &&
+            std::find(inactiveKeys.begin(), inactiveKeys.end(), *it) == inactiveKeys.end())
+            desktopHiddenCards.push_back(*it);
         ++it;
+    }
+    for (auto it = desktopHiddenCards.rbegin(); it != desktopHiddenCards.rend(); ++it) {
+        inactiveKeys.insert(inactiveKeys.begin(), *it);
     }
 
     // macOS 台前调度：活动应用的全部窗口都被最小化时，应用离开舞台、缩略图仍留在左侧最近应用条。
@@ -1393,6 +1436,7 @@ void StageManager::RebuildCards() {
         std::vector<std::wstring> minimizedActiveKeys;
         for (const auto& activeKey : m_logic.activeKeys) {
             if (std::find(inactiveKeys.begin(), inactiveKeys.end(), activeKey) != inactiveKeys.end()) continue;
+            if (m_restoringKeys.count(activeKey) > 0) continue;  // 正在从显示桌面回显，卡片先撤下避免闪动
             if (m_logic.IsProtectedNewWindow(activeKey, now)) continue;  // 新开窗口尚未拿到前台时不要误补“最小化卡片”
             auto appIt = std::find_if(m_apps.begin(), m_apps.end(),
                                       [&](const TrackedApp& a) { return a.key == activeKey; });
