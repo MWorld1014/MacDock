@@ -676,6 +676,21 @@
 
 ---
 
+## 56. 台前调度：手动最小化→点桌面回显后左侧卡片“少一张且不更新”的根因修复
+
+提交：本提交
+
+- **现象（用户区分）**：`点击桌面隐藏→点击桌面显示` 卡片正常；但 `手动最小化窗口→点击桌面显示` 后窗口虽能显示，左侧条却少一张卡且不再更新。
+- **两条路径差异**（这是用户问的关键，已核实）：前者走 `ShowDesktop()`→`NotifyShowDesktopHidden`→`ExitShowDesktop()`→`NotifyShowDesktopRestoring/Restored`，是整批隐藏/整批 `SW_RESTORE`，且带 `m_restoringKeys` 抑制——窗口真正可见前不给该应用建卡；后者走 `ShowDesktop()` 的“空桌面分支”`LastStowedWindow()`→`RestoreOrActivateWindow`→`ActivateAppGroup`→`StartFlySwapTransition`（飞入），此前**没有** `m_restoringKeys` 抑制。
+- **根因**：`SW_RESTORE` 是异步的。飞入结束后的延迟重建（`Step` 里 `m_deferredUpdateAfterFly` 分支）在较慢的机器上可能仍在窗口 `IsIconic` 时执行；`RebuildCards` 的“活动组全部窗口已最小化 → 补一张可点回卡片”逻辑于是给这个**正在恢复、尚未可见**的应用补了一张卡，把一张真实后台卡挤出上限；且恢复可见后没有再一次收敛重建，于是稳定停在“少一张、不更新”。本机恢复很快，延迟重建时窗口已可见，故单纯复现不到；但该机制在代码层确定存在。
+- **改法（Flow B 接入 Flow A 同一套抑制）**：
+  1. `ActivateAppGroup` 在被激活应用“当前无任何可见窗口”（即从最小化回显）时，把其 key 并入 `m_restoringKeys`，设 `m_restoringDeadlineMs=now+2000` 兜底；窗口可见后由 `RebuildCards` 顶部逐键解除。
+  2. `RebuildCards` 的 restoring 清理中，若清理后仍有键（异步恢复未落地），排一次 `m_desktopHiddenRebuildDueMs=now+120` 的复检（由 `Step` 消费），窗口一经可见即解除抑制并按最新可见性收敛，确保最终卡片集合权威；2s 截止兜底终止。
+- **涉及文件**：`src/stage/StageManager.cpp`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed。带临时诊断的等价构建上，用“记事本置前→最小化→空桌面回显”连续 6 轮压测：每轮卡片集合始终为 5 张（最小化阶段 `{记事本+4}`，回显阶段 `{5 张真实后台卡}`），回显期间日志可见 `restoring={记事本}` 生效、不再插回被恢复应用、不再挤掉顶上的卡；6/6 无 <5 张、无 4 张提交。移除诊断后行为不变。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。

@@ -1311,6 +1311,26 @@ bool StageManager::ActivateAppGroup(const std::wstring& appKey, bool addToStage,
         m_lastStowedHwnd = nullptr;
     }
 
+    // 从“已最小化”状态回显时 SW_RESTORE 是异步的：窗口真正可见前，先把它并入回显抑制集
+    // （与显示桌面回显 NotifyShowDesktopRestoring 同一套机制）。否则紧随其后的延迟重建会把
+    // “仍在恢复、暂未可见”的应用当成“活动组全最小化”补一张卡、挤掉一张真实后台卡，
+    // 且恢复后不再收敛——正是用户反馈的“点桌面回显后左侧卡片少一个且不更新”。
+    // 窗口一旦可见由 RebuildCards 的 restoring 清理自动摘除；2s 兜底强制解除防永久缺席。
+    if (m_enabled && !it->windows.empty()) {
+        bool anyVisibleNow = false;
+        for (const auto& w : it->windows) {
+            if (w.hwnd && IsWindow(w.hwnd) && IsWindowVisible(w.hwnd) && !IsIconic(w.hwnd)) {
+                anyVisibleNow = true;
+                break;
+            }
+        }
+        if (!anyVisibleNow) {
+            m_restoringKeys.insert(resolvedKey);
+            m_restoringDeadlineMs = GetTickCount64() + 2000;
+            RequestWake();
+        }
+    }
+
     // 记录切换前的原前台组键，供激活宽限期抵御刚最小化旧窗口的瞬态前台残留防反弹！
     m_prevActiveKey.clear();
     for (const auto& a : m_apps) {
@@ -1549,6 +1569,11 @@ void StageManager::RebuildCards() {
                 }
                 if (visibleNow) rk = m_restoringKeys.erase(rk);
                 else ++rk;
+            }
+            // 仍有窗口未落地（异步 SW_RESTORE 尚在进行）：排一次短延迟复检，窗口一经可见即解除抑制并
+            // 按最新可见性收敛卡片集合；避免“回显后少一张卡且不再更新”。由 m_restoringDeadlineMs 兜底终止。
+            if (!m_restoringKeys.empty() && m_desktopHiddenRebuildDueMs == 0) {
+                m_desktopHiddenRebuildDueMs = GetTickCount64() + 120;
             }
             if (m_restoringKeys.empty()) m_restoringDeadlineMs = 0;
         }
