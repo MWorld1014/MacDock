@@ -513,6 +513,18 @@
 
 ---
 
+## 43. 并入另一会话的 Dock 双分隔条改动（左线 + 尾线）
+
+提交：本提交
+
+- **左线 + 尾线**：`DockWindow::EnsureSeparator` 由「有固定区 + 有右侧内容就插一条」改为两条线——左线在固定区（访达/启动台/固定应用）之后；尾线在有运行中应用、且右侧有缩略卡/右侧模块时，插在右侧内容之前。数量或位置不对时统一移除全部分隔条后按需重建，避免误删左线或尾线。
+- **运行应用插入点**：新增 `RecentRegionEndIndex()`，`SyncRunningApps` 新运行应用插到尾部线之前（而不是右侧模块之前）；拖拽运行区图标时，左线改为按 `PinnedRegionEndIndex()` 精确定位，可拖范围也以 `RecentRegionEndIndex()` 为上限。
+- **来源**：并入 `D:\MacOS\integration-405` 工作区另一会话未提交的改动；同批里的日历周首改周日、农历小字、今天蓝色圆角底等改动在 main 已有对应实现（后续面板改版），未重复合入。
+- **涉及文件**：`src/dock/DockWindow.{h,cpp}`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed；真机底栏截图确认分隔条位于固定应用与右侧「时钟/下载/废纸篓」模块之间；当前没有未固定运行应用，尾线与运行区插入点的实际场景未单独截图。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。

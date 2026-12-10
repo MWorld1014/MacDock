@@ -2241,32 +2241,77 @@ void DockWindow::ReconcileVisualTree() {
 }
 
 void DockWindow::EnsureSeparator() {
+    auto isRightContent = [](DockSlotKind k) {
+        return k == DockSlotKind::Minimized || IsRightAnchorSlot(k);
+    };
+
     bool hasLeft = false;
-    bool hasRight = false;
-    int sepIdx = -1;
-    size_t firstRightIdx = m_items.size();
+    bool hasRecent = false;
+    bool hasRightContent = false;
+    size_t firstRightPos = m_items.size();    // 固定区之后第一个条目（运行区或右侧内容）
+    size_t rightContentPos = m_items.size();  // 右侧内容（缩略卡 / 右侧模块）起点
+    size_t sepCount = 0;
 
     for (size_t i = 0; i < m_items.size(); ++i) {
         const auto k = m_items[i]->kind;
+        if (k == DockSlotKind::Separator) {
+            ++sepCount;
+            continue;
+        }
         if (k == DockSlotKind::Launchpad || k == DockSlotKind::Pinned) {
             hasLeft = true;
-        } else if (k == DockSlotKind::Separator) {
-            sepIdx = static_cast<int>(i);
-        } else {
-            hasRight = true;
-            if (firstRightIdx == m_items.size()) firstRightIdx = i;
+            continue;
+        }
+        if (firstRightPos == m_items.size()) firstRightPos = i;
+        if (k == DockSlotKind::Recent) {
+            hasRecent = true;
+            continue;
+        }
+        if (isRightContent(k)) {
+            hasRightContent = true;
+            if (rightContentPos == m_items.size()) rightContentPos = i;
         }
     }
 
-    const bool needSep = hasLeft && hasRight;
-    if (needSep && sepIdx < 0) {
-        auto sep = CreateSeparatorEntry();
-        m_items.insert(m_items.begin() + static_cast<ptrdiff_t>(firstRightIdx), std::move(sep));
-        ReconcileVisualTree();
-    } else if (!needSep && sepIdx >= 0) {
-        m_items.erase(m_items.begin() + sepIdx);
-        ReconcileVisualTree();
+    // 左线：固定区 ｜（运行区 + 右侧模块）；尾线：运行区 ｜ 右侧模块（有运行应用且右侧确实有内容时才出现）
+    const bool needLeft = hasLeft && (hasRecent || hasRightContent);
+    const bool needTail = hasRecent && hasRightContent;
+
+    const bool leftOk = !needLeft || (firstRightPos > 0 && firstRightPos <= m_items.size() &&
+                                      m_items[firstRightPos - 1]->kind == DockSlotKind::Separator);
+    const bool tailOk = !needTail || (rightContentPos > 0 && rightContentPos <= m_items.size() &&
+                                      m_items[rightContentPos - 1]->kind == DockSlotKind::Separator);
+    const size_t wantCount = (needLeft ? 1u : 0u) + (needTail ? 1u : 0u);
+    if (leftOk && tailOk && sepCount == wantCount) return;
+
+    // 位置或数量不对：统一移除全部分隔条后按需重建，避免误删左线/尾线
+    m_items.erase(std::remove_if(m_items.begin(), m_items.end(),
+                                 [](const std::unique_ptr<ItemEntry>& it) {
+                                     return it && it->kind == DockSlotKind::Separator;
+                                 }),
+                  m_items.end());
+    firstRightPos = m_items.size();
+    for (size_t i = 0; i < m_items.size(); ++i) {
+        const auto k = m_items[i]->kind;
+        if (k != DockSlotKind::Launchpad && k != DockSlotKind::Pinned) {
+            firstRightPos = i;
+            break;
+        }
     }
+    if (needLeft) {
+        m_items.insert(m_items.begin() + static_cast<ptrdiff_t>(firstRightPos), CreateSeparatorEntry());
+    }
+    if (needTail) {
+        size_t tailPos = m_items.size();
+        for (size_t i = 0; i < m_items.size(); ++i) {
+            if (isRightContent(m_items[i]->kind)) {
+                tailPos = i;
+                break;
+            }
+        }
+        m_items.insert(m_items.begin() + static_cast<ptrdiff_t>(tailPos), CreateSeparatorEntry());
+    }
+    ReconcileVisualTree();
 }
 
 void DockWindow::RenderBuiltinIconSurface(ItemEntry& item) {
@@ -3663,8 +3708,8 @@ void DockWindow::SyncRunningApps() {
         entry->appearance.Snap(0.05f);
         entry->indicatorOpacity.Snap(0.0f);
 
-        const int anchorIdx = FindRightAnchorIndex();
-        if (anchorIdx >= 0) {
+        const int anchorIdx = RecentRegionEndIndex();
+        if (anchorIdx >= 0 && anchorIdx < static_cast<int>(m_items.size())) {
             m_items.insert(m_items.begin() + anchorIdx, std::move(entry));
         } else {
             m_items.push_back(std::move(entry));
@@ -5732,6 +5777,28 @@ int DockWindow::FindRightAnchorIndex() const {
     return -1;
 }
 
+int DockWindow::RecentRegionEndIndex() const {
+    auto isRightContent = [](DockSlotKind k) {
+        return k == DockSlotKind::Minimized || IsRightAnchorSlot(k);
+    };
+    size_t rightContentPos = m_items.size();
+    bool recentBefore = false;
+    for (size_t i = 0; i < m_items.size(); ++i) {
+        const auto k = m_items[i]->kind;
+        if (k == DockSlotKind::Recent) recentBefore = true;
+        if (isRightContent(k)) {
+            rightContentPos = i;
+            break;
+        }
+    }
+    // 有运行应用且右侧已有尾线时，新应用应插到尾部线之前（而不是右侧模块之前）
+    if (rightContentPos < m_items.size() && recentBefore && rightContentPos > 0 &&
+        m_items[rightContentPos - 1]->kind == DockSlotKind::Separator) {
+        return static_cast<int>(rightContentPos - 1);
+    }
+    return static_cast<int>(rightContentPos);
+}
+
 int DockWindow::FindTrashIndex() const {
     for (size_t i = 0; i < m_items.size(); ++i) {
         if (m_items[i]->kind == DockSlotKind::Trash) return static_cast<int>(i);
@@ -5839,21 +5906,20 @@ void DockWindow::UpdateDrag(float dipX, float dipY) {
             const int maxRight = static_cast<int>(m_items.size());
             m_insertGapSlot = DockLayout::ComputeDragInsertSlotInRange(m_layout, axisCoord, firstRight, maxRight);
         } else if (m_draggingRecentItem) {
-            int sepSlot = -1;
-            for (size_t i = 0; i < m_layout.items.size(); ++i) {
-                if (m_layout.items[i].kind == DockSlotKind::Separator) {
-                    sepSlot = static_cast<int>(i);
-                    break;
-                }
-            }
-            const float sepAxis = (sepSlot >= 0)
-                                      ? (vertical ? m_layout.items[sepSlot].centerY : m_layout.items[sepSlot].centerX)
-                                      : -1e9f;
+            // 左线 = 紧挨固定区之后的那条分隔条；不能简单取“第一条”，否则无左线时会误把尾线当左线
+            const size_t pinnedEnd = PinnedRegionEndIndex();
+            const int sepSlot =
+                (pinnedEnd < m_items.size() && m_items[pinnedEnd]->kind == DockSlotKind::Separator)
+                    ? static_cast<int>(pinnedEnd)
+                    : -1;
+            const float sepAxis =
+                (sepSlot >= 0 && sepSlot < static_cast<int>(m_layout.items.size()))
+                    ? (vertical ? m_layout.items[sepSlot].centerY : m_layout.items[sepSlot].centerX)
+                    : -1e9f;
             if (sepSlot >= 0 && axisCoord < sepAxis) {
                 m_insertGapSlot = DockLayout::ComputeDragInsertSlot(m_layout, axisCoord, PinnedCount());
             } else {
-                const int rightAnchor = FindRightAnchorIndex();
-                const int maxRecent = (rightAnchor >= 0) ? rightAnchor : static_cast<int>(m_items.size());
+                const int maxRecent = RecentRegionEndIndex();
                 const int minRecent = (sepSlot >= 0) ? (sepSlot + 1) : static_cast<int>(PinnedRegionEndIndex());
                 m_insertGapSlot = std::clamp(m_dragOriginalSlot, minRecent, std::max(minRecent, maxRecent));
             }
