@@ -407,6 +407,17 @@
 
 ---
 
+## 34. 面板文本输入修复：点击其他位置退出、便签清空/完成可用
+
+提交：本提交
+
+- **便签「清空 / 完成」按钮**：面板便签编辑态下，顶栏「清空」「完成」之前因 `HandlePanelWidgetClick` 的便签分支无条件重新进入编辑而失效。现按编辑态判断命中顶栏按钮区域：清空清空正文并复位光标、实时持久化；完成调用 `PanelWidgetTextCommit(true)` 退出编辑。点击正文保持编辑不再重置光标。
+- **天气「必须回车才确认」+ 点击其他位置退出**：天气城市输入改为「回车才写回」；点击组件区空白、其他组件、组件区以外或按 Esc 均退出输入框且**不写回**（`PanelWidgetTextCommit(false)`）。`HandlePanelWidgetClick` 在命中非当前编辑卡片或落空时先结束上一个编辑；通知中心组件区点击分支改为无论是否命中卡片都按 `PanelWidgetTextMode()` 决定进入/退出编辑并同步 `m_panelTextEdit` 与 `WS_EX_NOACTIVATE`。
+- **涉及文件**：`src/ui/DesktopWidgetsWindow.{h,cpp}`、`src/ui/NotificationCenterWindow.cpp`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed；隔离实例实测：便签输入后点「清空」正文清空（`config.quickNote` 置空）、点「完成」正文保留并退出编辑（`quickNote=初始便签HELLO`）；天气输入「错误城市」后点击组件区空白，输入框消失、面板保持打开且 `weatherCity` 仍为原值（未被确认）。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。

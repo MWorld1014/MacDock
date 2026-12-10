@@ -1291,6 +1291,13 @@ bool DesktopWidgetsWindow::HandlePanelWidgetClick(float xDipInRegion, float yDip
         const float ly = (yDipInRegion - cardTop) / k;
         WidgetInstance& w = *inst;
         const float rightSafe = (w.members.size() > 1) ? 18.0f : 14.0f;
+        // 若正在文本编辑且点到了别的卡片（非当前编辑的便签/天气），先退出上一个编辑（不确认）
+        if (m_panelTextEditKind != 0) {
+            const bool sameEditable = (w.cfg.type == L"note" && m_panelTextEditKind == 1) ||
+                                      (w.cfg.type == L"weather" && m_panelTextEditKind == 2 &&
+                                       m_panelTextInst == &w);
+            if (!sameEditable) PanelWidgetTextCommit(false);
+        }
 
         if (w.cfg.type == L"calendar") {
             if (ly >= 10.0f && ly <= 36.0f) {
@@ -1443,8 +1450,11 @@ bool DesktopWidgetsWindow::HandlePanelWidgetClick(float xDipInRegion, float yDip
             return true;
         }
         if (w.cfg.type == L"weather" && m_weather) {
+            // 已在编辑本卡城市：保持编辑态（不重置草稿、不清空已输入内容）
+            if (m_panelTextEditKind == 2 && m_panelTextInst == &w) return true;
             // 头部区域进入城市文本输入；主体区域立即刷新天气
             if (ly >= 6.0f && ly <= 36.0f) {
+                if (m_panelTextEditKind != 0) PanelWidgetTextCommit(false);
                 w.editingWeatherCity = true;
                 w.caretVisible = true;
                 w.weatherCityDraft = m_weatherCity;
@@ -1457,11 +1467,31 @@ bool DesktopWidgetsWindow::HandlePanelWidgetClick(float xDipInRegion, float yDip
                 m_panelTextEditKind = 2;
                 m_panelTextInst = &w;
             } else {
+                if (m_panelTextEditKind != 0) PanelWidgetTextCommit(false);
                 m_weather->RequestRefresh(m_weatherCity, true);
             }
             return true;
         }
         if (w.cfg.type == L"note") {
+            const float noteR = w.widthDip - rightSafe;
+            if (w.editingNote) {
+                // 编辑态顶栏「清空 / 完成」按钮
+                if (ly >= 8.0f && ly <= 36.0f) {
+                    if (lx >= noteR - 98.0f && lx <= noteR - 50.0f) {
+                        m_quickNote.clear();
+                        w.noteEdit.ResetToEnd(0);
+                        w.caretVisible = true;
+                        if (m_callbacks.onNoteChanged) m_callbacks.onNoteChanged(m_quickNote);
+                        return true;
+                    }
+                    if (lx >= noteR - 49.0f && lx <= noteR + 2.0f) {
+                        PanelWidgetTextCommit(true);
+                        return true;
+                    }
+                }
+                return true;  // 编辑态点击正文：保持编辑
+            }
+            if (m_panelTextEditKind != 0) PanelWidgetTextCommit(false);
             w.editingNote = true;
             w.caretVisible = true;
             w.selectingNote = false;
@@ -1489,9 +1519,11 @@ bool DesktopWidgetsWindow::HandlePanelWidgetClick(float xDipInRegion, float yDip
             }
             return true;
         }
-        // clock/sysmon/note 等暂无点击行为
+        // clock/sysmon 等暂无点击行为
         return false;
     }
+    // 点击落在组件区空白（未命中任何卡片）：退出进行中的文本编辑（不确认）
+    if (m_panelTextEditKind != 0) PanelWidgetTextCommit(false);
     return false;
 }
 
@@ -1634,7 +1666,8 @@ void DesktopWidgetsWindow::PanelWidgetTextKey(int vk, bool ctrl, bool shift) {
         return;
     }
     if (vk == VK_ESCAPE) {
-        PanelWidgetTextCommit(true);
+        // 退出输入框不确认（天气不写回，便签内容已实时保存）
+        PanelWidgetTextCommit(false);
         return;
     }
     std::wstring& buf = (m_panelTextEditKind == 1) ? m_quickNote : w.weatherCityDraft;

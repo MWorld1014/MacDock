@@ -895,7 +895,7 @@ void NotificationCenterWindow::FinishHideImmediate() {
     m_scrollingAnim = false;
     m_editingNote = false;
     if (m_panelTextEdit) {
-        if (m_panelWidgetsTextCommit) m_panelWidgetsTextCommit(true);
+        if (m_panelWidgetsTextCommit) m_panelWidgetsTextCommit(false);
         m_panelTextEdit = 0;
         if (m_hwnd) {
             const LONG_PTR ex = GetWindowLongPtrW(m_hwnd, GWL_EXSTYLE);
@@ -1831,7 +1831,8 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
             }
             // 在组件区以外点击时结束面板内文本编辑（提交）
             if (m_panelTextEdit != 0 && !(HasPanelWidgets() && ly >= WidgetsTopDip() && ly <= WidgetsBottomDip())) {
-                if (m_panelWidgetsTextCommit) m_panelWidgetsTextCommit(true);
+                // 点击组件区以外：退出输入框，不确认（天气须回车才写回）
+                if (m_panelWidgetsTextCommit) m_panelWidgetsTextCommit(false);
                 m_panelTextEdit = 0;
                 const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | static_cast<LONG_PTR>(WS_EX_NOACTIVATE));
@@ -1880,25 +1881,36 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                 ly <= WidgetsBottomDip()) {
                 const float wx = 14.0f;
                 const float availW = kPanelW - 28.0f;
-                if (m_panelWidgetsClick(lx - wx, ly - WidgetsTopDip(), availW, m_widgetScrollSpring.value, hwnd)) {
-                    if (m_panelWidgetsRefresh) m_panelWidgetsRefresh();
-                    // 便签 / 天气城市点击后进入文本编辑态，激活面板以接收键盘与 IME
-                    if (m_panelWidgetsTextMode) {
-                        const int mode = m_panelWidgetsTextMode();
-                        if (mode != 0) {
-                            m_panelTextEdit = mode;
-                            const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                            SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
-                                              ex & ~static_cast<LONG_PTR>(WS_EX_NOACTIVATE));
-                            SetForegroundWindow(hwnd);
-                            SetActiveWindow(hwnd);
-                            SetFocus(hwnd);
-                            ImmAssociateContextEx(hwnd, nullptr, IACE_DEFAULT);
-                        }
-                    }
+                const bool consumed =
+                    m_panelWidgetsClick(lx - wx, ly - WidgetsTopDip(), availW, m_widgetScrollSpring.value, hwnd);
+                if (m_panelWidgetsRefresh) m_panelWidgetsRefresh();
+                const int mode = m_panelWidgetsTextMode ? m_panelWidgetsTextMode() : 0;
+                if (mode != 0) {
+                    // 便签 / 天气城市进入文本编辑态，激活面板以接收键盘与 IME
+                    m_panelTextEdit = mode;
+                    const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & ~static_cast<LONG_PTR>(WS_EX_NOACTIVATE));
+                    SetForegroundWindow(hwnd);
+                    SetActiveWindow(hwnd);
+                    SetFocus(hwnd);
+                    ImmAssociateContextEx(hwnd, nullptr, IACE_DEFAULT);
                     Redraw();
                     return 0;
                 }
+                if (m_panelTextEdit != 0) {
+                    // 点了其他组件 / 便签「完成」等：退出输入框，不确认（天气须回车才写回）
+                    if (m_panelWidgetsTextCommit) m_panelWidgetsTextCommit(false);
+                    m_panelTextEdit = 0;
+                    const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | static_cast<LONG_PTR>(WS_EX_NOACTIVATE));
+                    Redraw();
+                    return 0;
+                }
+                if (consumed) {
+                    Redraw();
+                    return 0;
+                }
+                return 0;
             }
             // 分段切换栏已移除：面板固定单列（通知在上、组件在下）
             {
