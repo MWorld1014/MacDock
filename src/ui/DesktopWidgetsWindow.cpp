@@ -2575,14 +2575,13 @@ beginContent();
                     if (isToday) {
                         ctx->FillRoundedRectangle(rr, blueB.get());
                     } else {
-                        ctx->DrawRoundedRectangle(rr, blueB.get(), 1.2f * s);
+                        // 选中日只用红色描边标识，不改数字/农历颜色
+                        ctx->DrawRoundedRectangle(rr, redB.get(), 1.2f * s);
                     }
                 }
                 const std::wstring ds = std::to_wstring(cd.day);
                 if (w.calDayFmt) {
-                    ID2D1Brush* db = isToday ? whiteB.get()
-                                             : (cd.inMonth ? (isSelected ? blueB.get() : textB.get())
-                                                           : dimB.get());
+                    ID2D1Brush* db = isToday ? whiteB.get() : (cd.inMonth ? textB.get() : dimB.get());
                     ctx->DrawTextW(ds.c_str(), static_cast<UINT32>(ds.size()), w.calDayFmt.get(),
                                    D2D1::RectF(x0, y0 + 1.0f * s, x0 + colW * s, y0 + 14.0f * s), db,
                                    D2D1_DRAW_TEXT_OPTIONS_CLIP);
@@ -2591,10 +2590,8 @@ beginContent();
                 if (w.lunarFmt && !lunar.cellLabel.empty()) {
                     ID2D1Brush* lb =
                         isToday ? whiteB.get()
-                                : (!cd.inMonth
-                                       ? dimB.get()
-                                       : (isSelected ? blueB.get()
-                                                     : (!lunar.festival.empty() ? redB.get() : subB.get())));
+                                : (!cd.inMonth ? dimB.get()
+                                               : (!lunar.festival.empty() ? redB.get() : subB.get()));
                     ctx->DrawTextW(lunar.cellLabel.c_str(), static_cast<UINT32>(lunar.cellLabel.size()),
                                    w.lunarFmt.get(),
                                    D2D1::RectF(x0, y0 + 13.0f * s, x0 + colW * s, y0 + 25.0f * s), lb,
