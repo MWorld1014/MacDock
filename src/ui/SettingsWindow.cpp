@@ -269,6 +269,9 @@ constexpr const wchar_t* kWidgetPlaceOrder[] = {L"clock", L"weather", L"calendar
                                                 L"note",  L"battery", L"music",    L"pomodoro",
                                                 L"ai",    L"docs",    L"clipboard", L"aviation"};
 constexpr int kWidgetPlaceCount = 12;
+// 面板内组件排序按钮：500..511 上移，520..531 下移
+constexpr int kCtrlWidgetOrderUpBase = 500;
+constexpr int kCtrlWidgetOrderDownBase = 520;
 int WidgetPlaceIndexFromType(const std::wstring& type) {
     for (int i = 0; i < kWidgetPlaceCount; ++i) {
         if (type == kWidgetPlaceOrder[i]) return i;
@@ -1286,6 +1289,19 @@ void SettingsWindow::BuildLayout() {
                 ci.rowRect = RectF{contentX + rowPad, y, contentW - rowPad * 2.0f, rowH};
             }
             m_controls.push_back(std::move(ci));
+        }
+        // 面板排序：▲▼ 小按钮（仅对「面板」组件有意义；点击时再判断）
+        {
+            const int wid = id - kCtrlWidgetPlaceBase;
+            if (wid >= 0 && wid < kWidgetPlaceCount) {
+                const float by = y + (rowH - 24.0f) * 0.5f;
+                const RectF upR{segX - 54.0f, by, 24.0f, 24.0f};
+                const RectF dnR{segX - 28.0f, by, 24.0f, 24.0f};
+                m_controls.push_back({ControlKind::ActionBtn, kCtrlWidgetOrderUpBase + wid, L"▲", L"", L"",
+                                      upR, upR, 0, 0, 0, 0, false});
+                m_controls.push_back({ControlKind::ActionBtn, kCtrlWidgetOrderDownBase + wid, L"▼", L"", L"",
+                                      dnR, dnR, 0, 0, 0, 0, false});
+            }
         }
         y += rowH;
     };
@@ -3067,6 +3083,23 @@ void SettingsWindow::SetWidgetPlace(const std::wstring& type, int idx) {
         if (idx == 1) m_config.desktopWidgetsEnabled = true;
     }
     if (m_callbacks.onConfigChanged) m_callbacks.onConfigChanged(m_config, true);
+}
+
+void SettingsWindow::MovePanelWidgetOrder(const std::wstring& type, int dir) {
+    std::vector<int> panelIdx;
+    for (int i = 0; i < static_cast<int>(m_config.widgets.size()); ++i) {
+        if (WidgetShownInPanel(m_config.widgets[i])) panelIdx.push_back(i);
+    }
+    auto it = std::find_if(panelIdx.begin(), panelIdx.end(),
+                           [&](int i) { return m_config.widgets[i].type == type; });
+    if (it == panelIdx.end()) return;
+    const int pos = static_cast<int>(it - panelIdx.begin());
+    const int npos = pos + dir;
+    if (npos < 0 || npos >= static_cast<int>(panelIdx.size())) return;
+    std::swap(m_config.widgets[panelIdx[pos]], m_config.widgets[panelIdx[npos]]);
+    if (m_callbacks.onConfigChanged) m_callbacks.onConfigChanged(m_config, true);
+    BuildLayout();
+    RedrawContent();
 }
 
 namespace {
@@ -5631,6 +5664,14 @@ LRESULT SettingsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     if (m_callbacks.onSelectWallpaper) m_callbacks.onSelectWallpaper(c.segmentIndex);
                 }
             } else if (c.kind == ControlKind::ActionBtn) {
+                if (c.id >= kCtrlWidgetOrderUpBase && c.id < kCtrlWidgetOrderUpBase + kWidgetPlaceCount) {
+                    MovePanelWidgetOrder(kWidgetPlaceOrder[c.id - kCtrlWidgetOrderUpBase], -1);
+                    return 0;
+                }
+                if (c.id >= kCtrlWidgetOrderDownBase && c.id < kCtrlWidgetOrderDownBase + kWidgetPlaceCount) {
+                    MovePanelWidgetOrder(kWidgetPlaceOrder[c.id - kCtrlWidgetOrderDownBase], +1);
+                    return 0;
+                }
                 auto findBugById = [&](const BugServiceSnapshot& snap, const std::wstring& bid)
                     -> const BugReportEntry* {
                     for (const auto& it : snap.items) {

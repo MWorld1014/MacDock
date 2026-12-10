@@ -54,7 +54,9 @@ public:
     void Hide(bool animate = true);
     void InvalidateGpuResources();
     // 注入面板内小组件数据源（打开面板前由 DockWindow 保证已按当前配置/DPI/主题配置好离屏组件）
-    void SetPanelWidgetSource(PanelWidgetsHeightFn heightFn, PanelWidgetsDrawFn drawFn);
+    // heightFn 量内容高度，drawFn 绘制网格，refreshFn 在面板打开期间按定时器拉取最新数据
+    void SetPanelWidgetSource(PanelWidgetsHeightFn heightFn, PanelWidgetsDrawFn drawFn,
+                              std::function<void()> refreshFn = {});
 
     // 接入主循环 240Hz VSync 硬件合成时钟（返回 true 表示仍有通知横幅/面板/卡片动画在进行中）
     bool Step(float dt);
@@ -214,6 +216,7 @@ private:
     bool m_widgetScrollingAnim = false;
     PanelWidgetsHeightFn m_panelWidgetsHeight;
     PanelWidgetsDrawFn m_panelWidgetsDraw;
+    std::function<void()> m_panelWidgetsRefresh;
     bool m_hasDetail = false;
     SystemNotificationItem m_detailItem{};
 

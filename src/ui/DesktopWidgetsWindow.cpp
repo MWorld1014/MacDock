@@ -1191,14 +1191,18 @@ void DesktopWidgetsWindow::RefreshPanelWidgetData() {
     if (m_media) m_mediaSnap = m_media->Snapshot();
     SYSTEMTIME now{};
     GetLocalTime(&now);
+    bool hasAviation = false;
     for (auto& inst : m_shelf) {
         if (!inst) continue;
         inst->calYear = now.wYear;
         inst->calMonth = now.wMonth;
+        if (inst->cfg.type == L"aviation") hasAviation = true;
         if (inst->cfg.type == L"docs") {
-            RefreshDocsWidgetEntries(*inst, true);
+            // 非强制刷新：目录签名未变时直接复用缓存，避免面板打开期间每秒重扫磁盘
+            RefreshDocsWidgetEntries(*inst, false);
         }
     }
+    if (hasAviation) SampleAndPushAviation();
 }
 
 namespace {

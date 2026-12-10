@@ -355,6 +355,18 @@
 
 ---
 
+## 30. 面板组件实时刷新 + 设置页面板排序（第四步）
+
+提交：本提交
+
+- **实时数据**：面板打开期间，通知中心 1 秒定时器在重绘前调用注入的 `m_panelWidgetsRefresh`，DockWindow 转入 `DesktopWidgetsWindow::RefreshPanelWidgetData()`：刷新 CPU/内存、电池、媒体、日历；存在航空组件时按节拍采样遥测并推进 10 分钟趋势；文档组件改为非强制刷新（目录签名不变时复用缓存，避免每秒重扫磁盘）。面板内组件不再停留「打开瞬间」的快照。
+- **面板排序**：设置页 12 个组件三态行右侧新增 ▲▼ 小按钮（`kCtrlWidgetOrderUp/DownBase`），`MovePanelWidgetOrder` 在配置 `widgets` 中与相邻「面板」组件交换顺序并持久化；面板按 `widgets` 顺序单列绘制，即所见顺序。
+- **多屏/DPI**：面板仍按打开时鼠标所在显示器 DPI 配置离屏组件；绘制期临时切换 DPI、画完恢复，避免污染桌面实例。多显示器切换仍需真机验证。
+- **涉及文件**：`src/ui/NotificationCenterWindow.{h,cpp}`、`src/ui/DesktopWidgetsWindow.cpp`、`src/ui/SettingsWindow.{h,cpp}`、`src/dock/DockWindow.cpp`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed；隔离实例面板间隔 5 秒两次截图约 31.5% 像素变化，确认时钟与遥测数值持续刷新。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。

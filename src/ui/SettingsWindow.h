@@ -209,6 +209,8 @@ private:
     // 组件摆放三态：0=关闭，1=桌面，2=面板
     int GetWidgetPlaceIndex(const std::wstring& type) const;
     void SetWidgetPlace(const std::wstring& type, int idx);
+    // 面板内组件顺序：把某个「面板」组件在配置 widgets 中与前/后一个「面板」组件交换（dir=-1 上移，+1 下移）
+    void MovePanelWidgetOrder(const std::wstring& type, int dir);
     int GetSegmentSelected(int id) const;
     void SelectSegment(int id, int segIndex);
     std::wstring FormatSliderValue(int id, float value) const;

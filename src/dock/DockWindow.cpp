@@ -1299,7 +1299,8 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
         [this](float availWDip) { return m_desktopWidgets.PanelWidgetsHeightDip(availWDip); },
         [this](ID2D1DeviceContext* ctx, float ox, float oy, float availW, float scroll) {
             m_desktopWidgets.DrawPanelWidgets(ctx, ox, oy, availW, scroll);
-        });
+        },
+        [this]() { m_desktopWidgets.RefreshPanelWidgetData(); });
 
     m_hotkeys.Initialize(m_renderHwnd, [this](HotkeyAction act) { HandleHotkeyAction(act); });
 

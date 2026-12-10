@@ -515,9 +515,11 @@ void NotificationCenterWindow::ClearCardSlotVisuals() {
     m_cardSlots.clear();
 }
 
-void NotificationCenterWindow::SetPanelWidgetSource(PanelWidgetsHeightFn heightFn, PanelWidgetsDrawFn drawFn) {
+void NotificationCenterWindow::SetPanelWidgetSource(PanelWidgetsHeightFn heightFn, PanelWidgetsDrawFn drawFn,
+                                                    std::function<void()> refreshFn) {
     m_panelWidgetsHeight = std::move(heightFn);
     m_panelWidgetsDraw = std::move(drawFn);
+    m_panelWidgetsRefresh = std::move(refreshFn);
 }
 
 bool NotificationCenterWindow::HasPanelWidgets() const {
@@ -857,7 +859,7 @@ void NotificationCenterWindow::Show(const std::wstring& quickNote, HMONITOR moni
     SetWindowPos(m_hwnd, HWND_TOPMOST, left, top, m_glass.WindowWidthPx(), m_glass.WindowHeightPx(),
                  SWP_SHOWWINDOW);
     SetForegroundWindow(m_hwnd);
-    SetTimer(m_hwnd, kTimerTick, 1500, nullptr);
+    SetTimer(m_hwnd, kTimerTick, 1000, nullptr);
     WakeAnimLoop();
 }
 
@@ -1573,6 +1575,10 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                         SyncCardSlots(false);
                         WakeAnimLoop();
                     }
+                }
+                // 面板内组件实时数据：打开期间持续拉取（CPU/内存/电池/媒体/航空/日历等），不再停留打开瞬间的快照
+                if (HasPanelWidgets() && m_panelWidgetsRefresh) {
+                    m_panelWidgetsRefresh();
                 }
                 Redraw();
             }
