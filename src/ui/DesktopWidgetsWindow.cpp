@@ -1161,8 +1161,8 @@ void DesktopWidgetsWindow::ConfigurePanelWidgets(const std::vector<WidgetConfig>
         inst->activeMember = 0;
         inst->cfg = wc;
         inst->cfg.transparent = false;  // 面板卡片恒为不透明底
-        // 面板统一采用小尺寸、2 列网格布局，避免超大组件撑爆 352 DIP 宽面板。
-        WidgetDimensions(wc.type, L"small", inst->widthDip, inst->heightDip);
+        // 面板采用单列大卡：以组件中尺寸为设计基准，绘制时等比放大到面板整行宽度。
+        WidgetDimensions(wc.type, L"medium", inst->widthDip, inst->heightDip);
         inst->glass.AttachOffscreenFormats(*m_gfx, m_shelfDpi);
         inst->glass.SetOffscreenCardMetrics(inst->widthDip, inst->heightDip, m_shelfDpi);
         EnsureInstanceFormats(*inst);
@@ -1203,24 +1203,18 @@ void DesktopWidgetsWindow::RefreshPanelWidgetData() {
 
 namespace {
 constexpr float kPanelWidgetGap = 8.0f;
-constexpr int kPanelWidgetCols = 2;
 }  // namespace
 
 float DesktopWidgetsWindow::PanelWidgetsHeightDip(float availWDip) const {
     if (m_shelf.empty()) return 0.0f;
     const float gap = kPanelWidgetGap;
-    const float colW = std::max(60.0f, (availWDip - gap * (kPanelWidgetCols - 1)) / kPanelWidgetCols);
     float contentH = 0.0f;
-    for (size_t i = 0; i < m_shelf.size(); i += kPanelWidgetCols) {
-        float rowH = 0.0f;
-        for (size_t c = 0; c < kPanelWidgetCols && i + c < m_shelf.size(); ++c) {
-            const auto& inst = m_shelf[i + c];
-            // 该列宽度小于组件设计宽度时，按比例缩放高度（与绘制体等比缩放一致），避免行高留白/裁切。
-            const float k = std::min(1.0f, colW / std::max(1.0f, inst->widthDip));
-            rowH = std::max(rowH, inst->heightDip * k);
-        }
-        contentH += rowH;
-        if (i + kPanelWidgetCols < m_shelf.size()) contentH += gap;
+    for (size_t i = 0; i < m_shelf.size(); ++i) {
+        const auto& inst = m_shelf[i];
+        // 单列大卡：卡片铺满面板整行宽度，高度按组件设计宽高比等比放大。
+        const float k = availWDip / std::max(1.0f, inst->widthDip);
+        contentH += inst->heightDip * k;
+        if (i + 1 < m_shelf.size()) contentH += gap;
     }
     return contentH;
 }
@@ -1233,7 +1227,6 @@ void DesktopWidgetsWindow::DrawPanelWidgets(ID2D1DeviceContext* ctx, float origi
     const float savedDpi = m_dpiScale;
     m_dpiScale = m_shelfDpi;
     const float gap = kPanelWidgetGap;
-    const float colW = std::max(60.0f, (availWDip - gap * (kPanelWidgetCols - 1)) / kPanelWidgetCols);
 
     D2D1_MATRIX_3X2_F baseXf{};
     ctx->GetTransform(&baseXf);
@@ -1250,33 +1243,22 @@ void DesktopWidgetsWindow::DrawPanelWidgets(ID2D1DeviceContext* ctx, float origi
     const float rPx = std::round(24.0f * s);
 
     float yDip = originYDip - scrollDip;
-    for (size_t i = 0; i < m_shelf.size(); i += kPanelWidgetCols) {
-        float rowH = 0.0f;
-        // 先量出整行高度（取该行最高者）
-        for (size_t c = 0; c < kPanelWidgetCols && i + c < m_shelf.size(); ++c) {
-            const auto& inst = m_shelf[i + c];
-            const float k = std::min(1.0f, colW / std::max(1.0f, inst->widthDip));
-            rowH = std::max(rowH, inst->heightDip * k);
+    for (size_t i = 0; i < m_shelf.size(); ++i) {
+        auto& inst = m_shelf[i];
+        // 单列大卡：铺满整行宽度，按组件设计宽高比等比放大高度。
+        const float k = availWDip / std::max(1.0f, inst->widthDip);
+        const float wDip = availWDip;
+        const float hDip = inst->heightDip * k;
+        // 把离屏卡片像素尺寸对齐到最终显示尺寸（绘制体内部据此计算 contentK 与采样）
+        inst->glass.SetOffscreenCardMetrics(wDip, hDip, s);
+        if (cardFillB) {
+            ctx->SetTransform(D2D1::Matrix3x2F::Translation(originXDip * s, yDip * s) * baseXf);
+            ctx->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(0, 0, wDip * s, hDip * s), rPx, rPx), cardFillB.get());
         }
-        for (size_t c = 0; c < kPanelWidgetCols && i + c < m_shelf.size(); ++c) {
-            auto& inst = m_shelf[i + c];
-            const float k = std::min(1.0f, colW / std::max(1.0f, inst->widthDip));
-            const float wDip = inst->widthDip * k;
-            const float hDip = inst->heightDip * k;
-            const float xDip = originXDip + c * (colW + gap) + (colW - wDip) * 0.5f;
-            const float yCard = yDip + (rowH - hDip) * 0.5f;
-            // 卡片底色（DrawGlassShell/液态玻璃仅画高光边框，不含底色填充）
-            if (cardFillB) {
-                ctx->SetTransform(D2D1::Matrix3x2F::Translation(xDip * s, yCard * s) * baseXf);
-                ctx->FillRoundedRectangle(
-                    D2D1::RoundedRect(D2D1::RectF(0, 0, wDip * s, hDip * s), rPx, rPx), cardFillB.get());
-            }
-            // 内容以「缩放 k + 平移到卡片位置」变换后走统一前台绘制入口
-            ctx->SetTransform(D2D1::Matrix3x2F::Scale(k, k) *
-                              D2D1::Matrix3x2F::Translation(xDip * s, yCard * s) * baseXf);
-            DrawWidgetForeground(ctx, *inst);
-        }
-        yDip += rowH + gap;
+        ctx->SetTransform(D2D1::Matrix3x2F::Translation(originXDip * s, yDip * s) * baseXf);
+        DrawWidgetForeground(ctx, *inst);
+        yDip += hDip + gap;
     }
 
     ctx->SetTransform(baseXf);

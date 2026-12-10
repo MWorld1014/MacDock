@@ -346,10 +346,10 @@
 
 - **去分段**：删除通知中心顶部的「通知中心 / 小组件与便签」分段切换栏及其月历、CPU/内存仪表、快捷便签视图与相关命中区域；面板固定为单列——顶部实时时间头卡、其下通知列表、最下「小组件」网格。
 - **布局分区**：新增 `NotifTopDip()`（116）、`NotifBottomDip()`（有面板组件时占上部约 45%，无组件时到底）、`WidgetsTopDip()`、`WidgetsBottomDip()`。通知卡片层 `m_cardsClip` 的上下内缩与 `notif_layout::ComputeListLayout` 的上下界改用上述分区；无面板组件时通知区自动占满整个面板。
-- **面板内组件渲染**：`DesktopWidgetsWindow` 新增离屏组件库 API——`AttachOffscreenFormats` / `SetOffscreenCardMetrics`（在 `GlassSurfaceWindow`）让组件文本格式与卡片像素尺寸无需 HWND 即可建立；`ConfigurePanelWidgets` 按 `WidgetShownInPanel` 构建 `m_shelf`（统一小尺寸），`PanelWidgetsHeightDip` 量高，`DrawPanelWidgets` 以 2 列网格、逐卡片 `Translation*缩放` 变换调用既有 `DrawWidgetForeground`。面板内强制不透明卡片底，并临时切换 DPI/透明度绘制后恢复，避免多显示器不同 DPI 污染桌面实例基准。
+- **面板内组件渲染**：`DesktopWidgetsWindow` 新增离屏组件库 API——`AttachOffscreenFormats` / `SetOffscreenCardMetrics`（在 `GlassSurfaceWindow`）让组件文本格式与卡片像素尺寸无需 HWND 即可建立；`ConfigurePanelWidgets` 按 `WidgetShownInPanel` 构建 `m_shelf`（以组件中尺寸为设计基准），`PanelWidgetsHeightDip` 量高，`DrawPanelWidgets` 单列大卡渲染：卡片铺满面板整行宽度、高度按设计宽高比等比放大，逐卡片 `Translation` 变换调用既有 `DrawWidgetForeground`。面板内强制不透明卡片底，并临时切换 DPI/透明度绘制后恢复，避免多显示器不同 DPI 污染桌面实例基准。
 - **数据接入**：面板内组件与桌面组件同源读取 `m_metrics`/`m_battery`/`m_mediaSnap`/`m_aviation` 等；`DockWindow` 注入 `SetPanelWidgetSource` 并在每次打开面板前重配组件库、`RefreshPanelWidgetData()` 拉取最新指标。组件区有独立滚动弹簧，滚轮按光标所在区（通知区/组件区）分别滚动。
 - **涉及文件**：`src/render/GlassSurfaceWindow.{h,cpp}`、`src/ui/DesktopWidgetsWindow.{h,cpp}`、`src/ui/NotificationCenterWindow.{h,cpp}`、`src/dock/DockWindow.cpp`。
-- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed；隔离实例（clock/weather/calendar/aviation 设为面板）实测：面板顶部通知列表、下方「小组件」标题与 2 列网格正常绘制，超出区域可滚轮滚动；无面板组件时通知区占满。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed；隔离实例（clock/weather/calendar/aviation 设为面板）实测：面板顶部通知列表、下方「小组件」标题与单列大卡网格正常绘制（时钟/天气铺满整行、航空等宽组件不再被压小），超出区域可滚轮滚动；无面板组件时通知区占满。
 - **已知限制（后续处理）**：面板内组件当前为只读展示（离屏无 HWND，便签/番茄钟/音乐/文档等交互未接入）；旧面板的快捷便签编辑入口随分段视图移除，便签编辑仍在桌面便签组件内可用。排序（设置页上下移）与多屏/DPI 验收见第四步。
 
 ---
