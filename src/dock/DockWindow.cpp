@@ -7465,7 +7465,10 @@ void DockWindow::ToggleNotificationCenter() {
                                                m_config.docWidgetFolderPath);
         m_desktopWidgets.RefreshPanelWidgetData();
     }
-    m_notificationCenter.Toggle(m_config.quickNote, actMon, actDpi, m_theme);
+    // 面板顶要紧贴菜单栏下沿（macOS 通知中心无顶部缝隙）；竖向菜单栏时不占顶部，传 0
+    const float menuBarDip =
+        m_menuBar.IsVertical() ? 0.0f : static_cast<float>(m_menuBar.HeightPx()) / std::max(1.0f, m_dpiScale);
+    m_notificationCenter.Toggle(m_config.quickNote, actMon, actDpi, m_theme, menuBarDip);
 }
 
 void DockWindow::ToggleLaunchpad() {

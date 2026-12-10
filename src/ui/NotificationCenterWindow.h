@@ -63,8 +63,10 @@ public:
                     WakeCallback onWake = {}, IconLookupCallback onLookupIcon = {});
     void SetSilenceCallbacks(ToggleDndCallback onToggleDnd, MuteAppCallback onMuteApp);
     void SetSilenceState(bool dndEnabled, bool quietHoursActive);
-    void Toggle(const std::wstring& quickNote, HMONITOR monitor, float dpiScale, const Theme& theme);
-    void Show(const std::wstring& quickNote, HMONITOR monitor, float dpiScale, const Theme& theme);
+    void Toggle(const std::wstring& quickNote, HMONITOR monitor, float dpiScale, const Theme& theme,
+                float menuBarHeightDip = 34.0f);
+    void Show(const std::wstring& quickNote, HMONITOR monitor, float dpiScale, const Theme& theme,
+              float menuBarHeightDip = 34.0f);
     void SyncQuickNote(const std::wstring& quickNote);
     void Hide(bool animate = true);
     void InvalidateGpuResources();

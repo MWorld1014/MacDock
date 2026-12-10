@@ -478,6 +478,17 @@
 
 ---
 
+## 40. 面板顶部按实际菜单栏高度贴齐（去掉固定 34 DIP 的缝）
+
+提交：本提交
+
+- **传入菜单栏高度**：`NotificationCenterWindow::Toggle/Show` 新增 `menuBarHeightDip`（默认 34）；DockWindow 打开面板时传 `m_menuBar.HeightPx() / m_dpiScale`（竖向菜单栏传 0），面板顶由此紧贴菜单栏下沿，底部仍贴屏幕底。
+- **去掉固定常量**：删掉 `kPanelTopDip=34`，`m_panelHDip = max(320, 屏幕高 - 菜单栏高)`，定位 `top = 屏幕顶 + 菜单栏高 - 阴影边距`。菜单栏缩放配置变化时面板会自动跟随，不再有 3 DIP 的固定缝。
+- **涉及文件**：`src/ui/NotificationCenterWindow.{h,cpp}`、`src/dock/DockWindow.cpp`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed；隔离实例菜单栏 31 DIP 时面板窗口高 1063（卡片 1035）、卡片顶正好在 31 DIP；实屏截屏确认顶部无缝、底部到底、左侧圆角正常。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。

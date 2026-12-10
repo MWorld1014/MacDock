@@ -23,8 +23,7 @@ constexpr wchar_t kNotifClass[] = L"MacDockNotificationCenter";
 constexpr wchar_t kBannerClass[] = L"MacDockNotificationBanner";
 constexpr float kPanelW = 352.0f;
 // macOS 通知中心形态：卡片从菜单栏下沿一直贴到屏幕底部，右缘贴屏幕右边（右侧圆角藏到屏幕外，
-// 只保留左侧圆角）。kPanelTopDip 为卡片顶相对显示器顶部的距离。
-constexpr float kPanelTopDip = 34.0f;
+// 只保留左侧圆角）。卡片顶/底均不留缝，菜单栏高度由 DockWindow 在打开面板时传入。
 constexpr float kPanelCornerDip = 14.0f;
 constexpr float kShadowPad = 14.0f;
 constexpr float kPanelSlideDip = 64.0f;
@@ -799,16 +798,16 @@ void NotificationCenterWindow::ApplyCardSlotTransforms() {
 }
 
 void NotificationCenterWindow::Toggle(const std::wstring& quickNote, HMONITOR monitor, float dpiScale,
-                                      const Theme& theme) {
+                                      const Theme& theme, float menuBarHeightDip) {
     if (m_visible && !m_panelClosing) {
         Hide(true);
         return;
     }
-    Show(quickNote, monitor, dpiScale, theme);
+    Show(quickNote, monitor, dpiScale, theme, menuBarHeightDip);
 }
 
 void NotificationCenterWindow::Show(const std::wstring& quickNote, HMONITOR monitor, float dpiScale,
-                                    const Theme& theme) {
+                                    const Theme& theme, float menuBarHeightDip) {
     if (!m_hwnd) return;
     KillTimer(m_hwnd, kTimerIdleGpuTrim);
     HideBannerImmediate();
@@ -839,8 +838,9 @@ void NotificationCenterWindow::Show(const std::wstring& quickNote, HMONITOR moni
     }
 
     const float monHDip = static_cast<float>(mi.rcMonitor.bottom - mi.rcMonitor.top) / m_dpiScale;
-    // 整屏高：卡片顶在菜单栏下沿（kPanelTopDip），底边贴到屏幕底部
-    m_panelHDip = std::max(320.0f, monHDip - kPanelTopDip);
+    // 整屏高：卡片顶紧贴菜单栏下沿（打开时传入当前菜单栏高度，竖向菜单栏则为 0），底边贴到屏幕底部
+    const float topDip = std::max(0.0f, menuBarHeightDip);
+    m_panelHDip = std::max(320.0f, monHDip - topDip);
 
     // 卡片宽度额外多出一个圆角半径，右缘贴屏幕右边后右侧圆角落在屏幕外，视觉上只剩左侧圆角
     m_glass.ConfigureCard(kPanelW + kPanelCornerDip, m_panelHDip, kShadowPad, kPanelCornerDip, m_dpiScale,
@@ -872,7 +872,7 @@ void NotificationCenterWindow::Show(const std::wstring& quickNote, HMONITOR moni
     left = std::max(left, minLeft);
 
     const int minTop = static_cast<int>(mi.rcMonitor.top);
-    int top = static_cast<int>(mi.rcMonitor.top) + static_cast<int>(std::lround(kPanelTopDip * m_dpiScale)) -
+    int top = static_cast<int>(mi.rcMonitor.top) + static_cast<int>(std::lround(topDip * m_dpiScale)) -
               static_cast<int>(padPx);
     top = std::max(top, minTop);
 
