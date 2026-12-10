@@ -500,6 +500,19 @@
 
 ---
 
+## 42. 免打扰（专注）从通知中心移到控制中心
+
+提交：本提交
+
+- **控制中心新增专注胶囊**：第二行原「桌面收纳 / 桌面图标」两小格（各 70×52）合并为一枚「专注」胶囊（150×52，位于 184,168）：月亮图标 + 标题「专注」+ 副标题「免打扰已开 / 静默时段中 / 免打扰未开启」。激活时用靛紫渐变（#5E5CE6→#4B48D6）+ 白字，未激活为玻璃胶囊；点击直接开关 `notificationDndEnabled`，与通知过滤共用同一配置。
+- **水晶球一排换位**：原「自动隐藏 / 小组件」两球改为「桌面收纳 / 纯净桌面」（文件夹、显示器图标），沿用原有开关逻辑。自动隐藏与小组件不再出现在主面板（设置里仍有入口）。
+- **通知中心去掉免打扰**：删除顶部「免打扰模式」开关胶囊，「刷新」「全部清除」改为左右各半（24..172 / 180..328）；横幅右键菜单移除「开启/关闭免打扰模式」项。空态文案仍可提示已开启免打扰/静默时段。
+- **代码清理**：`ControlCenterWindow::State` 增加 `dndEnabled/quietHoursActive`，`Callbacks` 增加 `onToggleDnd`；删除已无入口的 `onToggleSmartHide/onToggleDesktopWidgets` 回调与对应 State 字段。`NotificationCenterWindow` 删除 `ToggleDndCallback`，`SetSilenceCallbacks` 只保留静默单个应用的回调，`SetSilenceState` 保留给空态文案。
+- **涉及文件**：`src/ui/ControlCenterWindow.{h,cpp}`、`src/ui/MacIcons.{h,cpp}`（新增 `DrawMoon` 月牙路径）、`src/ui/NotificationCenterWindow.{h,cpp}`、`src/dock/DockWindow.cpp`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed。隔离实例（2560×1600@150%）实屏截图：控制中心第二行为「台前调度 + 专注」，五个球为 电脑热点/深色/夜览/桌面收纳/纯净桌面；点击专注后胶囊变紫、副标题变「免打扰已开」，关闭再打开仍保持；通知中心头部只剩「刷新 / 全部清除」两个等宽按钮。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。

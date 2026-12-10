@@ -421,19 +421,18 @@ void ControlCenterWindow::RebuildZones() {
         m_zones.push_back({HitKind::MediaPlay, 0, {239.0f, 116.0f, 36.0f, 34.0f}});
         m_zones.push_back({HitKind::MediaNext, 0, {284.0f, 116.0f, 36.0f, 34.0f}});
 
-        // 3. 中上行：台前调度双宽胶囊 + 桌面收纳框圆球 + 桌面图标圆球
+        // 3. 中上行：台前调度胶囊 + 专注（免打扰）胶囊
         m_zones.push_back({HitKind::StageTile, 0, {14.0f, 168.0f, 158.0f, 52.0f}});
-        m_zones.push_back({HitKind::DesktopBoxesOrb, 0, {184.0f, 168.0f, 70.0f, 52.0f}});
-        m_zones.push_back({HitKind::DesktopIconsOrb, 0, {264.0f, 168.0f, 70.0f, 52.0f}});
+        m_zones.push_back({HitKind::FocusTile, 0, {184.0f, 168.0f, 150.0f, 52.0f}});
 
-        // 4. 中下行：5 枚液态水晶圆钮矩阵（电脑热点 / 深色模式 / 夜览护眼 / 自动隐藏 / 桌面组件）
+        // 4. 中下行：5 枚液态水晶圆钮矩阵（电脑热点 / 深色模式 / 夜览护眼 / 桌面收纳 / 纯净桌面）
         const float orbGap = 8.0f;
         const float orbW = (m_panelW - 28.0f - orbGap * 4.0f) / 5.0f;
         m_zones.push_back({HitKind::HotspotTile, 0, {14.0f, 230.0f, orbW, 64.0f}});
         m_zones.push_back({HitKind::DarkModeTile, 0, {14.0f + (orbW + orbGap), 230.0f, orbW, 64.0f}});
         m_zones.push_back({HitKind::NightShiftTile, 0, {14.0f + (orbW + orbGap) * 2.0f, 230.0f, orbW, 64.0f}});
-        m_zones.push_back({HitKind::IslandOrb, 0, {14.0f + (orbW + orbGap) * 3.0f, 230.0f, orbW, 64.0f}});
-        m_zones.push_back({HitKind::WidgetsOrb, 0, {14.0f + (orbW + orbGap) * 4.0f, 230.0f, orbW, 64.0f}});
+        m_zones.push_back({HitKind::DesktopBoxesOrb, 0, {14.0f + (orbW + orbGap) * 3.0f, 230.0f, orbW, 64.0f}});
+        m_zones.push_back({HitKind::DesktopIconsOrb, 0, {14.0f + (orbW + orbGap) * 4.0f, 230.0f, orbW, 64.0f}});
 
         // 5. 声音液态胶囊滑块（UX-17：静音图标与音量轨道物理分离，点击最左低音量绝不误触静音）
         const float volY = 304.0f;
@@ -767,7 +766,7 @@ void ControlCenterWindow::DrawMainView(ID2D1DeviceContext* ctx, float s) {
         drawMediaBtn(HitKind::MediaNext, 302.0f);
     }
 
-    // ---- 3. 中上行：台前调度胶囊 + 窗口红黄绿水晶钮 + 桌面图标水晶钮 ----
+    // ---- 3. 中上行：台前调度胶囊 + 专注（免打扰）胶囊 ----
     DrawLiquidCapsule(ctx, 14.0f * s, 168.0f * s, 158.0f * s, 52.0f * s, 26.0f * s,
                       m_state.stageManagerEnabled
                           ? whiteB.get()
@@ -787,43 +786,46 @@ void ControlCenterWindow::DrawMainView(ID2D1DeviceContext* ctx, float s) {
                        m_state.stageManagerEnabled ? darkGlyphB.get() : subB.get());
     }
 
-    // 桌面文件夹收纳框开关胶囊圆钮
-    DrawLiquidCapsule(ctx, 184.0f * s, 168.0f * s, 70.0f * s, 52.0f * s, 24.0f * s,
-                      m_state.desktopBoxesEnabled
-                          ? whiteB.get()
-                          : (isHovered(HitKind::DesktopBoxesOrb) ? glassHover.get() : glassFill.get()),
-                      specTop.get(), glassRim.get(), s);
+    // 专注（免打扰）胶囊：macOS 控制中心 Focus 入口，靛紫色激活态（替换原桌面收纳/桌面图标两小格）
+    const bool focusActive = m_state.dndEnabled || m_state.quietHoursActive;
     {
-        ID2D1Brush* fgB = m_state.desktopBoxesEnabled ? accentB.get() : textB.get();
-        const D2D1_ROUNDED_RECT folderRR =
-            D2D1::RoundedRect(D2D1::RectF(210.5f * s, 178.5f * s, 227.5f * s, 191.5f * s), 2.8f * s, 2.8f * s);
-        ctx->DrawRoundedRectangle(folderRR, fgB, 1.4f * s);
-        ctx->FillRoundedRectangle(
-            D2D1::RoundedRect(D2D1::RectF(211.5f * s, 176.2f * s, 219.5f * s, 180.0f * s), 1.6f * s, 1.6f * s),
-            fgB);
-        if (m_centerFmt) {
-            ctx->DrawTextW(L"桌面收纳", 4, m_centerFmt.get(),
-                           D2D1::RectF(184.0f * s, 196.0f * s, 254.0f * s, 216.0f * s),
-                           m_state.desktopBoxesEnabled ? darkGlyphB.get() : textB.get());
+        winrt::com_ptr<ID2D1GradientStopCollection> focusCol;
+        winrt::com_ptr<ID2D1LinearGradientBrush> focusGrad;
+        const D2D1_GRADIENT_STOP focusStops[2] = {
+            {0.0f, D2D1::ColorF(94 / 255.0f, 92 / 255.0f, 230 / 255.0f, 0.97f)},
+            {1.0f, D2D1::ColorF(75 / 255.0f, 72 / 255.0f, 214 / 255.0f, 0.97f)},
+        };
+        ID2D1Brush* focusFill = isHovered(HitKind::FocusTile) ? glassHover.get() : glassFill.get();
+        if (focusActive &&
+            SUCCEEDED(ctx->CreateGradientStopCollection(focusStops, 2, focusCol.put())) &&
+            SUCCEEDED(ctx->CreateLinearGradientBrush(
+                D2D1::LinearGradientBrushProperties(D2D1::Point2F(184.0f * s, 168.0f * s),
+                                                    D2D1::Point2F(184.0f * s, 220.0f * s)),
+                focusCol.get(), focusGrad.put()))) {
+            focusFill = focusGrad.get();
+        }
+        DrawLiquidCapsule(ctx, 184.0f * s, 168.0f * s, 150.0f * s, 52.0f * s, 24.0f * s, focusFill,
+                          specTop.get(), glassRim.get(), s);
+        ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(211.0f * s, 194.0f * s), 15.0f * s, 15.0f * s),
+                         focusActive ? glassHover.get() : iconIdleBg.get());
+        MacIcons::DrawMoon(ctx, 211.0f * s, 194.0f * s, 15.5f * s,
+                           focusActive ? whiteB.get() : textB.get());
+        if (m_titleFmt) {
+            ctx->DrawTextW(L"专注", 2, m_titleFmt.get(),
+                           D2D1::RectF(234.0f * s, 175.0f * s, 326.0f * s, 195.0f * s),
+                           focusActive ? whiteB.get() : textB.get());
+        }
+        if (m_subFmt) {
+            const wchar_t* fs = m_state.dndEnabled
+                                    ? L"免打扰已开"
+                                    : (m_state.quietHoursActive ? L"静默时段中" : L"免打扰未开启");
+            ctx->DrawTextW(fs, static_cast<UINT32>(wcslen(fs)), m_subFmt.get(),
+                           D2D1::RectF(234.0f * s, 194.0f * s, 326.0f * s, 212.0f * s),
+                           focusActive ? whiteB.get() : subB.get());
         }
     }
 
-    // 纯净桌面图标隐藏钮
-    DrawLiquidCapsule(ctx, 264.0f * s, 168.0f * s, 70.0f * s, 52.0f * s, 24.0f * s,
-                      !m_desktopIconsVisible
-                          ? whiteB.get()
-                          : (isHovered(HitKind::DesktopIconsOrb) ? glassHover.get() : glassFill.get()),
-                      specTop.get(), glassRim.get(), s);
-    MacIcons::DrawDisplay(ctx, 299.0f * s, 184.0f * s, 14.5f * s,
-                          !m_desktopIconsVisible ? accentB.get() : textB.get());
-    if (m_centerFmt) {
-        const wchar_t* dlbl = m_desktopIconsVisible ? L"桌面图标" : L"纯净桌面";
-        ctx->DrawTextW(dlbl, static_cast<UINT32>(wcslen(dlbl)), m_centerFmt.get(),
-                       D2D1::RectF(264.0f * s, 196.0f * s, 334.0f * s, 216.0f * s),
-                       !m_desktopIconsVisible ? darkGlyphB.get() : textB.get());
-    }
-
-    // ---- 4. 中下行：5 枚液态水晶圆球按钮（电脑热点 / 深色 / 夜览 / 自动隐藏 / 小组件）----
+    // ---- 4. 中下行：5 枚液态水晶圆球按钮（电脑热点 / 深色 / 夜览 / 桌面收纳 / 纯净桌面）----
     const float orbGap = 8.0f;
     const float orbW = (m_panelW - 28.0f - orbGap * 4.0f) / 5.0f;
     auto drawCrystalOrb = [&](int idx, HitKind hk, bool active, D2D1_COLOR_F activeCol, const wchar_t* label) {
@@ -837,8 +839,18 @@ void ControlCenterWindow::DrawMainView(ID2D1DeviceContext* ctx, float s) {
         if (idx == 0) MacIcons::DrawPersonalHotspot(ctx, cx, cy, 15.5f * s, gb);
         else if (idx == 1) MacIcons::DrawDarkMode(ctx, cx, cy, 15.0f * s, gb);
         else if (idx == 2) MacIcons::DrawNightShift(ctx, cx, cy, 15.5f * s, gb);
-        else if (idx == 3) MacIcons::DrawControlCenter(ctx, cx, cy, 14.5f * s, gb, gb);
-        else MacIcons::DrawDisplay(ctx, cx, cy, 14.5f * s, gb);
+        else if (idx == 3) {
+            // 桌面收纳：文件夹（带标签页）
+            const float u = 15.5f * s / 18.0f;
+            ctx->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - 7.0f * u, cy - 3.6f * u,
+                                                                   cx + 7.0f * u, cy + 5.2f * u),
+                                                        2.0f * u, 2.0f * u),
+                                      gb, 1.3f * u);
+            ctx->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - 6.2f * u, cy - 5.6f * u,
+                                                                    cx - 1.4f * u, cy - 1.8f * u),
+                                                        1.3f * u, 1.3f * u),
+                                      gb);
+        } else MacIcons::DrawDisplay(ctx, cx, cy, 14.5f * s, gb);
 
         if (m_centerFmt) {
             ctx->DrawTextW(label, static_cast<UINT32>(wcslen(label)), m_centerFmt.get(),
@@ -861,10 +873,10 @@ void ControlCenterWindow::DrawMainView(ID2D1DeviceContext* ctx, float s) {
                    m_state.darkMode ? L"深色" : L"浅色");
     drawCrystalOrb(2, HitKind::NightShiftTile, m_display.nightShiftEnabled,
                    D2D1::ColorF(1.0f, 159 / 255.0f, 10 / 255.0f, 0.96f), L"夜览");
-    drawCrystalOrb(3, HitKind::IslandOrb, m_state.smartHideEnabled,
-                   D2D1::ColorF(10 / 255.0f, 132 / 255.0f, 1.0f, 0.96f), L"自动隐藏");
-    drawCrystalOrb(4, HitKind::WidgetsOrb, m_state.desktopWidgetsEnabled,
-                   D2D1::ColorF(48 / 255.0f, 209 / 255.0f, 88 / 255.0f, 0.96f), L"小组件");
+    drawCrystalOrb(3, HitKind::DesktopBoxesOrb, m_state.desktopBoxesEnabled,
+                   D2D1::ColorF(10 / 255.0f, 132 / 255.0f, 1.0f, 0.96f), L"桌面收纳");
+    drawCrystalOrb(4, HitKind::DesktopIconsOrb, !m_desktopIconsVisible,
+                   D2D1::ColorF(48 / 255.0f, 209 / 255.0f, 88 / 255.0f, 0.96f), L"纯净桌面");
 
     // ---- 5. 声音液态玻璃胶囊（图2倒数第二条，支持直接点击切换耳机/音响输出设备！）----
     const float volY = 304.0f;
@@ -2347,6 +2359,12 @@ LRESULT ControlCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, L
                     Redraw();
                     break;
 
+                case HitKind::FocusTile:
+                    m_state.dndEnabled = !m_state.dndEnabled;
+                    if (m_callbacks.onToggleDnd) m_callbacks.onToggleDnd();
+                    Redraw();
+                    break;
+
                 case HitKind::DesktopBoxesOrb:
                     m_state.desktopBoxesEnabled = !m_state.desktopBoxesEnabled;
                     if (m_callbacks.onToggleDesktopBoxes) m_callbacks.onToggleDesktopBoxes();
@@ -2357,18 +2375,6 @@ LRESULT ControlCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, L
                     if (m_callbacks.onToggleDesktopIcons) m_callbacks.onToggleDesktopIcons();
                     else SystemControl::ToggleDesktopIcons();
                     m_desktopIconsVisible = SystemControl::AreDesktopIconsVisible();
-                    Redraw();
-                    break;
-
-                case HitKind::IslandOrb:
-                    m_state.smartHideEnabled = !m_state.smartHideEnabled;
-                    if (m_callbacks.onToggleSmartHide) m_callbacks.onToggleSmartHide();
-                    Redraw();
-                    break;
-
-                case HitKind::WidgetsOrb:
-                    m_state.desktopWidgetsEnabled = !m_state.desktopWidgetsEnabled;
-                    if (m_callbacks.onToggleDesktopWidgets) m_callbacks.onToggleDesktopWidgets();
                     Redraw();
                     break;
 

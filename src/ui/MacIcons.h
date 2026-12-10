@@ -30,6 +30,9 @@ void DrawTrueTone(ID2D1DeviceContext* ctx, float cx, float cy, float sizePx, ID2
 
 void DrawDarkMode(ID2D1DeviceContext* ctx, float cx, float cy, float sizePx, ID2D1Brush* brush);
 
+// macOS SF Symbols 风格月牙（moon.fill）：专注 / 免打扰控制格用
+void DrawMoon(ID2D1DeviceContext* ctx, float cx, float cy, float sizePx, ID2D1Brush* brush);
+
 void DrawStageManager(ID2D1DeviceContext* ctx, float cx, float cy, float sizePx, ID2D1Brush* brush);
 
 void DrawSpeaker(ID2D1DeviceContext* ctx, float cx, float cy, float sizePx, ID2D1Brush* brush,

@@ -866,20 +866,15 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
 
     m_controlCenter.Initialize(hInst, m_comp, m_gfx, m_mediaSession, {
         [this]() { ToggleStageManager(); },
-        [this]() {
-            m_config.smartHide = !m_config.smartHide;
-            SaveConfigSync(m_config);
-            CheckOcclusion();
-            m_settings.SyncConfig(m_config);
-            Wake();
-        },
         [this]() { ToggleNativeTaskbarTemporary(); },
         [this]() { ToggleDesktopBoxes(); },
         [this]() {
-            m_config.desktopWidgetsEnabled = !m_config.desktopWidgetsEnabled;
+            m_config.notificationDndEnabled = !m_config.notificationDndEnabled;
             SaveConfigSync(m_config);
-            ApplySuiteModules();
+            ApplySuiteModules(kSuiteNotif);
             m_settings.SyncConfig(m_config);
+            const auto sil = EvaluateCurrentNotifSilence(m_config, L"");
+            m_notificationCenter.SetSilenceState(m_config.notificationDndEnabled, sil.quietHoursActive);
         },
         [this]() { ToggleDesktopIcons(); },
         [this](bool dark) {
@@ -1027,12 +1022,6 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
             return {};
         });
     m_notificationCenter.SetSilenceCallbacks(
-        [this]() {
-            m_config.notificationDndEnabled = !m_config.notificationDndEnabled;
-            SaveConfigSync(m_config);
-            ApplySuiteModules(kSuiteNotif);
-            m_settings.SyncConfig(m_config);
-        },
         [this](const std::wstring& appName) {
             const std::wstring clean = Str::Trim(appName);
             if (clean.empty()) return;
@@ -7438,11 +7427,12 @@ void DockWindow::ToggleControlPanel(ControlPanelMode mode, int anchorScreenX) {
     m_quickSearch.Hide();
     ControlCenterWindow::State st;
     st.stageManagerEnabled = m_config.stageManagerEnabled;
-    st.smartHideEnabled = m_config.smartHide;
     st.nativeTaskbarHidden = m_taskbar.IsSystemTaskbarHidden();
     st.darkMode = m_theme.dark;
     st.desktopBoxesEnabled = m_config.desktopBoxesEnabled;
-    st.desktopWidgetsEnabled = m_config.desktopWidgetsEnabled;
+    const auto notifSilence = EvaluateCurrentNotifSilence(m_config, L"");
+    st.dndEnabled = m_config.notificationDndEnabled;
+    st.quietHoursActive = notifSilence.quietHoursActive;
     float actDpi = m_dpiScale;
     HMONITOR actMon = ResolveActiveCursorMonitor(actDpi);
     m_controlCenter.ToggleMode(mode, actMon, actDpi, m_theme, st, anchorScreenX);

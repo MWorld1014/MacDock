@@ -210,6 +210,42 @@ void MacIcons::DrawDarkMode(ID2D1DeviceContext* ctx, float cx, float cy, float s
     }
 }
 
+void MacIcons::DrawMoon(ID2D1DeviceContext* ctx, float cx, float cy, float sizePx, ID2D1Brush* brush) {
+    // moon.fill：外圆与偏移内圆求交，取外圆大弧 + 内圆小弧闭合成月牙
+    winrt::com_ptr<ID2D1Factory> fac;
+    ctx->GetFactory(fac.put());
+    if (!fac) return;
+    const float u = sizePx / 18.0f;
+    const float R = 6.5f * u;
+    const float Ri = 6.2f * u;
+    const float dx = 2.9f * u;
+    const float dy = -1.5f * u;
+    const float d = std::sqrt(dx * dx + dy * dy);
+    if (d <= 0.001f) return;
+    const float a = (d * d + R * R - Ri * Ri) / (2.0f * d);
+    const float h2 = R * R - a * a;
+    if (h2 <= 0.0f) return;
+    const float h = std::sqrt(h2);
+    const float ux = dx / d;
+    const float uy = dy / d;
+    const D2D1_POINT_2F p1 = D2D1::Point2F(cx + ux * a - uy * h, cy + uy * a + ux * h);
+    const D2D1_POINT_2F p2 = D2D1::Point2F(cx + ux * a + uy * h, cy + uy * a - ux * h);
+
+    winrt::com_ptr<ID2D1PathGeometry> geo;
+    if (FAILED(fac->CreatePathGeometry(geo.put())) || !geo) return;
+    winrt::com_ptr<ID2D1GeometrySink> sink;
+    if (FAILED(geo->Open(sink.put())) || !sink) return;
+    sink->BeginFigure(p1, D2D1_FIGURE_BEGIN_FILLED);
+    sink->AddArc(D2D1::ArcSegment(p2, D2D1::SizeF(R, R), 0.0f, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                                  D2D1_ARC_SIZE_LARGE));
+    sink->AddArc(D2D1::ArcSegment(p1, D2D1::SizeF(Ri, Ri), 0.0f, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+                                  D2D1_ARC_SIZE_SMALL));
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    if (SUCCEEDED(sink->Close())) {
+        ctx->FillGeometry(geo.get(), brush);
+    }
+}
+
 void MacIcons::DrawStageManager(ID2D1DeviceContext* ctx, float cx, float cy, float sizePx, ID2D1Brush* brush) {
     const float u = sizePx / 18.0f;
     // 左侧 3 个叠放小缩略图块

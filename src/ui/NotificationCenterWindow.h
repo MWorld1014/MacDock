@@ -31,7 +31,6 @@ public:
     using ItemActivateCallback = std::function<void(const SystemNotificationItem&)>;
     using WakeCallback = std::function<void()>;
     using IconLookupCallback = std::function<IconBitmap(const SystemNotificationItem&)>;
-    using ToggleDndCallback = std::function<void()>;
     using MuteAppCallback = std::function<void(const std::wstring&)>;
     // 面板内小组件数据源：高度测量与绘制均由桌面组件管理器（DesktopWidgetsWindow）离屏提供。
     using PanelWidgetsHeightFn = std::function<float(float availWDip)>;
@@ -61,7 +60,7 @@ public:
     void Initialize(HINSTANCE hInst, CompositionHost& host, GraphicsDevice& gfx, NotificationFeed& feed,
                     NoteChangedCallback onNoteChanged, ItemActivateCallback onActivateItem,
                     WakeCallback onWake = {}, IconLookupCallback onLookupIcon = {});
-    void SetSilenceCallbacks(ToggleDndCallback onToggleDnd, MuteAppCallback onMuteApp);
+    void SetSilenceCallbacks(MuteAppCallback onMuteApp);
     void SetSilenceState(bool dndEnabled, bool quietHoursActive);
     void Toggle(const std::wstring& quickNote, HMONITOR monitor, float dpiScale, const Theme& theme,
                 float menuBarHeightDip = 34.0f);
@@ -189,7 +188,6 @@ private:
     ItemActivateCallback m_onActivateItem;
     WakeCallback m_onWake;
     IconLookupCallback m_onLookupIcon;
-    ToggleDndCallback m_onToggleDnd;
     MuteAppCallback m_onMuteApp;
     bool m_dndEnabled = false;
     bool m_quietHoursActive = false;

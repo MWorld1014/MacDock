@@ -33,19 +33,18 @@ class ControlCenterWindow {
 public:
     struct State {
         bool stageManagerEnabled = false;
-        bool smartHideEnabled = false;
         bool nativeTaskbarHidden = false;
         bool darkMode = true;
         bool desktopBoxesEnabled = false;
-        bool desktopWidgetsEnabled = false;
+        bool dndEnabled = false;
+        bool quietHoursActive = false;
     };
 
     struct Callbacks {
         std::function<void()> onToggleStageManager;
-        std::function<void()> onToggleSmartHide;
         std::function<void()> onToggleNativeTaskbar;
         std::function<void()> onToggleDesktopBoxes;
-        std::function<void()> onToggleDesktopWidgets;
+        std::function<void()> onToggleDnd;
         std::function<void()> onToggleDesktopIcons;
         std::function<void(bool dark)> onSetDarkMode;
         std::function<void()> onOpenMusicPlayer;
@@ -93,13 +92,12 @@ private:
         MediaPlay,
         MediaNext,
         StageTile,
+        FocusTile,
         DesktopBoxesOrb,
         DesktopIconsOrb,
         HotspotTile,
         DarkModeTile,
         NightShiftTile,
-        IslandOrb,
-        WidgetsOrb,
         TrueToneTile,
         DisplayOpenSub,
         BrightnessSlider,

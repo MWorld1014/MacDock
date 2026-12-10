@@ -245,9 +245,7 @@ NotificationCenterWindow::~NotificationCenterWindow() {
     }
 }
 
-void NotificationCenterWindow::SetSilenceCallbacks(ToggleDndCallback onToggleDnd,
-                                                   MuteAppCallback onMuteApp) {
-    m_onToggleDnd = std::move(onToggleDnd);
+void NotificationCenterWindow::SetSilenceCallbacks(MuteAppCallback onMuteApp) {
     m_onMuteApp = std::move(onMuteApp);
 }
 
@@ -1317,31 +1315,21 @@ void NotificationCenterWindow::Redraw() {
 
         LiquidGlass::DrawGlassShell(ctx, D2D1::RectF(0.0f, 0.0f, wPx, hPx), rPx, m_theme.dark, s);
 
-        // 顶部按钮区（已移除时间/日期头卡，避免与「时钟」小组件重复显示时间）
+        // 顶部按钮区（已移除时间/日期头卡，避免与「时钟」小组件重复显示时间；免打扰开关在控制中心）
         const float btnY0 = 24.0f, btnY1 = 54.0f;
-        const D2D1_RECT_F btnRef = D2D1::RectF(24.0f * s, btnY0 * s, 96.0f * s, btnY1 * s);
+        const D2D1_RECT_F btnRef = D2D1::RectF(24.0f * s, btnY0 * s, 172.0f * s, btnY1 * s);
         LiquidGlass::DrawGlassPill(ctx, btnRef, 8.0f * s, false, false,
                                    D2D1::ColorF(10 / 255.0f, 132 / 255.0f, 1.0f, 0.94f), m_theme.dark, s);
         if (m_centerFmt) {
             ctx->DrawTextW(L"刷新", 2, m_centerFmt.get(), btnRef, textB.get());
         }
-        const D2D1_RECT_F btnClear = D2D1::RectF(104.0f * s, btnY0 * s, 204.0f * s, btnY1 * s);
+        const D2D1_RECT_F btnClear = D2D1::RectF(180.0f * s, btnY0 * s, 328.0f * s, btnY1 * s);
         LiquidGlass::DrawGlassPill(ctx, btnClear, 8.0f * s, false, !m_items.empty(),
                                    D2D1::ColorF(1.0f, 69 / 255.0f, 58 / 255.0f, 0.95f), m_theme.dark, s);
         if (m_centerFmt) {
             const wchar_t* clrTxt = L"全部清除";
             ctx->DrawTextW(clrTxt, static_cast<UINT32>(wcslen(clrTxt)), m_centerFmt.get(), btnClear,
                            m_items.empty() ? subB.get() : whiteB.get());
-        }
-        // 「免打扰模式 / 静默时段中」一键开关胶囊（macOS 专注模式靛紫色）
-        const bool silenceActive = m_dndEnabled || m_quietHoursActive;
-        const D2D1_RECT_F btnDnd = D2D1::RectF(212.0f * s, btnY0 * s, (kPanelW - 24.0f) * s, btnY1 * s);
-        LiquidGlass::DrawGlassPill(ctx, btnDnd, 8.0f * s, false, silenceActive,
-                                   D2D1::ColorF(94 / 255.0f, 92 / 255.0f, 230 / 255.0f, 0.95f), m_theme.dark, s);
-        if (m_centerFmt) {
-            const wchar_t* dndTxt = m_dndEnabled ? L"免打扰已开" : (m_quietHoursActive ? L"静默时段中" : L"免打扰模式");
-            ctx->DrawTextW(dndTxt, static_cast<UINT32>(wcslen(dndTxt)), m_centerFmt.get(), btnDnd,
-                           silenceActive ? whiteB.get() : textB.get());
         }
 
         // 2. 通知区分组标题（原「分段切换栏」已移除——面板改为单列：上方通知、下方小组件）
@@ -1563,7 +1551,6 @@ LRESULT NotificationCenterWindow::HandleBannerMessage(HWND hwnd, UINT msg, WPARA
                     const std::wstring muteLbl = L"静默「" + target.appName + L"」的所有通知";
                     AppendMenuW(menu, MF_STRING, 101, muteLbl.c_str());
                 }
-                AppendMenuW(menu, MF_STRING, 102, m_dndEnabled ? L"关闭免打扰模式" : L"开启免打扰模式");
                 AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
                 AppendMenuW(menu, MF_STRING, 103, L"关闭此条横幅");
                 POINT pt{};
@@ -1575,9 +1562,6 @@ LRESULT NotificationCenterWindow::HandleBannerMessage(HWND hwnd, UINT msg, WPARA
                 if (cmd == 101 && !target.appName.empty()) {
                     HideBanner(true);
                     if (m_onMuteApp) m_onMuteApp(target.appName);
-                } else if (cmd == 102) {
-                    HideBanner(true);
-                    if (m_onToggleDnd) m_onToggleDnd();
                 } else if (cmd == 103) {
                     HideBanner(true);
                 } else if (m_bannerVisible) {
@@ -1876,7 +1860,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
             }
 
             // 全部清除按钮（240Hz 纯 GPU 瀑布流交错左滑清除，0 次 D2D 重绘！）
-            if (lx >= 104.0f && lx <= 204.0f && ly >= 24.0f && ly <= 54.0f) {
+            if (lx >= 180.0f && lx <= 328.0f && ly >= 24.0f && ly <= 54.0f) {
                 if (m_feed) m_feed->ClearAll();
                 m_items.clear();
                 m_hasDetail = false;
@@ -1900,17 +1884,11 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                 return 0;
             }
             // 刷新按钮
-            if (lx >= 24.0f && lx <= 96.0f && ly >= 24.0f && ly <= 54.0f) {
+            if (lx >= 24.0f && lx <= 172.0f && ly >= 24.0f && ly <= 54.0f) {
                 RefreshNotifications(true);
                 SyncCardSlots(false);
                 Redraw();
                 WakeAnimLoop();
-                return 0;
-            }
-            // 一键免打扰开关
-            if (lx >= 212.0f && lx <= kPanelW - 24.0f && ly >= 24.0f && ly <= 54.0f) {
-                if (m_onToggleDnd) m_onToggleDnd();
-                Redraw();
                 return 0;
             }
             // 面板内小组件点击（日历翻月 / 番茄钟 / 音乐 / AI 翻页 / 航班 / 文档 / 剪贴板等）
