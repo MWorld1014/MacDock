@@ -3359,7 +3359,7 @@ void DockWindow::SyncRunningApps() {
     // 性能优化：移除每次切换/开关软件时在 UI 线程同步执行 1600x1600 GDI BitBlt 全屏回读（曾造成 DWM 管线 Stall 卡顿），
     // 神奇沙漏最小化前会即时捕获单帧，彻底消除开关软件时的主线程冻结！
 
-    if (m_config.enableMinimizeAnim) {
+    if (m_config.enableMinimizeAnim || m_config.stageManagerEnabled) {
         if (HWND minHwnd = m_windowTracker.TakeLastMinimizedHwnd()) {
             TriggerMinimizeTrailForHwnd(minHwnd);
         }
@@ -5505,6 +5505,11 @@ bool ShouldBypassGenieRestore(HWND hwnd, const std::wstring& appKey = L"") {
 
 void DockWindow::MinimizeHwndToDockWithGenie(HWND hwnd) {
     if (!hwnd || !IsWindow(hwnd)) return;
+    // 台前调度下改为飞向左侧最近应用条（macOS 语义），否则沿用底部 Dock 沙漏
+    if (m_config.stageManagerEnabled && m_stageManager.AnimateMinimizeToStage(hwnd)) {
+        Wake();
+        return;
+    }
     if (ShouldBypassGenieMinimize(hwnd)) {
         Launcher::MinimizeWindow(hwnd);
         return;
@@ -5597,8 +5602,19 @@ void DockWindow::TriggerMinimizeTrailForSlot(size_t slotIndex, HWND hwnd) {
 
 void DockWindow::TriggerMinimizeTrailForHwnd(HWND hwnd) {
     if (!hwnd) return;
-    // 台前调度自动收起非活跃窗口，或游戏/QQ 窗口，不触发 Genie 跨进程动画
-    if (m_stageManager.WasRecentlyMinimizedByStage(hwnd)) return;
+    // 台前调度自动收起非活跃窗口，或游戏/QQ 窗口，不触发 Genie 跨进程动画。
+    // 但用户点最小化时，台前调度可能先一步把“刚失去前台”的窗口静默收起；此时仍应补播飞向左栏动画，
+    // 否则最小化会变成无动画瞬隐。用“最近被调度收起 + 当前没有舞台切换过渡”区分这两种来源。
+    const bool stageRecent = m_stageManager.WasRecentlyMinimizedByStage(hwnd);
+    if (stageRecent && !m_config.stageManagerEnabled) return;
+    if (stageRecent && m_stageManager.IsFlyAnimating()) return;
+    // macOS 台前调度语义：手动最小化应收进左侧最近应用条，而不是底部 Dock 图标
+    if (m_config.stageManagerEnabled && m_stageManager.AnimateMinimizeToStage(hwnd)) {
+        Wake();
+        return;
+    }
+    if (stageRecent) return;
+    if (!m_config.enableMinimizeAnim) return;
     if (ShouldBypassGenieMinimize(hwnd)) return;
 
     for (size_t i = 0; i < m_items.size(); ++i) {
@@ -7886,7 +7902,10 @@ void DockWindow::HandleSlotLeftClick(size_t hit, int anchorCenterX, int anchorEd
             }
             const HMONITOR genieMon = clickMonitor ? clickMonitor : m_monitor;
             const bool bypassGenieMin = ShouldBypassGenieMinimize(targetMin, item.identity.canonicalKey);
-            if (m_config.enableMinimizeAnim && !bypassGenieMin) {
+            if (m_config.stageManagerEnabled && m_stageManager.AnimateMinimizeToStage(targetMin)) {
+                // 台前调度：点 Dock 图标收起窗口时同样飞向左侧最近应用条
+                Wake();
+            } else if (m_config.enableMinimizeAnim && !bypassGenieMin) {
                 if (m_genie.MinimizeWindowWithGenie(targetMin, anchorCenterX, genieCenterY, genieMon)) {
                     Wake();
                 } else {
@@ -9089,7 +9108,8 @@ LRESULT DockWindow::HandleRenderMessage(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             if (wParam == 1 && lParam != 0) {
                 HWND minHwnd = reinterpret_cast<HWND>(lParam);
                 m_windowTracker.TakeLastMinimizedHwnd();
-                if (m_config.enableMinimizeAnim && !m_gameModeActive && !m_fullscreenActive) {
+                if ((m_config.enableMinimizeAnim || m_config.stageManagerEnabled) && !m_gameModeActive &&
+                    !m_fullscreenActive) {
                     TriggerMinimizeTrailForHwnd(minHwnd);
                 }
             } else if (wParam == 3 && lParam != 0) {

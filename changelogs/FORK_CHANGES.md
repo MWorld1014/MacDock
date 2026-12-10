@@ -552,6 +552,20 @@
 
 ---
 
+## 46. 并入另一会话台前调度最小化飞向左栏改动
+
+提交：本提交
+
+- **最小化飞向左侧条**：台前调度开启时，用户点最小化、点 Dock 图标收起、或窗口收到外部最小化事件，都播放「旧窗口缩向左侧最近应用条卡片槽位」的单向过渡，并同步最小化真窗口；关闭台前调度时回退到底部 Dock 沙漏。新增 `StageManager::AnimateMinimizeToStage(HWND)`，按监视器复用飞行层（`EnsureFlySurfaceForMonitor`），飞行期间用纯缩放平移代替 3D 透视，避免大窗口透视变形。
+- **活动应用全部最小化**：窗口全被收起的活动应用在左侧条补一张卡片（`RebuildCards`），点击卡片或 Dock 图标可重新飞回；该卡不改变舞台选择状态，只用于恢复入口。
+- **最小化事件去重**：台前调度先一步静默收起窗口时，Dock 的窗口事件回声不再补播沙漏；`TriggerMinimizeTrailForHwnd` 用「最近被调度收起 + 当前是否在飞行」区分用户主动最小化与自动收纳。
+- **Dock 分隔条**：运行应用插入点改用 `RecentRegionEndIndex()`，新应用插到尾部线之前；拖拽运行区图标时左线按固定区结束位置精确判定。与条目 43 已并入的左线 + 尾线实现一致，合并时保留现有实现，未重复引入。
+- **合并去重**：另一会话工作区里的 Dock 日历周日开头、桌面/面板月历农历小字与今天蓝色圆角底，在 main 已有等价实现（条目 38～44 的面板改版），本次合并保留 main 版本，未重复改动。
+- **涉及文件**：`src/stage/StageManager.{h,cpp}`、`src/dock/DockWindow.{h,cpp}`（其中 DockWindow 仅保留台前调度相关新增，分隔条部分沿用 main）。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed。真机最小化动画与左侧条收发卡行为需在台前调度开启时手动点验（见待办）。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。
