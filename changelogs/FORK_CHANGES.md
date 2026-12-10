@@ -639,6 +639,19 @@
 
 ---
 
+## 53. 台前调度恢复：卡片即时更新、抑制恢复闪动、清理收纳游标
+
+提交：本提交
+
+- **背景**：按“操作 × 期望状态”表逐条审计（表与不变量见工作区 `ai/notes/stage-manager-state-model.md`），发现恢复相关三处与不变量不符。
+- **卡片即时更新（I4 违例）**：`RebuildCards` 的“纯删除 220ms 沉降防抖”会把“应用被恢复/激活”导致的卡片移除也延迟 220ms，表现为恢复后卡片残留、随后才消失并整组回弹（即“卡片丢了一个 / 没更新 + 闪”）。现判断：若被移除的卡片对应应用已 `IsActive`（用户恢复操作），跳过防抖立即生效。
+- **抑制恢复闪动（I6 违例）**：`ExitShowDesktop` 批量还原窗口时未抑制 DWM 原生恢复动画。现于 `NotifyShowDesktopRestoring` 内对该批窗口 `SuppressDwmTransitionFor`，`NotifyShowDesktopRestored` 统一还原（提前返回前也先还原，避免抑制泄漏）。
+- **清理收纳游标**：应用被恢复后 `m_lastStowedKey/Hwnd` 未清空，后续重建的“兜底补卡 / 钉首位”仍可能引用它。现 `ActivateAppGroup` 命中即清空；显示桌面回显时同步清空。
+- **涉及文件**：`src/stage/StageManager.cpp`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed。桌面点击在本机自动化中被 MacDock 自身 `MacDockInputWindow` 覆盖、合成点击到不了 `Progman`，恢复类改动需真机点验。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。

@@ -706,15 +706,25 @@ void StageManager::NotifyShowDesktopRestoring(const std::vector<HWND>& hwnds) {
             if (!w.hwnd) continue;
             if (std::find(hwnds.begin(), hwnds.end(), w.hwnd) != hwnds.end()) {
                 m_restoringKeys.insert(app.key);
+                if (app.key == m_lastStowedKey) {
+                    m_lastStowedKey.clear();
+                    m_lastStowedHwnd = nullptr;
+                }
                 break;
             }
         }
+    }
+    // 抑制这批窗口的原生恢复动画（否则 SW_RESTORE 会播放 DWM 缩放，观感像“窗口闪一下”），
+    // 恢复结束由 NotifyShowDesktopRestored 统一还原。
+    for (HWND h : hwnds) {
+        if (h && IsWindow(h) && IsIconic(h)) SuppressDwmTransitionFor(h);
     }
     RebuildCards();
     RequestWake();
 }
 
 void StageManager::NotifyShowDesktopRestored() {
+    RestoreAllDwmTransitions();
     if (m_desktopHiddenKeys.empty() && m_restoringKeys.empty()) return;
     m_desktopHiddenKeys.clear();
     m_restoringKeys.clear();
@@ -1241,6 +1251,11 @@ bool StageManager::ActivateAppGroup(const std::wstring& appKey, bool addToStage,
 
     const std::wstring resolvedKey = it->key;
     m_desktopHiddenKeys.erase(resolvedKey);  // 用户从卡片点回该应用，显示桌面托管卡即时退场
+    // 该应用被恢复到舞台后不再算“最近收纳”，清掉游标，避免后续重建仍把它当作隐身/待回显卡而残留或抖动。
+    if (resolvedKey == m_lastStowedKey) {
+        m_lastStowedKey.clear();
+        m_lastStowedHwnd = nullptr;
+    }
 
     // 记录切换前的原前台组键，供激活宽限期抵御刚最小化旧窗口的瞬态前台残留防反弹！
     m_prevActiveKey.clear();
@@ -1539,9 +1554,20 @@ void StageManager::RebuildCards() {
             }
             pureRemoval = !hasNewKey && newSet.size() < curSet.size();
             if (pureRemoval) {
-                const uint64_t nowMs = GetTickCount64();
-                if (m_removalSettleStartMs == 0) m_removalSettleStartMs = nowMs;
-                if (nowMs - m_removalSettleStartMs < 220) return; // 暂缓纯删除重排
+                // 若被移除的卡片对应“应用被恢复/激活”（不再是后台最小化），这是用户直接操作的结果，
+                // 必须立即生效，不能被 220ms 纯删除沉降防抖拖延，否则卡片会残留、延迟消失并导致左侧条闪动。
+                bool activationRemoval = false;
+                for (const auto& c : m_cards) {
+                    if (newSet.find(c.appKey) == newSet.end() && m_logic.IsActive(c.appKey)) {
+                        activationRemoval = true;
+                        break;
+                    }
+                }
+                if (!activationRemoval) {
+                    const uint64_t nowMs = GetTickCount64();
+                    if (m_removalSettleStartMs == 0) m_removalSettleStartMs = nowMs;
+                    if (nowMs - m_removalSettleStartMs < 220) return;  // 暂缓纯删除重排
+                }
             }
         }
         m_removalSettleStartMs = 0;
