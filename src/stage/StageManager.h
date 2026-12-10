@@ -214,6 +214,7 @@ private:
     std::unordered_set<HWND> m_snappedBypassNudgeHwnds;
     std::unordered_map<HWND, ULONGLONG> m_recentlyMinimizedByStageMs;
     HWND m_lastStowedHwnd = nullptr;  // 最近一次飞向左栏的窗口，供“桌面无可隐藏窗口”时回显
+    std::wstring m_lastStowedKey;     // 最近一次收纳的应用组：固定排在卡片列表首位，与飞入落点一致
     std::unordered_set<std::wstring> m_restoringKeys;  // 正在从显示桌面恢复的应用：本轮重建不画卡
     ULONGLONG m_lastCaptureMs = 0;
     ULONGLONG m_activationGraceUntilMs = 0;

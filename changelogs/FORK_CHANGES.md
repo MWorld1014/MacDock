@@ -603,6 +603,17 @@
 
 ---
 
+## 50. 台前调度最小化落点与卡片排序对齐，去掉“先偏高再落下”
+
+提交：本提交
+
+- **原因**：收缩动画的终点按“新卡片会排在第一张槽位”预测（`StageFirstCardTopYDip`），但动画结束后 `RebuildCards` 按 `recentOrder` 重新排序，刚收纳的应用可能被排到后面；卡片于是在动画终点下方一格或多格出现，表现为先落在偏高位置、再重新计算往下掉。
+- **改法**：新增 `m_lastStowedKey`，在 `AnimateMinimizeToStage` 开始时记录本次收纳的应用；`RebuildCards` 在截断上限之前把该应用的卡片固定到列表首位。这样动画落点（第一槽位）与最终卡片位置一致，不再二次位移；也符合左侧条“最近退场应用在最上”的顺序。
+- **涉及文件**：`src/stage/StageManager.{h,cpp}`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed。真机最小化观感需复验（见待办）。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。

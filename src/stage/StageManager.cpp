@@ -1175,6 +1175,7 @@ bool StageManager::AnimateMinimizeToStage(HWND hwnd) {
     // 记录“台前调度收纳”时间戳：Dock 的窗口事件回声（EVENT_SYSTEM_MINIMIZESTART）不会再补播底部沙漏
     m_recentlyMinimizedByStageMs[hwnd] = GetTickCount64();
     m_lastStowedHwnd = hwnd;
+    m_lastStowedKey = owner->key;
 
     // 起飞的卡片在左侧条立即隐身，避免飞行途中与栏内新卡片同时出现“分身”重影
     if (m_stripHwnd && IsWindowVisible(m_stripHwnd)) {
@@ -1453,6 +1454,17 @@ void StageManager::RebuildCards() {
         // 最近退场的应用排在最上，与 macOS 左侧条“最近使用在上”的顺序一致
         for (auto it = minimizedActiveKeys.rbegin(); it != minimizedActiveKeys.rend(); ++it) {
             inactiveKeys.insert(inactiveKeys.begin(), *it);
+        }
+    }
+
+    // 本次收纳的应用固定排首位：飞入动画的落点按“第一张卡片槽位”预测，
+// 若真实排序把它放到后面，动画结束后卡片会被重排下移，出现“先偏高再落下”的跳变。
+    if (!m_lastStowedKey.empty()) {
+        auto pin = std::find(inactiveKeys.begin(), inactiveKeys.end(), m_lastStowedKey);
+        if (pin != inactiveKeys.end() && pin != inactiveKeys.begin()) {
+            std::wstring key = std::move(*pin);
+            inactiveKeys.erase(pin);
+            inactiveKeys.insert(inactiveKeys.begin(), std::move(key));
         }
     }
 
