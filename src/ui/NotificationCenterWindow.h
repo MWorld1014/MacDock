@@ -83,6 +83,12 @@ public:
     // 接入主循环 240Hz VSync 硬件合成时钟（返回 true 表示仍有通知横幅/面板/卡片动画在进行中）
     bool Step(float dt);
     bool IsVisible() const { return m_visible && !m_panelClosing; }
+    // 面板内小组件右键菜单（ContextMenuWindow 异步弹出）的可见性由 Dock 回调同步进来，
+    // 菜单开启期间抑制「失焦即隐藏」，菜单关闭后恢复正常窗口激活属性。
+    void SetContextMenuOpen(bool open);
+    // 判断全应用自绘右键菜单当前是否可见：WA_INACTIVE 时据此决定是否隐藏面板，
+    // 避免「旧菜单关闭回调」与「新菜单打开」的时序竞争误隐藏面板。
+    void SetContextMenuVisibleQuery(std::function<bool()> fn) { m_contextMenuVisibleQuery = std::move(fn); }
     bool IsAnimating() const;
 
     // 弹出 MacDock 自有右上角毛玻璃实时通知横幅（240Hz 纯 GPU 滑入与左滑清除，点击直达对应窗口）。
@@ -186,6 +192,7 @@ private:
     bool m_dndEnabled = false;
     bool m_quietHoursActive = false;
     bool m_contextMenuOpen = false;
+    std::function<bool()> m_contextMenuVisibleQuery;
 
     SystemAudio m_metricsSampler;
     SystemMetrics m_metrics{};

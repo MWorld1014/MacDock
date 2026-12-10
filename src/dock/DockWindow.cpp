@@ -217,6 +217,7 @@ bool WidgetsChanged(const std::vector<WidgetConfig>& a, const std::vector<Widget
     if (a.size() != b.size()) return true;
     for (size_t i = 0; i < a.size(); ++i) {
         if (a[i].id != b[i].id || a[i].type != b[i].type || a[i].enabled != b[i].enabled ||
+            a[i].place != b[i].place ||
             a[i].transparent != b[i].transparent || a[i].stackId != b[i].stackId ||
             a[i].stackOrder != b[i].stackOrder || a[i].size != b[i].size ||
             std::fabs(a[i].x - b[i].x) > 1.0f ||
@@ -531,8 +532,10 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
     m_effects.SetIndicatorStyle(m_config.indicatorStyle);
     m_tooltip.Initialize(m_comp, m_gfx, m_plate.HostBackdrop(), m_plate.BackdropSupported());
     m_contextMenu.Initialize(hInst, m_comp, m_gfx);
-    m_contextMenu.SetVisibilityCallback([this](bool vis, HWND menuHwnd, ContextMenuSource) {
+    m_notificationCenter.SetContextMenuVisibleQuery([this]() { return m_contextMenu.IsVisible(); });
+    m_contextMenu.SetVisibilityCallback([this](bool vis, HWND menuHwnd, ContextMenuSource src) {
         m_stageManager.SetMenuOverlayActive(vis, menuHwnd);
+        if (src == ContextMenuSource::PanelWidget) m_notificationCenter.SetContextMenuOpen(vis);
         Wake();
     });
     m_genie.Initialize(hInst, m_comp, m_gfx, [this]() { Wake(); });

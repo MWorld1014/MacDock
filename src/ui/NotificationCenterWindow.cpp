@@ -903,6 +903,7 @@ void NotificationCenterWindow::FinishHideImmediate() {
         }
     }
     m_hasDetail = false;
+    m_contextMenuOpen = false;
     if (m_hwnd) {
         KillTimer(m_hwnd, kTimerTick);
         ShowWindow(m_hwnd, SW_HIDE);
@@ -913,6 +914,20 @@ void NotificationCenterWindow::FinishHideImmediate() {
     m_cardSlots.erase(
         std::remove_if(m_cardSlots.begin(), m_cardSlots.end(), [](const CardVisualSlot& s) { return s.dismissing; }),
         m_cardSlots.end());
+}
+
+void NotificationCenterWindow::SetContextMenuOpen(bool open) {
+    m_contextMenuOpen = open;
+    if (open || !m_hwnd || m_panelTextEdit != 0) return;
+    // 菜单关闭后若不在文本编辑态，恢复面板「不抢焦点」属性（面板默认 WS_EX_NOACTIVATE）
+    const LONG_PTR ex = GetWindowLongPtrW(m_hwnd, GWL_EXSTYLE);
+    SetWindowLongPtrW(m_hwnd, GWL_EXSTYLE, ex | static_cast<LONG_PTR>(WS_EX_NOACTIVATE));
+    // 若菜单关闭时前台已不属于本进程，说明用户点击了面板外部：补一次「失焦即隐藏」，
+    // 因为菜单开着期间面板的 WA_INACTIVE 被抑制，之后系统不会再补发。
+    HWND fg = GetForegroundWindow();
+    DWORD fgPid = 0;
+    if (fg) GetWindowThreadProcessId(fg, &fgPid);
+    if (fgPid != GetCurrentProcessId() && m_visible && !m_panelClosing) Hide(true);
 }
 
 void NotificationCenterWindow::Hide(bool animate) {
@@ -1582,9 +1597,11 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
     }
 
     switch (msg) {
-        case WM_ACTIVATE:
-            if (LOWORD(wParam) == WA_INACTIVE && !m_contextMenuOpen) Hide(true);
+        case WM_ACTIVATE: {
+            const bool menuVisible = m_contextMenuOpen || (m_contextMenuVisibleQuery && m_contextMenuVisibleQuery());
+            if (LOWORD(wParam) == WA_INACTIVE && !menuVisible) Hide(true);
             return 0;
+        }
 
         case WM_LBUTTONDOWN: {
             // 记录面板组件区按下点，供拖拽排序使用（未超过阈值则按普通点击在 WM_LBUTTONUP 处理）
@@ -1754,10 +1771,22 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                     ly <= WidgetsBottomDip()) {
                     const float wx = 14.0f;
                     const float availW = kPanelW - 28.0f;
+                    // 自绘菜单（ContextMenuWindow）需要前台激活才能稳定展开：先把面板临时切为可激活窗口，
+                    // 否则面板的 WS_EX_NOACTIVATE 会让菜单刚弹出就收到 WA_INACTIVE 自查隐藏。
+                    {
+                        const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & ~static_cast<LONG_PTR>(WS_EX_NOACTIVATE));
+                        SetForegroundWindow(hwnd);
+                        SetActiveWindow(hwnd);
+                        SetFocus(hwnd);
+                    }
+                    // 激活面板会让「已打开的旧菜单」先收到 WA_INACTIVE 而隐藏，因此必须在激活之后再置位，
+                    // 否则旧菜单的关闭回调会把标记清掉，随后面板自身的 WA_INACTIVE 就把面板隐藏了。
                     m_contextMenuOpen = true;
+                    // 自绘菜单为异步弹出：菜单真正关闭时由 Dock 的可见性回调 SetContextMenuOpen(false) 复位
                     const bool handled = m_panelWidgetsContext(lx - wx, ly - WidgetsTopDip(), availW,
                                                                m_widgetScrollSpring.value, hwnd);
-                    m_contextMenuOpen = false;
+                    if (!handled) SetContextMenuOpen(false);
                     if (handled) {
                         if (m_panelWidgetsRefresh) m_panelWidgetsRefresh();
                         Redraw();

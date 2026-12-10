@@ -164,6 +164,29 @@ int FirstWeekdayOfMonth(int y, int m) {
     return (y + y / 4 - y / 100 + y / 400 + t[m - 1] + 1) % 7;
 }
 
+// 月历头部「‹ 今天 ›」导航几何（中尺寸设计基准 DIP，右对齐；绘制与命中测试共用，避免两边漂移）
+struct CalNavRects {
+    float prevX0, prevX1, todayX0, todayX1, nextX0, nextX1;
+};
+constexpr float kCalNavY0 = 11.0f;
+constexpr float kCalNavY1 = 35.0f;
+// 日期网格纵向铺满卡片：标题行 + 农历年副标题 → 星期行 → 6 行完整周（含相邻月灰显）
+constexpr float kCalWeekdayY0 = 40.0f;
+constexpr float kCalWeekdayY1 = 56.0f;
+constexpr float kCalGridTop = 58.0f;
+constexpr float kCalGridBottom = 208.0f;
+
+CalNavRects CalendarNavRects(float calR) {
+    CalNavRects r{};
+    r.nextX1 = calR;
+    r.nextX0 = calR - 22.0f;
+    r.todayX1 = r.nextX0 - 4.0f;
+    r.todayX0 = r.todayX1 - 40.0f;
+    r.prevX1 = r.todayX0 - 4.0f;
+    r.prevX0 = r.prevX1 - 18.0f;
+    return r;
+}
+
 void DrawProgressRing(ID2D1DeviceContext* ctx, float cx, float cy, float rad, float stroke, float ratio,
                       ID2D1Brush* trackB, ID2D1Brush* fillB) {
     ctx->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rad, rad), trackB, stroke);
@@ -1130,6 +1153,9 @@ void DesktopWidgetsWindow::EnsureInstanceFormats(WidgetInstance& inst) {
         inst.glass.CreateTextFormat(9.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, false);
     inst.lunarFmt =
         inst.glass.CreateTextFormat(7.5f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
+    // 月历头部农历年副标题（「丙午年 · 马年」）：小号、左对齐，与 13pt 主标题形成层级
+    inst.calSubFmt =
+        inst.glass.CreateTextFormat(8.5f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, false);
 }
 
 void DesktopWidgetsWindow::ConfigurePanelWidgets(const std::vector<WidgetConfig>& widgets, const Theme& theme,
@@ -1300,9 +1326,10 @@ bool DesktopWidgetsWindow::HandlePanelWidgetClick(float xDipInRegion, float yDip
         }
 
         if (w.cfg.type == L"calendar") {
-            if (ly >= 10.0f && ly <= 36.0f) {
+            if (ly >= kCalNavY0 && ly <= kCalNavY1) {
                 const float calR = w.widthDip - rightSafe;
-                if (lx >= calR - 52.0f && lx <= calR - 26.0f) {
+                const CalNavRects nav = CalendarNavRects(calR);
+                if (lx >= nav.prevX0 && lx <= nav.prevX1) {
                     if (w.calYear > 1900 || w.calMonth > 1) {
                         if (--w.calMonth < 1) {
                             w.calMonth = 12;
@@ -1311,13 +1338,21 @@ bool DesktopWidgetsWindow::HandlePanelWidgetClick(float xDipInRegion, float yDip
                     }
                     return true;
                 }
-                if (lx >= calR - 25.0f && lx <= calR + 2.0f) {
+                if (lx >= nav.nextX0 && lx <= nav.nextX1) {
                     if (w.calYear < 2100 || w.calMonth < 12) {
                         if (++w.calMonth > 12) {
                             w.calMonth = 1;
                             w.calYear = std::min(2100, w.calYear + 1);
                         }
                     }
+                    return true;
+                }
+                if (lx >= nav.todayX0 && lx <= nav.todayX1) {
+                    // 今天：跳回当前月份
+                    SYSTEMTIME now{};
+                    GetLocalTime(&now);
+                    w.calYear = now.wYear;
+                    w.calMonth = now.wMonth;
                     return true;
                 }
             }
@@ -1574,55 +1609,64 @@ bool DesktopWidgetsWindow::HandlePanelWidgetContextMenu(float xDipInRegion, floa
                                                         float scrollDip, HWND owner) {
     const int idx = PanelWidgetHitIndex(xDipInRegion, yDipInRegion, availWDip, scrollDip);
     if (idx < 0 || idx >= static_cast<int>(m_shelf.size()) || !m_shelf[idx]) return false;
+    if (!m_contextMenu) return false;
     WidgetInstance& w = *m_shelf[idx];
     const std::wstring type = w.cfg.type;
-    HMENU menu = CreatePopupMenu();
-    if (!menu) return false;
-    bool hasAny = false;
-    auto add = [&](UINT id, const wchar_t* lbl) {
-        AppendMenuW(menu, MF_STRING, id, lbl);
-        hasAny = true;
-    };
-    if (type == L"weather") add(1, L"↻ 立即刷新实时天气");
-    if (type == L"ai") add(5, L"配置 AI 额度服务商…");
+    const std::wstring wid = w.cfg.id;
+    const auto clipCat = w.clipCategory;
+
+    // 与桌面小组件使用同一套 macOS 风格自绘毛玻璃菜单，保持全应用右键菜单视觉统一
+    std::vector<ContextMenuItem> menu;
+    if (type == L"weather") menu.push_back({1, L"↻ 立即刷新实时天气", true, false, false, false});
+    if (type == L"ai") menu.push_back({5, L"配置 AI 额度服务商…", true, false, false, false});
     if (type == L"docs") {
-        add(6, L"📂 切换文档映射文件夹…");
-        add(7, L"↗ 在资源管理器中打开映射目录");
+        menu.push_back({6, L"📂 切换文档映射文件夹…", true, false, false, false});
+        menu.push_back({7, L"↗ 在资源管理器中打开映射目录", true, false, false, false});
     }
     if (type == L"clipboard" && m_clipboard) {
-        add(8, L"🧹 清空当前分类未置顶记录");
-        add(9, L"🗑 清空全部未置顶剪贴板历史");
+        menu.push_back({8, L"🧹 清空当前分类未置顶记录", true, false, false, false});
+        menu.push_back({9, L"🗑 清空全部未置顶剪贴板历史", true, false, false, false});
     }
-    if (type == L"music") add(20, L"打开音乐播放器");
-    if (hasAny) AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, 99, L"在设置中管理小组件…");
+    if (type == L"music") menu.push_back({20, L"打开音乐播放器", true, false, false, false});
+    if (!menu.empty()) menu.push_back(ContextMenuItem::Separator());
+    menu.push_back({99, L"在设置中管理小组件…", true, false, false, false});
+
     POINT pt{};
     GetCursorPos(&pt);
-    const UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, pt.x, pt.y, 0, owner,
-                                    nullptr);
-    DestroyMenu(menu);
-    if (cmd == 0) return true;
-    if (cmd == 1 && m_weather) {
-        m_weather->RequestRefresh(m_weatherCity, true);
-    } else if (cmd == 5) {
-        if (m_callbacks.onOpenAiSettings) m_callbacks.onOpenAiSettings();
-    } else if (cmd == 6) {
-        if (owner) ChooseDocsMappedFolder(owner);
-    } else if (cmd == 7) {
-        Launcher::Launch(EffectiveDocFolderPath());
-    } else if (cmd == 8 && m_clipboard) {
-        m_clipboard->ClearCategory(w.clipCategory);
-        w.clipThumbGpu.clear();
-        RefreshClipboardWidgets();
-    } else if (cmd == 9 && m_clipboard) {
-        m_clipboard->ClearCategory(clipboard_logic::ClipboardCategory::All);
-        w.clipThumbGpu.clear();
-        RefreshClipboardWidgets();
-    } else if (cmd == 20) {
-        if (m_callbacks.onOpenMusicPlayer) m_callbacks.onOpenMusicPlayer();
-    } else if (cmd == 99) {
-        if (m_callbacks.onOpenWidgetManager) m_callbacks.onOpenWidgetManager();
-    }
+    m_contextMenu->Show(
+        pt.x, pt.y, menu, m_theme, m_dpiScale,
+        [this, wid, owner, clipCat](int id) {
+            // 异步回调期间面板组件可能已被重建：严格按配置 id 重新查找实例，禁止捕获裸指针
+            WidgetInstance* wPtr = nullptr;
+            for (auto& s : m_shelf) {
+                if (s && s->cfg.id == wid) {
+                    wPtr = s.get();
+                    break;
+                }
+            }
+            if (id == 1 && m_weather) {
+                m_weather->RequestRefresh(m_weatherCity, true);
+            } else if (id == 5) {
+                if (m_callbacks.onOpenAiSettings) m_callbacks.onOpenAiSettings();
+            } else if (id == 6) {
+                if (owner) ChooseDocsMappedFolder(owner);
+            } else if (id == 7) {
+                Launcher::Launch(EffectiveDocFolderPath());
+            } else if (id == 8 && m_clipboard) {
+                m_clipboard->ClearCategory(clipCat);
+                if (wPtr) wPtr->clipThumbGpu.clear();
+                RefreshClipboardWidgets();
+            } else if (id == 9 && m_clipboard) {
+                m_clipboard->ClearCategory(clipboard_logic::ClipboardCategory::All);
+                if (wPtr) wPtr->clipThumbGpu.clear();
+                RefreshClipboardWidgets();
+            } else if (id == 20) {
+                if (m_callbacks.onOpenMusicPlayer) m_callbacks.onOpenMusicPlayer();
+            } else if (id == 99) {
+                if (m_callbacks.onOpenWidgetManager) m_callbacks.onOpenWidgetManager();
+            }
+        },
+        ContextMenuSource::PanelWidget);
     return true;
 }
 
@@ -2401,56 +2445,107 @@ beginContent();
         } else if (w.cfg.type == L"calendar") {
             beginContent();
             const float calR = designW - rightSafeDip;
+            // 农历年副标题：取当月 1 号的干支与生肖（如「丙午年 · 马年」）
+            const auto lunarMonth = lunar_calendar::SolarToLunar(w.calYear, w.calMonth, 1);
             wchar_t ymBuf[32]{};
-            swprintf_s(ymBuf, L"%d年 %d月", w.calYear, w.calMonth);
+            swprintf_s(ymBuf, L"%d年%d月", w.calYear, w.calMonth);
             if (w.titleFmt) {
                 ctx->DrawTextW(ymBuf, static_cast<UINT32>(wcslen(ymBuf)), w.titleFmt.get(),
-                               D2D1::RectF(18.0f * s, 14.0f * s, (calR - 54.0f) * s, 36.0f * s), redB.get());
+                               D2D1::RectF(16.0f * s, 7.0f * s, (calR - 88.0f) * s, 27.0f * s), redB.get());
             }
+            if (w.calSubFmt && !lunarMonth.ganZhiYear.empty()) {
+                const std::wstring lunarYear = lunarMonth.ganZhiYear + L"年 · " + lunarMonth.zodiac + L"年";
+                ctx->DrawTextW(lunarYear.c_str(), static_cast<UINT32>(lunarYear.size()), w.calSubFmt.get(),
+                               D2D1::RectF(16.0f * s, 24.0f * s, (calR - 88.0f) * s, 38.0f * s), subB.get());
+            }
+            // 头部导航：‹ 今天 ›（今天 = 回到当前月份）
+            const CalNavRects nav = CalendarNavRects(calR);
             if (w.centerFmt) {
-                ctx->DrawTextW(L"<", 1, w.centerFmt.get(),
-                               D2D1::RectF((calR - 50.0f) * s, 12.0f * s, (calR - 26.0f) * s, 34.0f * s), textB.get());
-                ctx->DrawTextW(L">", 1, w.centerFmt.get(),
-                               D2D1::RectF((calR - 24.0f) * s, 12.0f * s, calR * s, 34.0f * s), textB.get());
+                ctx->DrawTextW(L"‹", 1, w.centerFmt.get(),
+                               D2D1::RectF(nav.prevX0 * s, kCalNavY0 * s, nav.prevX1 * s, kCalNavY1 * s),
+                               textB.get());
+                ctx->DrawTextW(L"今天", 2, w.centerFmt.get(),
+                               D2D1::RectF(nav.todayX0 * s, kCalNavY0 * s, nav.todayX1 * s, kCalNavY1 * s),
+                               textB.get());
+                ctx->DrawTextW(L"›", 1, w.centerFmt.get(),
+                               D2D1::RectF(nav.nextX0 * s, kCalNavY0 * s, nav.nextX1 * s, kCalNavY1 * s),
+                               textB.get());
             }
             static const wchar_t* kWk[] = {L"日", L"一", L"二", L"三", L"四", L"五", L"六"};
-            const float colW = (designW - 30.0f) / 7.0f;
+            const float colW = (designW - 28.0f) / 7.0f;
             for (int c = 0; c < 7; ++c) {
                 if (w.centerFmt) {
                     ctx->DrawTextW(kWk[c], 1, w.centerFmt.get(),
-                                   D2D1::RectF((14.0f + c * colW) * s, 40.0f * s,
-                                               (14.0f + (c + 1) * colW) * s, 58.0f * s),
+                                   D2D1::RectF((14.0f + c * colW) * s, kCalWeekdayY0 * s,
+                                               (14.0f + (c + 1) * colW) * s, kCalWeekdayY1 * s),
                                    (c == 0 || c == 6) ? redB.get() : subB.get());
                 }
             }
+            // 6 × 7 完整网格铺满卡片：前后补相邻月的日期（灰显），保证每一行连续不中断
+            winrt::com_ptr<ID2D1SolidColorBrush> dimB;
+            {
+                D2D1_COLOR_F dimC = adaptiveTextFg;
+                dimC.a *= 0.32f;
+                ctx->CreateSolidColorBrush(dimC, dimB.put());
+            }
             const int firstWd = FirstWeekdayOfMonth(w.calYear, w.calMonth);
             const int days = DaysInMonth(w.calYear, w.calMonth);
-            for (int d = 1; d <= days; ++d) {
-                const int cell = firstWd + (d - 1);
+            int prevYear = w.calYear, prevMonth = w.calMonth - 1;
+            if (prevMonth < 1) {
+                prevMonth = 12;
+                prevYear -= 1;
+            }
+            const int prevDays = DaysInMonth(prevYear, prevMonth);
+            int nextYear = w.calYear, nextMonth = w.calMonth + 1;
+            if (nextMonth > 12) {
+                nextMonth = 1;
+                nextYear += 1;
+            }
+            const float rowH = (kCalGridBottom - kCalGridTop) / 6.0f;
+            for (int cell = 0; cell < 42; ++cell) {
                 const int r = cell / 7;
                 const int c = cell % 7;
+                const int inMonthDay = cell - firstWd + 1;
+                bool inMonth = true;
+                int d = inMonthDay;
+                int gy = w.calYear, gm = w.calMonth;
+                if (inMonthDay <= 0) {
+                    inMonth = false;
+                    d = prevDays + inMonthDay;
+                    gy = prevYear;
+                    gm = prevMonth;
+                } else if (inMonthDay > days) {
+                    inMonth = false;
+                    d = inMonthDay - days;
+                    gy = nextYear;
+                    gm = nextMonth;
+                }
                 const float x0 = (14.0f + c * colW) * s;
-                const float y0 = (60.0f + r * 24.5f) * s;
-                const bool isToday = (w.calYear == now.wYear && w.calMonth == now.wMonth && d == now.wDay);
+                const float y0 = (kCalGridTop + r * rowH) * s;
+                const bool isToday = (gy == now.wYear && gm == now.wMonth && d == now.wDay);
                 if (isToday) {
-                    // “今天”统一为 Dock 同款蓝色圆角底 + 白字
+                    // “今天”统一为 Dock 同款蓝色圆角胶囊 + 白字（仅包裹日期数字，与参考样式一致）
+                    const float chipW = std::min(colW - 6.0f, 22.0f);
+                    const float chipX = (14.0f + c * colW + (colW - chipW) * 0.5f) * s;
                     const D2D1_RECT_F tr =
-                        D2D1::RectF(x0 + 1.5f * s, y0 - 1.0f * s, x0 + colW * s - 1.5f * s, y0 + 21.0f * s);
-                    ctx->FillRoundedRectangle(D2D1::RoundedRect(tr, 6.0f * s, 6.0f * s), blueB.get());
+                        D2D1::RectF(chipX, y0 + 0.5f * s, chipX + chipW * s, y0 + 16.0f * s);
+                    ctx->FillRoundedRectangle(D2D1::RoundedRect(tr, 6.5f * s, 6.5f * s), blueB.get());
                 }
                 const std::wstring ds = std::to_wstring(d);
                 if (w.calDayFmt) {
+                    ID2D1Brush* db = isToday ? whiteB.get() : (inMonth ? textB.get() : dimB.get());
                     ctx->DrawTextW(ds.c_str(), static_cast<UINT32>(ds.size()), w.calDayFmt.get(),
-                                   D2D1::RectF(x0, y0 - 1.0f * s, x0 + colW * s, y0 + 12.5f * s),
-                                   isToday ? whiteB.get() : textB.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                                   D2D1::RectF(x0, y0 + 1.0f * s, x0 + colW * s, y0 + 14.0f * s), db,
+                                   D2D1_DRAW_TEXT_OPTIONS_CLIP);
                 }
-                const auto lunar = lunar_calendar::SolarToLunar(w.calYear, w.calMonth, d);
+                const auto lunar = lunar_calendar::SolarToLunar(gy, gm, d);
                 if (w.lunarFmt && !lunar.cellLabel.empty()) {
                     ID2D1Brush* lb = isToday ? whiteB.get()
-                                             : (!lunar.festival.empty() ? redB.get() : subB.get());
+                                             : (!inMonth ? dimB.get()
+                                                         : (!lunar.festival.empty() ? redB.get() : subB.get()));
                     ctx->DrawTextW(lunar.cellLabel.c_str(), static_cast<UINT32>(lunar.cellLabel.size()),
                                    w.lunarFmt.get(),
-                                   D2D1::RectF(x0, y0 + 11.5f * s, x0 + colW * s, y0 + 24.0f * s), lb,
+                                   D2D1::RectF(x0, y0 + 13.0f * s, x0 + colW * s, y0 + 25.0f * s), lb,
                                    D2D1_DRAW_TEXT_OPTIONS_CLIP);
                 }
             }
@@ -4061,29 +4156,48 @@ LRESULT DesktopWidgetsWindow::HandleMessage(HWND hwnd, WidgetInstance& w, UINT m
                 }
             }
 
-            // 1. 日历翻月按钮（年份夹紧在 [1900, 2100]）
-            if (w.cfg.type == L"calendar" && ly >= 10.0f && ly <= 36.0f) {
+            // 1. 日历头部导航 ‹ 今天 ›（年份夹紧在 [1900, 2100]）
+            if (w.cfg.type == L"calendar") {
+                // 桌面卡片可能处于小/中/大三档（内容等比缩放居中），先把点位换算回设计稿 DIP
+                const auto calDim = widget_layout::DimensionsForType(w.cfg.type);
                 const float rightSafeDip = (w.members.size() > 1) ? 18.0f : 14.0f;
-                const float calR = w.widthDip - rightSafeDip;
-                if (lx >= calR - 52.0f && lx <= calR - 26.0f) {
-                    if (w.calYear > 1900 || w.calMonth > 1) {
-                        if (--w.calMonth < 1) {
-                            w.calMonth = 12;
-                            w.calYear = std::max(1900, w.calYear - 1);
+                const float ck = std::min(w.widthDip / std::max(1.0f, calDim.width),
+                                          w.heightDip / std::max(1.0f, calDim.height));
+                const float calOffX = (w.widthDip - calDim.width * ck) * 0.5f;
+                const float calOffY = (w.heightDip - calDim.height * ck) * 0.5f;
+                const float calx = (lx - calOffX) / std::max(0.01f, ck);
+                const float caly = (ly - calOffY) / std::max(0.01f, ck);
+                if (caly >= kCalNavY0 && caly <= kCalNavY1) {
+                    const float calR = calDim.width - rightSafeDip;
+                    const CalNavRects nav = CalendarNavRects(calR);
+                    if (calx >= nav.prevX0 && calx <= nav.prevX1) {
+                        if (w.calYear > 1900 || w.calMonth > 1) {
+                            if (--w.calMonth < 1) {
+                                w.calMonth = 12;
+                                w.calYear = std::max(1900, w.calYear - 1);
+                            }
+                            RedrawWidget(w);
                         }
-                        RedrawWidget(w);
+                        return 0;
                     }
-                    return 0;
-                }
-                if (lx >= calR - 25.0f && lx <= calR + 2.0f) {
-                    if (w.calYear < 2100 || w.calMonth < 12) {
-                        if (++w.calMonth > 12) {
-                            w.calMonth = 1;
-                            w.calYear = std::min(2100, w.calYear + 1);
+                    if (calx >= nav.nextX0 && calx <= nav.nextX1) {
+                        if (w.calYear < 2100 || w.calMonth < 12) {
+                            if (++w.calMonth > 12) {
+                                w.calMonth = 1;
+                                w.calYear = std::min(2100, w.calYear + 1);
+                            }
+                            RedrawWidget(w);
                         }
-                        RedrawWidget(w);
+                        return 0;
                     }
-                    return 0;
+                    if (calx >= nav.todayX0 && calx <= nav.todayX1) {
+                        SYSTEMTIME nowCal{};
+                        GetLocalTime(&nowCal);
+                        w.calYear = nowCal.wYear;
+                        w.calMonth = nowCal.wMonth;
+                        RedrawWidget(w);
+                        return 0;
+                    }
                 }
             }
 

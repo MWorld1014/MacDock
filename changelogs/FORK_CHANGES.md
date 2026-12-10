@@ -418,6 +418,19 @@
 
 ---
 
+## 35. 三态直切修复 + 面板右键菜单统一 + 月历铺满改版
+
+提交：本提交
+
+- **三态直切（桌面 → 面板）**：`DockWindow.cpp` 的 `WidgetsChanged` 只比较 `id/type/enabled/transparent/stackId/stackOrder/size/x/y`，漏了 `place`。设置里把组件从「桌面」直接切到「面板」只改 `place`，差异检测认为无变化 → 不置 `kSuiteWidgets` → `DesktopWidgetsWindow::Configure` 不重建，桌面实例残留；先切「关闭」再切「面板」时因 `enabled` 变化会被检测到，故能生效。现补上 `place` 比较，直切即销毁桌面实例并重建面板组件库。
+- **面板右键菜单统一**：`DesktopWidgetsWindow::HandlePanelWidgetContextMenu` 去掉原生 `CreatePopupMenu/TrackPopupMenu`，改与桌面组件同一套 `ContextMenuWindow` 自绘毛玻璃菜单；`ContextMenuSource` 新增 `PanelWidget`。菜单项与动作不变（天气刷新 / AI 配置 / 文档切换与打开 / 剪贴板清空 / 音乐播放器 / 在设置中管理），异步回调内按配置 `id` 重新查找实例，避免 UAF。
+- **菜单与面板焦点**：`ContextMenuWindow` 在失活时会自隐藏，而通知中心默认 `WS_EX_NOACTIVATE`，直接弹出会在 1 帧内被自身 `WA_INACTIVE` 收起。现在右键组件区时先把面板临时切成可激活窗口并置前，再置 `m_contextMenuOpen`、弹菜单；新增 `SetContextMenuVisibleQuery`（Dock 注入 `m_contextMenu.IsVisible()`），`WM_ACTIVATE` 失活时只要菜单仍可见就不隐藏面板，规避「旧菜单关闭回调」与「新菜单打开」的时序竞争；菜单关闭回调 `SetContextMenuOpen(false)` 在非编辑态恢复 `WS_EX_NOACTIVATE`，且若前台已不属于本进程（用户点了面板外）补一次隐藏。
+- **月历组件（桌面与面板共用绘制体）**：头部改为「2026年12月」主标题 + 「丙午年 · 马年」农历年副标题（取当月 1 号干支/生肖）；右侧导航改为 `‹ 今天 ›`（今天=跳回当前月份，新增命中区）。日期网格由「只画本月、5 行 24.5px」改为 **6 × 7 满格铺满卡片**：前后补相邻月日期并灰显、每格日期下方显示农历（初几/月名），节气与节日红字，今天为蓝色圆角胶囊 + 白字；行高按 `kCalGridTop=58 / kCalGridBottom=208` 均分。头部导航几何抽成 `CalendarNavRects`，绘制、面板命中、桌面命中三处共用，桌面命中先把小/中/大档位坐标换算回设计 DIP，避免三档尺寸下点击漂移。
+- **涉及文件**：`src/dock/DockWindow.cpp`、`src/ui/ContextMenuWindow.h`、`src/ui/DesktopWidgetsWindow.{h,cpp}`、`src/ui/NotificationCenterWindow.{h,cpp}`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed。隔离实例（calendar 设为面板）截图确认：头部农历年与 `‹ 今天 ›` 正常，网格 6 行铺满、相邻月灰显、大雪/冬至/圣诞/元旦等红字、今天 10 号蓝色胶囊；点「›」翻到 2027 年 1 月（丙午年 · 马年、元旦/小寒/腊八/大寒/除夕/春节/立春红字），点「今天」回到 2026 年 12 月；右键日历卡弹出 `MacDockContextMenu` 自绘毛玻璃菜单（非 `#32768`），面板保持打开。三态直切为差异检测补一个字段，建议真机在设置页「桌面→面板」再确认一次。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。
