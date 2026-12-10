@@ -489,6 +489,17 @@
 
 ---
 
+## 41. 面板内小组件滚动区触底（去掉底部 14 DIP 空带）
+
+提交：本提交
+
+- **视口底边贴卡片底**：`NotificationCenterWindow::WidgetsBottomDip()` 由 `m_panelHDip - 14` 改为 `m_panelHDip`。绘制裁剪、滚轮滚动、拖拽排序命中都共用这个函数，滚动到底时最后一张组件卡直接贴到面板底边，不再留一条 14 DIP 的空带。
+- **其余不变**：通知区底边仍保留 14 DIP 内边距，通知/组件 45% 切分基数不变，组件视口因此净增 14 DIP；左上/左下圆角仍由卡片裁剪几何保证。
+- **涉及文件**：`src/ui/NotificationCenterWindow.cpp`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed；隔离实例面板启用天气/时钟/日历三张卡（内容高约 934 DIP > 视口），截图确认组件内容一直画到卡片底边、没有底部空白带。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。

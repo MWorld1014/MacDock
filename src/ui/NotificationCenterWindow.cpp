@@ -562,7 +562,9 @@ float NotificationCenterWindow::WidgetsTopDip() const {
     return NotifBottomDip() + 26.0f;
 }
 
-float NotificationCenterWindow::WidgetsBottomDip() const { return m_panelHDip - 14.0f; }
+// 小组件区底边贴卡片底边（不留 14 DIP 内边距）：滚动到底时内容一直画到面板底，
+// 避免底部出现一条空带（macOS 通知中心的组件列表也是滚到贴底）。
+float NotificationCenterWindow::WidgetsBottomDip() const { return m_panelHDip; }
 
 void NotificationCenterWindow::SyncCardSlots(bool snapPositions) {
     if (!m_host || !m_cardsViewport) return;
