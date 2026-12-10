@@ -356,6 +356,8 @@ void NotificationCenterWindow::EnsurePanelFormats() {
     m_smallFmt = m_glass.CreateTextFormat(10.5f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
     m_smallLeadFmt =
         m_glass.CreateTextFormat(10.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+    m_clearGlyphFmt =
+        m_glass.CreateTextFormat(13.0f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER, false);
     // 月历格：公历数字 + 农历/节气/节日小字（与 Dock 日历、桌面小组件日历一致）
     m_calDayFmt = m_glass.CreateTextFormat(9.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, false);
     m_lunarFmt = m_glass.CreateTextFormat(7.5f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
@@ -557,7 +559,7 @@ float NotificationCenterWindow::NotifBottomDip() const {
 
 float NotificationCenterWindow::WidgetsTopDip() const {
     if (!HasPanelWidgets()) return m_panelHDip - 14.0f;
-    return NotifBottomDip() + 26.0f;
+    return NotifBottomDip() + 14.0f;
 }
 
 // 小组件区底边贴卡片底边（不留 14 DIP 内边距）：滚动到底时内容一直画到面板底，
@@ -817,6 +819,7 @@ void NotificationCenterWindow::Show(const std::wstring& quickNote, HMONITOR moni
     m_dpiScale = std::max(1.0f, dpiScale);
     m_editingNote = false;
     m_hasDetail = false;
+    m_clearAllExpanded = false;
     m_panelClosing = false;
     m_panelCloseSec = 0.0f;
     m_panelTextEdit = 0;
@@ -1315,28 +1318,30 @@ void NotificationCenterWindow::Redraw() {
 
         LiquidGlass::DrawGlassShell(ctx, D2D1::RectF(0.0f, 0.0f, wPx, hPx), rPx, m_theme.dark, s);
 
-        // 顶部按钮区（已移除时间/日期头卡，避免与「时钟」小组件重复显示时间；免打扰开关在控制中心）
-        const float btnY0 = 24.0f, btnY1 = 54.0f;
-        const D2D1_RECT_F btnRef = D2D1::RectF(24.0f * s, btnY0 * s, 172.0f * s, btnY1 * s);
-        LiquidGlass::DrawGlassPill(ctx, btnRef, 8.0f * s, false, false,
-                                   D2D1::ColorF(10 / 255.0f, 132 / 255.0f, 1.0f, 0.94f), m_theme.dark, s);
-        if (m_centerFmt) {
-            ctx->DrawTextW(L"刷新", 2, m_centerFmt.get(), btnRef, textB.get());
-        }
-        const D2D1_RECT_F btnClear = D2D1::RectF(180.0f * s, btnY0 * s, 328.0f * s, btnY1 * s);
-        LiquidGlass::DrawGlassPill(ctx, btnClear, 8.0f * s, false, !m_items.empty(),
-                                   D2D1::ColorF(1.0f, 69 / 255.0f, 58 / 255.0f, 0.95f), m_theme.dark, s);
-        if (m_centerFmt) {
-            const wchar_t* clrTxt = L"全部清除";
-            ctx->DrawTextW(clrTxt, static_cast<UINT32>(wcslen(clrTxt)), m_centerFmt.get(), btnClear,
-                           m_items.empty() ? subB.get() : whiteB.get());
-        }
-
-        // 2. 通知区分组标题（原「分段切换栏」已移除——面板改为单列：上方通知、下方小组件）
-        if (m_smallFmt) {
+        // 顶部标题 + 右上角清除按钮（已移除刷新/全部清除两枚胶囊；清除走 × → 展开「全部清除」两步）
+        if (m_smallLeadFmt) {
             const std::wstring notifTitle = L"通知中心 (" + std::to_wstring(m_items.size()) + L")";
-            ctx->DrawTextW(notifTitle.c_str(), static_cast<UINT32>(notifTitle.size()), m_smallFmt.get(),
-                           D2D1::RectF(20.0f * s, 92.0f * s, (kPanelW - 14.0f) * s, 112.0f * s), subB.get());
+            ctx->DrawTextW(notifTitle.c_str(), static_cast<UINT32>(notifTitle.size()), m_smallLeadFmt.get(),
+                           D2D1::RectF(24.0f * s, 22.0f * s, (kPanelW - 110.0f) * s, 44.0f * s), subB.get());
+        }
+        {
+            const bool canClear = !m_items.empty();
+            const bool clearOpen = m_clearAllExpanded && canClear;
+            const float clearRight = kPanelW - 14.0f;
+            const D2D1_RECT_F btnClear =
+                clearOpen ? D2D1::RectF((clearRight - 96.0f) * s, 20.0f * s, clearRight * s, 48.0f * s)
+                          : D2D1::RectF((clearRight - 28.0f) * s, 20.0f * s, clearRight * s, 48.0f * s);
+            LiquidGlass::DrawGlassPill(ctx, btnClear, 14.0f * s, false, false,
+                                       D2D1::ColorF(0, 0, 0, 0), m_theme.dark, s);
+            if (clearOpen) {
+                if (m_centerFmt) {
+                    const wchar_t* clrTxt = L"全部清除";
+                    ctx->DrawTextW(clrTxt, static_cast<UINT32>(wcslen(clrTxt)), m_centerFmt.get(), btnClear,
+                                   whiteB.get());
+                }
+            } else if (m_clearGlyphFmt) {
+                ctx->DrawTextW(L"×", 1, m_clearGlyphFmt.get(), btnClear, canClear ? textB.get() : subB.get());
+            }
         }
 
         {
@@ -1434,18 +1439,12 @@ void NotificationCenterWindow::Redraw() {
             }
             // 有通知卡片时全部交由独立 GPU 卡片层 m_cardsViewport 渲染，本外壳层 0 卡片重绘！
         }
-        // 3. 面板内小组件网格（仅绘制被配置为「面板」的小组件；通知在组件上方，符合 macOS 通知中心布局）
+        // 3. 面板内小组件网格（仅绘制被配置为「面板」的小组件；通知在上、组件在下，中间不加分组标题）
         if (HasPanelWidgets() && !m_hasDetail) {
             const float availW = kPanelW - 28.0f;
             const float wx = 14.0f;
             const float wyTop = WidgetsTopDip();
             const float wyBot = WidgetsBottomDip();
-            if (m_smallFmt) {
-                const wchar_t* wt = L"小组件";
-                ctx->DrawTextW(wt, static_cast<UINT32>(wcslen(wt)), m_smallFmt.get(),
-                               D2D1::RectF(20.0f * s, (wyTop - 22.0f) * s, (kPanelW - 14.0f) * s, wyTop * s),
-                               subB.get());
-            }
             if (m_panelWidgetsDraw && wyBot > wyTop + 4.0f) {
                 ctx->PushAxisAlignedClip(
                     D2D1::RectF(wx * s, wyTop * s, (wx + availW) * s, wyBot * s),
@@ -1859,11 +1858,17 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | static_cast<LONG_PTR>(WS_EX_NOACTIVATE));
             }
 
-            // 全部清除按钮（240Hz 纯 GPU 瀑布流交错左滑清除，0 次 D2D 重绘！）
-            if (lx >= 180.0f && lx <= 328.0f && ly >= 24.0f && ly <= 54.0f) {
+            // 右上角清除按钮：先点 × 展开为「全部清除」，再点才真正清除；点其他位置收起（防误触）
+            const bool canClear = !m_items.empty();
+            const bool clearOpen = m_clearAllExpanded && canClear;
+            const float clearRight = kPanelW - 14.0f;
+            const float clearLeft = clearOpen ? clearRight - 96.0f : clearRight - 28.0f;
+            const bool hitClear = lx >= clearLeft && lx <= clearRight && ly >= 20.0f && ly <= 48.0f;
+            if (clearOpen && hitClear) {
                 if (m_feed) m_feed->ClearAll();
                 m_items.clear();
                 m_hasDetail = false;
+                m_clearAllExpanded = false;
                 if (!m_cardSlots.empty()) {
                     int visRank = 0;
                     for (auto& sl : m_cardSlots) {
@@ -1874,7 +1879,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                             ++visRank;
                         }
                     }
-                    Redraw();  // 仅更新顶部「通知中心 (0)」计数与全部清除按钮色
+                    Redraw();  // 仅更新顶部「通知中心 (0)」计数与清除按钮状态
                     WakeAnimLoop();
                 } else {
                     ClearCardSlotVisuals();
@@ -1883,12 +1888,12 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                 }
                 return 0;
             }
-            // 刷新按钮
-            if (lx >= 24.0f && lx <= 172.0f && ly >= 24.0f && ly <= 54.0f) {
-                RefreshNotifications(true);
-                SyncCardSlots(false);
+            if (clearOpen) {
+                m_clearAllExpanded = false;
                 Redraw();
-                WakeAnimLoop();
+            } else if (canClear && hitClear) {
+                m_clearAllExpanded = true;
+                Redraw();
                 return 0;
             }
             // 面板内小组件点击（日历翻月 / 番茄钟 / 音乐 / AI 翻页 / 航班 / 文档 / 剪贴板等）

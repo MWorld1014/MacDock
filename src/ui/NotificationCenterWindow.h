@@ -169,7 +169,7 @@ private:
     void Redraw();
     void RedrawBanner();
     // 单列面板布局：顶部通知区（NotifTop..NotifBottom）+ 下方面板内小组件区（WidgetsTop..WidgetsBottom）
-    float NotifTopDip() const { return 116.0f; }
+    float NotifTopDip() const { return 58.0f; }
     float NotifBottomDip() const;
     float WidgetsTopDip() const;
     float WidgetsBottomDip() const;
@@ -203,6 +203,7 @@ private:
     winrt::com_ptr<IDWriteTextFormat> m_centerFmt;
     winrt::com_ptr<IDWriteTextFormat> m_smallFmt;
     winrt::com_ptr<IDWriteTextFormat> m_smallLeadFmt;
+    winrt::com_ptr<IDWriteTextFormat> m_clearGlyphFmt;
     winrt::com_ptr<IDWriteTextFormat> m_calDayFmt;
     winrt::com_ptr<IDWriteTextFormat> m_lunarFmt;
     winrt::com_ptr<IDWriteTextFormat> m_badgeFmt;
@@ -236,6 +237,8 @@ private:
 
     std::vector<SystemNotificationItem> m_items;
     std::vector<CardVisualSlot> m_cardSlots;
+    // 右上角清除按钮：点 × 先展开成「全部清除」，再次点击才真正清除（防误触）
+    bool m_clearAllExpanded = false;
     Spring m_scrollSpring{0.0f, 0.0f, 0.0f};
     float m_maxScrollDip = 0.0f;
     bool m_scrollingAnim = false;
