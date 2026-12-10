@@ -392,6 +392,7 @@ void StageManager::RestoreAllDwmTransitions() {
 }
 
 void StageManager::FinishFlySwapAndCommit() {
+    const bool wasShrinkToStage = m_fly.shrinkToStage;
     // 若动画中途被打断，确保待恢复目标窗口一定被恢复激活，不丢失窗口！
     if (m_fly.active && !m_fly.restoreTriggered) {
         m_fly.restoreTriggered = true;
@@ -418,6 +419,12 @@ void StageManager::FinishFlySwapAndCommit() {
     if (m_flyHwnd) ShowWindow(m_flyHwnd, SW_HIDE);
     // 保留 m_flySurface 常驻，避免下次切换重新分配 2K/4K CompositionDrawingSurface 引起首帧掉帧！
     RestoreAllDwmTransitions();
+    if (wasShrinkToStage && m_enabled) {
+        // 最小化飞行结束后立即重排左侧条并重新判断自动隐藏：不依赖鼠标移入触发区才把卡片摆出来
+        CheckAutoHide();
+        RebuildCards();
+        RequestWake();
+    }
 }
 
 void StageManager::RequestWake() {
@@ -663,6 +670,7 @@ void StageManager::RestoreAllManagedWindows() {
 // 不塞进 m_minimizedByUs —— 否则 ApplyStageVisibility 会对“活动应用”立刻把它们恢复，刚藏下就弹回。
 void StageManager::NotifyShowDesktopHidden(const std::vector<HWND>& hwnds) {
     if (!m_enabled || hwnds.empty()) return;
+    const ULONGLONG now = GetTickCount64();
     for (const auto& app : m_apps) {
         for (const auto& w : app.windows) {
             if (!w.hwnd) continue;
@@ -671,6 +679,11 @@ void StageManager::NotifyShowDesktopHidden(const std::vector<HWND>& hwnds) {
                 break;
             }
         }
+    }
+    // 这批窗口由显示桌面整批托管：标记为“调度收纳”，Dock 收到逐窗最小化回声时不再
+    // 给每个窗口补播“飞向左侧条/底部沙漏”动画（macOS 显示桌面是整批收起，不是逐窗飞走）。
+    for (HWND h : hwnds) {
+        if (h) m_recentlyMinimizedByStageMs[h] = now;
     }
     // ShowWindowAsync(SW_MINIMIZE) 是异步的：此帧窗口往往尚未进入 IsIconic，
     // RebuildCards 的“全部窗口已最小化”判定会漏掉这批应用。先立即重建一次，
@@ -1094,13 +1107,22 @@ bool StageManager::AnimateMinimizeToStage(HWND hwnd) {
     const auto cardIt = std::find_if(m_cards.begin(), m_cards.end(),
                                      [&](const GroupCard& c) { return c.appKey == owner->key; });
     const bool hasCard = (cardIt != m_cards.end());
-    const int cardCount = static_cast<int>(m_cards.size()) + (hasCard ? 0 : 1);
+    const int cardCount =
+        hasCard ? static_cast<int>(m_cards.size())
+                : std::min(m_maxGroups, static_cast<int>(m_cards.size()) + 1);
     const float targetYDip =
         hasCard ? cardIt->targetYDip : StageFirstCardTopYDip(m_menuBarVisible, cardCount, m_dpiScale, mi);
     constexpr float kCardWDip = 144.0f;
     constexpr float kCardHDip = 104.0f;
-    const float slotLeftPx = static_cast<float>(m_stripScreenX - m_monLeftPx) + 14.0f * m_dpiScale;
-    const float slotTopPx = static_cast<float>(m_stripScreenY - m_monTopPx) + targetYDip * m_dpiScale;
+    // 落点直接用当前监视器 + 菜单栏偏移现算：左侧条没有卡片或处于自动隐藏时
+    // UpdateStripPlacement 不会刷新缓存，沿用旧值会把飞行终点算到屏幕左上角。
+    const int stripTopPx =
+        mi.rcMonitor.top + static_cast<int>(std::lround((m_menuBarVisible ? 36.0f : 14.0f) * m_dpiScale));
+    const int stripLeftPx = mi.rcMonitor.left + static_cast<int>(std::lround(4.0f * m_dpiScale));
+    m_stripScreenX = stripLeftPx;
+    m_stripScreenY = stripTopPx;
+    const float slotLeftPx = static_cast<float>(stripLeftPx - m_monLeftPx) + 14.0f * m_dpiScale;
+    const float slotTopPx = static_cast<float>(stripTopPx - m_monTopPx) + targetYDip * m_dpiScale;
 
     m_fly.outGpuBmp = nullptr;
     m_fly.inGpuBmp = nullptr;
@@ -1388,6 +1410,12 @@ void StageManager::RebuildCards() {
         for (auto it = minimizedActiveKeys.rbegin(); it != minimizedActiveKeys.rend(); ++it) {
             inactiveKeys.insert(inactiveKeys.begin(), *it);
         }
+    }
+
+    // 补卡（显示桌面托管 / 全最小化活动应用）可能让总数超过设置上限，这里统一截断：
+    // 优先保留刚补进来的“可点回”卡片，再按最近使用顺序保留其余卡片。
+    if (m_maxGroups > 0 && static_cast<int>(inactiveKeys.size()) > m_maxGroups) {
+        inactiveKeys.resize(static_cast<size_t>(m_maxGroups));
     }
 
     if (inactiveKeys.empty()) {

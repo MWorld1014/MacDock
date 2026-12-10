@@ -7633,8 +7633,15 @@ void DockWindow::ToggleShowDesktop() {
                 m_showDesktopForeHwnd = visible.front();
             }
             m_showDesktopIgnoreForeMs = GetTickCount64() + 250;
+            // 台前调度：只让领衔（原前台）窗口飞向左栏卡片，其余窗口整批收起，
+            // 避免每个窗口各播一次底部 Dock 沙漏或并发的左侧飞行互相打断。
+            const HWND lead = m_showDesktopForeHwnd;
+            const bool leadFlying = lead && m_stageManager.AnimateMinimizeToStage(lead);
             m_stageManager.NotifyShowDesktopHidden(m_showDesktopHwnds);
-            for (HWND h : m_showDesktopHwnds) ShowWindowAsync(h, SW_MINIMIZE);
+            for (HWND h : m_showDesktopHwnds) {
+                if (leadFlying && h == lead) continue;
+                ShowWindowAsync(h, SW_MINIMIZE);
+            }
             return;
         }
         ExitShowDesktop();
@@ -7680,8 +7687,15 @@ void DockWindow::ShowDesktop() {
     }
     m_showDesktopStageMode = m_config.stageManagerEnabled;
     m_showDesktopIgnoreForeMs = GetTickCount64() + 250;
+    // 台前调度：领衔窗口飞向左栏卡片，其余窗口整批收起（不逐窗播底部 Dock 沙漏）。
+    const bool stageLeadFly =
+        m_showDesktopStageMode && m_showDesktopForeHwnd &&
+        m_stageManager.AnimateMinimizeToStage(m_showDesktopForeHwnd);
     m_stageManager.NotifyShowDesktopHidden(m_showDesktopHwnds);
-    for (HWND h : m_showDesktopHwnds) ShowWindowAsync(h, SW_MINIMIZE);
+    for (HWND h : m_showDesktopHwnds) {
+        if (stageLeadFly && h == m_showDesktopForeHwnd) continue;
+        ShowWindowAsync(h, SW_MINIMIZE);
+    }
     m_showDesktopActive = true;
 }
 

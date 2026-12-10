@@ -578,6 +578,19 @@
 
 ---
 
+## 48. 台前调度：修正显示桌面动效、左侧条落点与卡片数量上限
+
+提交：本提交
+
+- **显示桌面动效**：台前调度开启时，显示桌面不再让每个窗口各播一次底部 Dock 沙漏/左侧飞行（逐窗并发、互相打断）；改为领衔（原前台）窗口飞向左栏卡片，其余窗口整批收起。`NotifyShowDesktopHidden` 同时把这批窗口记为“调度收纳”，Dock 收到逐窗最小化回声时不再补播动画。
+- **左侧条落点**：`AnimateMinimizeToStage` 的落点改为用当前监视器与菜单栏偏移现算左侧条原点，不再依赖 `UpdateStripPlacement` 的缓存——该缓存只在左侧条已有卡片时更新，无卡片时会停留在 (0,0)，把飞行终点算到屏幕左上角。预测卡片数也按 `stageManagerMaxGroups` 上限计算。
+- **结束后立即摆卡**：最小化飞行结束（`FinishFlySwapAndCommit`，仅收缩方向）时立即 `CheckAutoHide()` + `RebuildCards()`，卡片与左侧条在动画结束就位，不再需要鼠标移入左侧触发区才“落下来”。
+- **卡片数量上限**：显示桌面托管补卡、全最小化活动应用补卡都可能让数量超过设置值；现在补卡后统一按 `stageManagerMaxGroups`（3~7）截断，优先保留可点回的卡片，不再出现“设置 5 张显示 6 张”。
+- **涉及文件**：`src/stage/StageManager.cpp`、`src/dock/DockWindow.cpp`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed。空卡片缓存导致落点 (0,0)、补卡突破上限为代码审查确认的成因；显示桌面与左侧条动画需真机复验（见待办）。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。
