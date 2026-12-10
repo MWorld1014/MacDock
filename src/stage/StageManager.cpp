@@ -157,6 +157,53 @@ IconBitmap CaptureWindowThumb(HWND hwnd, bool allowPrintWindow, int maxWidth = 6
     return out;
 }
 
+// 无窗口快照时的飞行缩略图兜底：把应用图标等比居中合成到“卡片比例”的深色底板上，
+// 供历史窗口从左侧卡片滑出时复用，避免因抓不到快照而无动画直接弹出。
+// 注意：飞行层以 D2D1_ALPHA_MODE_IGNORE 绘制（真实窗口快照是不透明截图），
+// 因此这里直接把图标预乘合成到不透明底板上，不能留透明底，否则会被当成黑色块盖住卡片底板。
+IconBitmap ComposeIconCardBitmap(const IconBitmap& icon, int cardW, int cardH) {
+    IconBitmap out;
+    if (icon.Empty() || cardW <= 0 || cardH <= 0) return out;
+    out.width = cardW;
+    out.height = cardH;
+    out.bgra.assign(static_cast<size_t>(cardW) * static_cast<size_t>(cardH) * 4, 0);
+    // 与 DrawTiltedWindowQuadGpu 的卡片底板 (0.13, 0.15, 0.20) 一致，保证滑出时与左侧卡片同色
+    constexpr int kPlateR = 33, kPlateG = 38, kPlateB = 51;
+    for (size_t i = 0; i < out.bgra.size(); i += 4) {
+        out.bgra[i + 0] = static_cast<uint8_t>(kPlateB);
+        out.bgra[i + 1] = static_cast<uint8_t>(kPlateG);
+        out.bgra[i + 2] = static_cast<uint8_t>(kPlateR);
+        out.bgra[i + 3] = 255;
+    }
+
+    // 图标占卡片内约 60%，等比缩放后居中（绝不拉伸变形）
+    constexpr float kIconFill = 0.60f;
+    const float scale = std::min(static_cast<float>(cardW) * kIconFill / static_cast<float>(icon.width),
+                                 static_cast<float>(cardH) * kIconFill / static_cast<float>(icon.height));
+    const int dw = std::max(1, static_cast<int>(std::lround(icon.width * scale)));
+    const int dh = std::max(1, static_cast<int>(std::lround(icon.height * scale)));
+    const int ox = (cardW - dw) / 2;
+    const int oy = (cardH - dh) / 2;
+    for (int y = 0; y < dh; ++y) {
+        const int syI = std::min(icon.height - 1, y * icon.height / dh);
+        const uint8_t* srcRow = icon.bgra.data() + static_cast<size_t>(syI) * icon.width * 4;
+        uint8_t* dstRow = out.bgra.data() + static_cast<size_t>(oy + y) * cardW * 4;
+        for (int x = 0; x < dw; ++x) {
+            const int sxI = std::min(icon.width - 1, x * icon.width / dw);
+            const uint8_t* s = srcRow + static_cast<size_t>(sxI) * 4;
+            uint8_t* d = dstRow + static_cast<size_t>(ox + x) * 4;
+            // src 为预乘 Alpha：out = src + dst * (1 - srcA)，底板不透明
+            const int invA = 255 - static_cast<int>(s[3]);
+            for (int c = 0; c < 3; ++c) {
+                const int v = static_cast<int>(s[c]) + static_cast<int>(d[c]) * invA / 255;
+                d[c] = static_cast<uint8_t>(std::min(255, v));
+            }
+            d[3] = 255;
+        }
+    }
+    return out;
+}
+
 winrt::com_ptr<ID2D1Bitmap1> EnsureGpuBitmap(ID2D1DeviceContext* ctx, const IconBitmap& src,
                                              D2D1_ALPHA_MODE alphaMode) {
     winrt::com_ptr<ID2D1Bitmap1> out;
@@ -1283,24 +1330,72 @@ bool StageManager::ActivateAppGroup(const std::wstring& appKey, bool addToStage,
             synth.yDip = 12.0f;
             synth.wDip = 144.0f;
             synth.hDip = 104.0f;
-            // 卡片总数受显示上限约束：不在显示列表里的应用，按“第一张卡片槽位”合成起点，
-            // 保证仍从左侧条位置飞入，而不是屏幕左上角或无动画直出。
+            // 卡片总数受显示上限约束：不在显示列表里的应用，按“循环槽位”合成起点，
+            // 保证仍从左侧条对应卡片位置飞入，而不是屏幕左上角或无动画直出。
+            // 隐藏卡按“最近使用→最旧”在全部非活动应用里取 1 起排名 rank，起点槽位 = (rank-1) mod 上限：
+            // 视觉上等同隐藏卡循环叠在已显示的槽位之后。
+            // 例：上限 5、共 13 个应用，倒数第 8 个 → 第 3 个槽位，倒数第 12 个 → 第 2 个槽位。
+            int rank = 0;
+            int seenInactive = 0;
+            for (const auto& k : m_logic.recentOrder) {
+                if (m_logic.IsActive(k)) continue;
+                ++seenInactive;
+                if (k == resolvedKey) {
+                    rank = seenInactive;
+                    break;
+                }
+            }
+            if (rank <= 0) rank = 1;
+            const int maxGroups = std::clamp(m_maxGroups, 1, 8);
+            const int slotIdx = (rank - 1) % maxGroups;
+
             HMONITOR synthMon = m_monitor ? m_monitor : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
             MONITORINFO synthMi{sizeof(synthMi)};
             if (GetMonitorInfoW(synthMon, &synthMi)) {
-                const int count =
-                    std::min(m_maxGroups, static_cast<int>(m_cards.size()) + 1);
-                synth.yDip = StageFirstCardTopYDip(m_menuBarVisible, count, m_dpiScale, synthMi);
+                // 起点 y 与该槽位实际卡片一致：先按当前可见卡数求整组居中基准，再顺延 slotIdx 个卡距。
+                const int visibleCount = std::max(1, static_cast<int>(m_cards.size()));
+                const float baseTopDip =
+                    StageFirstCardTopYDip(m_menuBarVisible, visibleCount, m_dpiScale, synthMi);
+                constexpr float kCardPitchDip = 104.0f + 20.0f;
+                synth.yDip = baseTopDip + static_cast<float>(slotIdx) * kCardPitchDip;
                 m_stripScreenX = synthMi.rcMonitor.left + static_cast<int>(std::lround(4.0f * m_dpiScale));
                 m_stripScreenY =
                     synthMi.rcMonitor.top + static_cast<int>(std::lround((m_menuBarVisible ? 36.0f : 14.0f) * m_dpiScale));
             }
+            // 优先用真实窗口快照当飞行缩略图。
             for (const auto& w : it->windows) {
                 if (!w.hwnd) continue;
                 if (auto sIt = m_liveWindowSnapshots.find(w.hwnd); sIt != m_liveWindowSnapshots.end()) {
                     synth.windowSnap = sIt->second;
                     break;
                 }
+            }
+            // 历史窗口常已最小化、抓不到快照：用应用图标合成一张卡片比例缩略图兜底，
+            // 确保仍有一次“从左侧卡片滑出”的动画，而不是无动画直接出现。
+            if (synth.windowSnap.Empty()) {
+                IconBitmap ico;
+                auto icIt = m_iconCache.find(it->key);
+                if (icIt != m_iconCache.end()) {
+                    ico = icIt->second;
+                } else {
+                    const std::wstring iconTarget =
+                        !it->aumid.empty() ? (L"shell:AppsFolder\\" + it->aumid) : it->exePath;
+                    const int iconPx = std::clamp(static_cast<int>(std::lround(48.0f * m_dpiScale)), 48, 128);
+                    if (m_useMacIcons) {
+                        ico = MacAppIcons::TryRenderForTarget(iconTarget, it->displayName, iconPx);
+                    }
+                    if (ico.Empty()) {
+                        ico = IconExtractor::ExtractForWindow(
+                            it->windows.empty() ? nullptr : it->windows.front().hwnd,
+                            it->exePath, it->aumid, iconPx);
+                    }
+                    icIt = m_iconCache.emplace(it->key, std::move(ico)).first;
+                    ico = icIt->second;
+                }
+                const int cardPxW = std::max(2, static_cast<int>(std::lround(synth.wDip * m_dpiScale)));
+                const int cardPxH = std::max(2, static_cast<int>(std::lround(synth.hDip * m_dpiScale)));
+                IconBitmap composed = ComposeIconCardBitmap(ico, cardPxW, cardPxH);
+                if (!composed.Empty()) synth.windowSnap = std::move(composed);
             }
             startedFly = StartFlySwapTransition(synth, *it);
         }
