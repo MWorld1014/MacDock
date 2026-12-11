@@ -131,6 +131,7 @@ private:
     void FinishFlySwapAndCommit();
     void RebuildCards();
     void ApplyStageVisibility();
+    bool ReconcileStageWindowVisibility();  // 收敛式收窗：已有卡片的应用若窗口仍可见则强制收起，直到“有卡即已收窗”
     bool StartFlySwapTransition(const GroupCard& clickedCard, const TrackedApp& targetApp);
     bool EnsureFlySurfaceForMonitor(HMONITOR mon);
     void Redraw();
@@ -211,6 +212,8 @@ private:
     std::unordered_set<HWND> m_minimizedByUs;
     std::unordered_set<std::wstring> m_desktopHiddenKeys;  // 显示桌面藏下去、仍需在左侧条建卡的应用键
     ULONGLONG m_desktopHiddenRebuildDueMs = 0;  // 壁纸藏窗是异步最小化，卡片补建截止时间（0=无事等）
+    ULONGLONG m_lastReconcileMs = 0;            // 收敛式收窗上次执行时刻(ms)，用于节流异步收窗重试
+    int m_reconcileTries = 0;                   // 本轮切换内已发起的收窗尝试次数，防个别不可最小化窗口造成死循环
     std::unordered_set<HWND> m_snappedBypassNudgeHwnds;
     std::unordered_map<HWND, ULONGLONG> m_recentlyMinimizedByStageMs;
     HWND m_lastStowedHwnd = nullptr;  // 最近一次飞向左栏的窗口，供“桌面无可隐藏窗口”时回显
