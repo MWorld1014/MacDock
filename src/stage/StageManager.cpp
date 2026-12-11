@@ -725,8 +725,6 @@ void StageManager::RestoreAllManagedWindows() {
 // 不塞进 m_minimizedByUs —— 否则 ApplyStageVisibility 会对“活动应用”立刻把它们恢复，刚藏下就弹回。
 void StageManager::NotifyShowDesktopHidden(const std::vector<HWND>& hwnds) {
     if (!m_enabled || hwnds.empty()) return;
-    m_reconcileTries = 0;
-    m_lastReconcileMs = 0;
     const ULONGLONG now = GetTickCount64();
     for (const auto& app : m_apps) {
         for (const auto& w : app.windows) {
@@ -752,8 +750,6 @@ void StageManager::NotifyShowDesktopHidden(const std::vector<HWND>& hwnds) {
 
 void StageManager::NotifyShowDesktopRestoring(const std::vector<HWND>& hwnds) {
     if (hwnds.empty()) return;
-    m_reconcileTries = 0;
-    m_lastReconcileMs = 0;
     // 回显抑制持续到窗口真正离开最小化（见 RebuildCards 的 prune），另设 2s 兜底解除，
     // 防止个别窗口恢复失败导致该应用卡片永久缺席。
     m_restoringDeadlineMs = GetTickCount64() + 2000;
@@ -982,11 +978,6 @@ void StageManager::UpdateApps(const std::vector<TrackedApp>& apps) {
     m_logic.SyncRunningKeys(keys, fgKey, now);
     ApplyStageVisibility();
     RebuildCards();
-    // 收敛式收窗：刚发生的切屏若把某个后台窗口落下没收，第一时间补齐，避免“卡片在、大窗也在”。
-    if (m_reconcileTries < 24) {
-        if (ReconcileStageWindowVisibility()) ++m_reconcileTries;
-        else m_reconcileTries = 0;
-    }
     RefreshExistingCardSnapshotsInPlace();
     NudgeActiveStageWindowsAwayFromStrip();
     CheckAutoHide();
@@ -1280,10 +1271,6 @@ bool StageManager::ActivateAppGroup(const std::wstring& appKey, bool addToStage,
                                     HWND preferredHwnd) {
     if (appKey.empty() && !preferredHwnd) return false;
 
-    // 新一轮切换：重置收敛式收窗的预算，让异步收窗重试从本次切换起重新计数。
-    m_reconcileTries = 0;
-    m_lastReconcileMs = 0;
-
     auto findTargetApp = [&]() -> std::vector<TrackedApp>::iterator {
         if (!appKey.empty()) {
             auto exact = std::find_if(m_apps.begin(), m_apps.end(),
@@ -1554,50 +1541,6 @@ void StageManager::ApplyStageVisibility() {
     }
 }
 
-// 收敛式收窗（根治“已经缩成卡片，但大窗口还留着”）：左侧条里已经有一张卡的应用，
-// 若它的窗口此刻仍在本监视器上可见且未最小化，就再次强制收起，直到“有卡即已收窗”一致为止。
-// 单独兜底的原因：ApplyStageVisibility 的收纳是异步的 ShowWindowAsync(SW_MINIMIZE)，且会跳过“新窗口保护期”；
-// 而 RebuildCards 只看逻辑是否非活动就建卡，不校验窗口是否真的已最小化，于是快速切屏 / 飞入交棒把上一个
-// 目标窗口重新激活后，就会残留“卡片在、大窗口也在”。这里按 150ms 逐窗节流重试，异步收窗落地后自动停止。
-bool StageManager::ReconcileStageWindowVisibility() {
-    if (!m_enabled || m_cards.empty()) return false;
-    HMONITOR stageMon = m_monitor ? m_monitor : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
-    std::unordered_set<std::wstring> cardKeys;
-    cardKeys.reserve(m_cards.size() * 2 + 1);
-    for (const auto& c : m_cards) cardKeys.insert(c.appKey);
-
-    const ULONGLONG now = GetTickCount64();
-    bool issued = false;
-    for (auto& app : m_apps) {
-        if (cardKeys.find(app.key) == cardKeys.end()) continue;       // 只处理“已经有卡片”的应用
-        if (m_logic.IsActive(app.key)) continue;                      // 活动应用不收起
-        if (m_restoringKeys.count(app.key) > 0) continue;             // 正在从显示桌面/最小化回显
-        if (m_logic.IsProtectedNewWindow(app.key, now)) continue;     // 新开窗口保护期内不硬收，避免开窗即缩的闪烁
-        if (m_fly.active && app.key == m_fly.launchingKey) continue;  // 正在飞入/飞出的目标交给过渡动画处理
-        for (const auto& w : app.windows) {
-            if (!w.hwnd || !IsWindow(w.hwnd)) continue;
-            if (MonitorFromWindow(w.hwnd, MONITOR_DEFAULTTONEAREST) != stageMon) continue;
-            if (IsIconic(w.hwnd) || !IsWindowVisible(w.hwnd)) continue;
-            auto rmm = m_recentlyMinimizedByStageMs.find(w.hwnd);
-            if (rmm != m_recentlyMinimizedByStageMs.end() && now - rmm->second < 150) continue;  // 刚发过收起指令，等异步落地
-            if (m_liveWindowSnapshots.find(w.hwnd) == m_liveWindowSnapshots.end()) {
-                IconBitmap cap = CaptureWindowThumb(w.hwnd, /*allowPrintWindow=*/false, 520);
-                if (!cap.Empty()) {
-                    m_liveWindowSnapshots[w.hwnd] = std::move(cap);
-                    ++m_snapshotRev;
-                }
-            }
-            SuppressDwmTransitionFor(w.hwnd);
-            m_recentlyMinimizedByStageMs[w.hwnd] = now;
-            ShowWindowAsync(w.hwnd, SW_MINIMIZE);
-            m_minimizedByUs.insert(w.hwnd);
-            issued = true;
-        }
-    }
-    if (issued) SyncGlobalHiddenSet(m_minimizedByUs);
-    return issued;
-}
-
 void StageManager::RebuildCards() {
     if (!m_enabled || !m_stripHwnd || !m_host || !m_gfx) {
         m_cards.clear();
@@ -1642,7 +1585,7 @@ void StageManager::RebuildCards() {
     // 收缩动画一开始就预放行正在收纳的应用：此刻窗口可能尚未报告 IsIconic，窗口同步也被飞行期间跳过，
     // 若不预先建卡，卡片会等到落点后才出现并整组重排（“落点后又跳一下”）。这里把它并入非活动列表，
     // 后续的“钉到首位 + 上限截断”会把它放到最终槽位，其余卡片同时让位。
-    if (m_fly.active && m_fly.shrinkToStage && !m_forcedInactiveKey.empty() &&
+    if (!m_forcedInactiveKey.empty() &&
         std::find(inactiveKeys.begin(), inactiveKeys.end(), m_forcedInactiveKey) == inactiveKeys.end()) {
         inactiveKeys.insert(inactiveKeys.begin(), m_forcedInactiveKey);
     }
@@ -1721,9 +1664,7 @@ void StageManager::RebuildCards() {
 
     // 本次收纳的应用固定排首位：飞入动画的落点按“第一张卡片槽位”预测，
 // 若真实排序把它放到后面，动画结束后卡片会被重排下移，出现“先偏高再落下”的跳变。
-    // 仅在“收缩动画进行中”才钉首位：动画落点需要它对齐。动画结束后改由 recentOrder 自然排序，
-    // 否则它会被永久钉在首位，快速切屏时每次重建都整组重排（“卡片位置时好时坏”的主因之一）。
-    if (m_fly.active && m_fly.shrinkToStage && !m_lastStowedKey.empty()) {
+    if (!m_lastStowedKey.empty()) {
         auto pin = std::find(inactiveKeys.begin(), inactiveKeys.end(), m_lastStowedKey);
         if (pin != inactiveKeys.end() && pin != inactiveKeys.begin()) {
             std::wstring key = std::move(*pin);
@@ -2032,25 +1973,6 @@ bool StageManager::Step(float dt) {
             RebuildCards();
         }
         animating = true;
-    }
-
-    // 0.5 收敛式收窗持续推进：卡片已显示但对应窗口仍未真正最小化时（快速切屏 / 异步收窗 / 飞入交棒残留），
-    // 每 100ms 重试一次，单次切换内最多 24 次，收窗落地即停；避免“卡片在、大窗口也在”。
-    if (!m_cards.empty()) {
-        const ULONGLONG nowRec = GetTickCount64();
-        if (nowRec - m_lastReconcileMs >= 100) {
-            const int beforeTries = m_reconcileTries;
-            if (m_reconcileTries < 24) {
-                if (ReconcileStageWindowVisibility()) ++m_reconcileTries;
-                else m_reconcileTries = 0;
-            }
-            if (m_reconcileTries != beforeTries) {
-                m_lastReconcileMs = nowRec;
-                animating = true;
-            }
-        } else if (m_reconcileTries > 0) {
-            animating = true;  // 节流窗口内保持帧循环，尽快重试收窗
-        }
     }
     const SpringParams hoverSp = SpringParams::FromResponse(0.18f, 0.84f);
     // 纵向重排/入场改为更柔的弹簧（响应 0.34、阻尼 0.92）：数量增减时整组 62 DIP 的重心迁移平滑滑过去，

@@ -706,23 +706,6 @@
 
 ---
 
-## 58. 台前调度：快速切屏时“卡片在、大窗口也在”+ 卡片位置时好时坏（收敛式收窗 + 排序稳定）
-
-提交：本提交
-
-- **现象（用户）**：在最近 5 个窗口间快速切换时，①左侧卡片位置时好时坏（上下乱跳）；②有的窗口“已经缩成卡片了，但大窗口还在”。用户怀疑是不是手速太快；结论：正常桌面高频切屏本就如此，是实现没做收敛。
-- **日志实证**：用户真实操作时段（07:58–08:00）`SlowMsg: cls=MacDockStageManagerStrip msg=0x0202 dur=26.6/41.3/274.9ms`，`FramePerf` 掉到 52–160fps、`maxFrameMs` 40–277ms——切屏时 UI 线程成百毫秒级卡顿，按帧步进的卡片弹簧因此一跳一跳。
-- **“大窗还在”机制**：收纳是异步 `ShowWindowAsync(SW_MINIMIZE)`（`ApplyStageVisibility`），且会跳过 `IsProtectedNewWindow`（1200ms）；而 `RebuildCards` 只看逻辑是否非活动就建卡，**不校验窗口是否真的已最小化**。快速连点时第二次点卡会先 `FinishFlySwapAndCommit()` 把上一个目标窗口重新激活（`Launcher::ActivateWindow`），再飞新的 → 上一张大窗被“复活”一瞬又得重收，残留“卡片在、大窗也在”。
-- **“卡位乱跳”机制**：一次切换触发多次重建；每次重建都把 `m_forcedInactiveKey`/`m_lastStowedKey` **无条件钉到首位**，再叠 220ms 纯删除沉降防抖，模型与动画目标短时不一致，叠加上面的掉帧 → 整组上下跳。
-- **改法（稳妥版，不动飞入管线）**：
-  1. **收敛式收窗**：新增 `ReconcileStageWindowVisibility()`——凡是左侧条里**已经有卡**的应用，若其窗口此刻仍在本监视器可见且未最小化，就再次 `ShowWindowAsync(SW_MINIMIZE)` 收起；逐窗 150ms 节流重试，异步收窗落地即停。跳过活动应用、回显中 `m_restoringKeys`、新窗口保护期、以及正在飞入/飞出的 `m_fly.launchingKey`。在 `UpdateApps`（每次窗口同步后）与 `Step`（每 100ms、单次切换最多 24 次预算）两处驱动，保证“有卡即已收窗”。
-  2. **排序稳定**：`m_forcedInactiveKey` 预放行与 `m_lastStowedKey` 钉首位，均**仅在 `m_fly.active && m_fly.shrinkToStage`（收缩动画进行中）** 生效；动画结束后改由 `recentOrder` 自然排序，避免每次重建都把同一张卡钉在顶端造成整组重排。
-  3. 每次切换（`ActivateAppGroup` / `NotifyShowDesktopHidden/Restoring`）重置收窗重试预算。
-- **涉及文件**：`src/stage/StageManager.{h,cpp}`。
-- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed。冒烟：把后台卡片应用（msedge）恢复——它被正确判为“激活”、左侧条由 4 张降为 3 张、无重复窗口，说明 `ApplyStageVisibility`/`RebuildCards` 与新收敛逻辑未破坏正常激活路径；正常状态截图四张卡间距均匀（约 190px 等距，修复前测得 194/170/200 不均）。真实“点空桌面 + 快速点卡”在本机自动化中受 `stageManagerAutoHide` 自动隐藏与“恢复即置前”语义影响（点卡片区域时左侧条已自动隐藏、点到的是窗口），难以稳定抓帧，需用户真机点验（见待办）。
-
----
-
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。
