@@ -1043,7 +1043,7 @@ void DesktopWidgetsWindow::ComputeCardBlurAndAlpha(const WidgetInstance& w, floa
         return;
     }
     outBlurDip = m_theme.transparency ? 26.0f : 0.0f;
-    outCardAlpha = std::clamp(m_widgetOpacity, m_theme.transparency ? 0.10f : 0.18f, 0.85f);
+    outCardAlpha = std::clamp(m_widgetOpacity, m_theme.transparency ? 0.10f : 0.18f, 1.0f);
 }
 
 void DesktopWidgetsWindow::SwitchStackMember(WidgetInstance& w, int nextIdx) {
@@ -1201,18 +1201,26 @@ void DesktopWidgetsWindow::EnsureInstanceFormats(WidgetInstance& inst) {
 void DesktopWidgetsWindow::ConfigurePanelWidgets(const std::vector<WidgetConfig>& widgets, const Theme& theme,
                                                  float dpiScale, const std::wstring& weatherCity,
                                                  const std::wstring& quickNote,
-                                                 const std::wstring& docFolderPath) {
+                                                 const std::wstring& docFolderPath,
+                                                 bool globalTransparent, float widgetOpacity,
+                                                 bool pureLiquidStyle, bool enabled) {
     m_shelf.clear();
     m_panelTextEditKind = 0;
     m_panelTextInst = nullptr;
     if (!m_gfx) return;
     // 面板库与桌面实例共享主题/透明度/便签/文档目录等控制器级数据（绘制体统一读取这些成员）。
+    // 面板没有独立 HWND/HostBackdrop，无法做逐卡真实模糊，但背景浓度与透明开关仍按同一套规则生效（见 DrawPanelWidgets）。
     m_theme = theme;
     m_shelfDpi = std::max(1.0f, dpiScale);
-    m_globalTransparent = false;  // 面板内始终以不透明卡片呈现，避免透明组件在面板底上「消失」
+    m_globalTransparent = globalTransparent;
+    m_widgetOpacity = std::clamp(widgetOpacity, 0.0f, 1.0f);
+    m_pureLiquidStyle = pureLiquidStyle;
     m_weatherCity = weatherCity;
     m_quickNote = quickNote;
     m_docFolderPath = docFolderPath;
+
+    // 桌面小组件系统总开关关闭时，面板内也不显示组件（与桌面实例保持一致）。
+    if (!enabled) return;
 
     m_metrics = m_sampler.SampleMetrics();
     m_battery = SystemAudio::QueryBattery();
@@ -1228,7 +1236,6 @@ void DesktopWidgetsWindow::ConfigurePanelWidgets(const std::vector<WidgetConfig>
         inst->members = {wc};
         inst->activeMember = 0;
         inst->cfg = wc;
-        inst->cfg.transparent = false;  // 面板卡片恒为不透明底
         // 面板采用单列大卡：以组件中尺寸为设计基准，绘制时等比放大到面板整行宽度。
         WidgetDimensions(wc.type, L"medium", inst->widthDip, inst->heightDip);
         inst->glass.AttachOffscreenFormats(*m_gfx, m_shelfDpi);
@@ -1303,15 +1310,12 @@ void DesktopWidgetsWindow::DrawPanelWidgets(ID2D1DeviceContext* ctx, float origi
     D2D1_MATRIX_3X2_F baseXf{};
     ctx->GetTransform(&baseXf);
 
-    // 面板内组件统一以不透明卡片呈现：临时覆盖控制器级透明/透明度设定，绘制后恢复。
-    const bool savedGlobalTransparent = m_globalTransparent;
-    const float savedOpacity = m_widgetOpacity;
-    m_globalTransparent = false;
-    m_widgetOpacity = std::max(m_widgetOpacity, 0.36f);
-
+    // 面板内组件没有独立 HWND/HostBackdrop，无法像桌面实例那样模糊壁纸；这里沿用桌面同一套
+    // 「背景浓度 → 卡片透明度」推导（ComputeCardBlurAndAlpha），用主题着色填底近似桌面观感，
+    // 让「小组件背景浓度 / 透明显示」设置对面板内组件同样生效。
     winrt::com_ptr<ID2D1SolidColorBrush> cardFillB;
-    ctx->CreateSolidColorBrush(m_theme.dark ? D2D1::ColorF(1, 1, 1, 0.055f) : D2D1::ColorF(1, 1, 1, 0.62f),
-                               cardFillB.put());
+    ctx->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0), cardFillB.put());
+    const D2D1_COLOR_F cardTint = m_theme.tint.ToD2D();
     const float rPx = std::round(24.0f * s);
 
     float yDip = originYDip - scrollDip;
@@ -1323,7 +1327,13 @@ void DesktopWidgetsWindow::DrawPanelWidgets(ID2D1DeviceContext* ctx, float origi
         const float hDip = inst->heightDip * k;
         // 把离屏卡片像素尺寸对齐到最终显示尺寸（绘制体内部据此计算 contentK 与采样）
         inst->glass.SetOffscreenCardMetrics(wDip, hDip, s);
-        if (cardFillB) {
+        float cardBlurDip = 26.0f;
+        float cardAlpha = 0.24f;
+        ComputeCardBlurAndAlpha(*inst, cardBlurDip, cardAlpha);
+        if (cardFillB && cardAlpha > 0.001f) {
+            D2D1_COLOR_F fillColor = cardTint;
+            fillColor.a = cardAlpha;
+            cardFillB->SetColor(fillColor);
             ctx->SetTransform(D2D1::Matrix3x2F::Translation(originXDip * s, yDip * s) * baseXf);
             ctx->FillRoundedRectangle(
                 D2D1::RoundedRect(D2D1::RectF(0, 0, wDip * s, hDip * s), rPx, rPx), cardFillB.get());
@@ -1334,8 +1344,6 @@ void DesktopWidgetsWindow::DrawPanelWidgets(ID2D1DeviceContext* ctx, float origi
     }
 
     ctx->SetTransform(baseXf);
-    m_globalTransparent = savedGlobalTransparent;
-    m_widgetOpacity = savedOpacity;
     m_dpiScale = savedDpi;
 }
 
@@ -1956,7 +1964,7 @@ void DesktopWidgetsWindow::Configure(bool enabled, const std::vector<WidgetConfi
     m_dpiScale = std::max(1.0f, dpiScale);
     m_theme = theme;
     m_globalTransparent = globalTransparent;
-    m_widgetOpacity = std::clamp(widgetOpacity, 0.0f, 0.85f);
+    m_widgetOpacity = std::clamp(widgetOpacity, 0.0f, 1.0f);
     m_pureLiquidStyle = pureLiquidStyle;
     m_weatherCity = weatherCity;
     m_quickNote = flushedEditingNote ? flushedNoteCopy : quickNote;
@@ -2011,7 +2019,7 @@ void DesktopWidgetsWindow::ApplyTheme(const Theme& theme, bool globalTransparent
                                       bool pureLiquidStyle) {
     m_theme = theme;
     m_globalTransparent = globalTransparent;
-    m_widgetOpacity = std::clamp(widgetOpacity, 0.0f, 0.85f);
+    m_widgetOpacity = std::clamp(widgetOpacity, 0.0f, 1.0f);
     m_pureLiquidStyle = pureLiquidStyle;
     for (auto& inst : m_instances) {
         if (!inst || !inst->hwnd) continue;

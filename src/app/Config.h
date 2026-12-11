@@ -221,6 +221,7 @@ struct DockConfig {
     int notificationQuietStartMin = 22 * 60;    // 静默时段开始（0~1439，默认 22:00）
     int notificationQuietEndMin = 8 * 60;       // 静默时段结束（0~1439，默认 08:00）
     std::vector<std::wstring> notificationMutedApps; // 按应用静默黑名单（如坚果云等不再弹出通知）
+    float notificationCardOpacity = 0.60f;      // 通知中心通知卡片/卡片组背景浓度（0 全透 ~ 1 实心）
     bool gameModeAutoDetect = true;         // 游戏模式：自动识别 LOL 等全屏/大型游戏，屏蔽弹窗、热角与快捷键防意外切回桌面
     std::vector<std::wstring> gameModeApps; // 游戏模式自定义名单（exe 进程名，挂在前台时默认强制隐藏 Dock 栏）
 
@@ -254,7 +255,7 @@ struct DockConfig {
     // ---- 多桌面小组件系统（12 款，支持透明显示与纯液态玻璃）与桌面文件夹收纳框（支持自由调整大小与安全删除）----
     bool desktopWidgetsEnabled = false;
     bool widgetTransparent = false;         // 全局开启小组件透明无底色显示
-    float widgetOpacity = 0.36f;            // 小组件玻璃底色浓度（0.00 纯透无底色 ~ 0.85 浓郁磨砂）
+    float widgetOpacity = 0.36f;            // 小组件玻璃底色浓度（0.00 纯透无底色 ~ 1.00 完全不透明）
     bool desktopBoxesEnabled = false;
     std::vector<DesktopBoxConfig> desktopBoxes;
     std::wstring weatherCity;

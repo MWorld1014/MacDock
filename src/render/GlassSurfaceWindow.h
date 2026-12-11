@@ -29,6 +29,9 @@ public:
     void ReapplyWindowBlurAccent();
 
     void ApplyTheme(const Theme& theme, float tintAlphaOverride = -1.0f);
+    // 隐藏卡片底图（毛玻璃、着色、噪点）与外投影，仅保留前景 D2D 内容；用于“完全透明”实验。
+    void SetCardBackgroundVisible(bool visible);
+    bool CardBackgroundVisible() const { return m_cardBackgroundVisible; }
     // 窗口隐藏时释放离屏 GPU/D2D 表面与模糊效果，保持长驻零额外显存与极低内存。
     void ReleaseSurfaces();
 
@@ -92,6 +95,7 @@ private:
     bool m_wcaBlurActive = false;
     bool m_menuBarHasCustomState = false;
     bool m_menuBarCustomBlur = false;
+    bool m_cardBackgroundVisible = true;
     RgbaColor m_menuBarCustomTint{};
     Theme m_theme{};
     float m_dpiScale = 1.0f;

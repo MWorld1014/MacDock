@@ -88,7 +88,9 @@ public:
     // 供通知中心面板在通知列表下方以 2 列网格绘制。数据与桌面组件同源（m_metrics/m_battery/m_mediaSnap 等）。
     void ConfigurePanelWidgets(const std::vector<WidgetConfig>& widgets, const Theme& theme, float dpiScale,
                                const std::wstring& weatherCity, const std::wstring& quickNote,
-                               const std::wstring& docFolderPath);
+                               const std::wstring& docFolderPath, bool globalTransparent = false,
+                               float widgetOpacity = 0.36f, bool pureLiquidStyle = false,
+                               bool enabled = true);
     void RefreshPanelWidgetData();
     float PanelWidgetsHeightDip(float availWDip) const;
     void DrawPanelWidgets(ID2D1DeviceContext* ctx, float originXDip, float originYDip, float availWDip,

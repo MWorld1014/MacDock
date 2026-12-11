@@ -51,6 +51,10 @@ public:
     using PanelWidgetsTextKeyFn = std::function<void(int vk, bool ctrl, bool shift)>;
     using PanelWidgetsTextImeFn = std::function<void(const std::wstring& text)>;
     using PanelWidgetsTextCommitFn = std::function<void(bool commit)>;
+    // 通知卡片右键菜单：由 Dock 使用 ContextMenuWindow 弹出 macOS 风格玻璃菜单，
+    // 菜单选中后回调 onSelect(id)，动作仍由本类执行（定位/静默/清除）。
+    using NotificationMenuFn = std::function<bool(const SystemNotificationItem& item, int screenX, int screenY,
+                                                  std::function<void(int)> onSelect)>;
 
     NotificationCenterWindow() = default;
     NotificationCenterWindow(const NotificationCenterWindow&) = delete;
@@ -62,6 +66,8 @@ public:
                     WakeCallback onWake = {}, IconLookupCallback onLookupIcon = {});
     void SetSilenceCallbacks(MuteAppCallback onMuteApp);
     void SetSilenceState(bool dndEnabled, bool quietHoursActive);
+    // 通知卡片 / 同应用卡片组的背景浓度：0 全透 ~ 1 实心（面板底图透明时由卡片自垫底色）
+    void SetCardOpacity(float opacity);
     void Toggle(const std::wstring& quickNote, HMONITOR monitor, float dpiScale, const Theme& theme,
                 float menuBarHeightDip = 34.0f);
     void Show(const std::wstring& quickNote, HMONITOR monitor, float dpiScale, const Theme& theme,
@@ -80,6 +86,7 @@ public:
     void SetPanelWidgetTextSource(PanelWidgetsTextModeFn modeFn, PanelWidgetsTextCharFn charFn,
                                   PanelWidgetsTextKeyFn keyFn, PanelWidgetsTextImeFn imeFn,
                                   PanelWidgetsTextCommitFn commitFn);
+    void SetNotificationMenuSource(NotificationMenuFn fn) { m_notificationMenu = std::move(fn); }
 
     // 接入主循环 240Hz VSync 硬件合成时钟（返回 true 表示仍有通知横幅/面板/卡片动画在进行中）
     bool Step(float dt);
@@ -124,12 +131,16 @@ private:
         bool hovered = false;
         bool hoverClose = false;
         bool hoverMute = false;
+        bool hoverShowLess = false;
         // 同应用通知组（macOS 通知分组）：组顶卡片额外携带组标识、组内条数与展开态；
         // 收起时只在底部留 extraBottomDip 画下层卡片边缘，展开后逐条平铺。
         std::wstring groupKey;
         int groupCount = 1;
         bool groupTop = false;
         bool groupExpanded = false;
+        // 展开组的最后一张卡片：底部预留一行常驻「收起」，对应 macOS 的 Show less。
+        bool groupBottom = false;
+        float showLessDip = 0.0f;
         float stackChromeDip = 0.0f;
         bool surfaceDirty = true;
         int surfWPx = 0;
@@ -177,7 +188,7 @@ private:
     void RedrawBanner();
     // 单列流式布局（macOS 通知中心）：通知卡片在上，组件紧跟在通知内容之后；
     // 两者共用同一个滚动偏移，通知多时把组件整体往下推，滚动可越过通知看到组件。
-    float NotifTopDip() const { return 58.0f; }
+    float NotifTopDip() const { return 14.0f; }
     float NotifContentHeightDip() const;
     float WidgetsTopDip() const;  // 组件区在当前滚动偏移下的屏幕顶边
     float WidgetsBottomDip() const;
@@ -190,6 +201,8 @@ private:
     // 当前应显示的条目下标（收起组只显示最新一条；展开组显示组内全部，组序/组内序均为到达时间倒序）
     std::vector<size_t> BuildDisplayItemIndices() const;
     void ClearNotificationGroup(const std::wstring& groupKey);
+    // 展开组折回一叠（不删除通知），并把滚动固定归零回到列表最上面（不计算该组位置）。
+    void CollapseNotificationGroup(const std::wstring& groupKey);
 
     HWND m_hwnd = nullptr;
     HWND m_bannerHwnd = nullptr;
@@ -258,6 +271,7 @@ private:
     // 已展开的同应用通知组（组键）；每次打开面板重置为全部收起
     std::unordered_set<std::wstring> m_expandedGroups;
     float m_notifContentHeightDip = 0.0f;  // 最近一次布局得到的通知内容总高（含组堆叠装饰）
+    float m_cardOpacity = 0.60f;           // 通知卡片/卡片组背景浓度（0 全透 ~ 1 实心）
     Spring m_scrollSpring{0.0f, 0.0f, 0.0f};
     float m_maxScrollDip = 0.0f;
     bool m_scrollingAnim = false;
@@ -273,6 +287,7 @@ private:
     PanelWidgetsTextKeyFn m_panelWidgetsTextKey;
     PanelWidgetsTextImeFn m_panelWidgetsTextIme;
     PanelWidgetsTextCommitFn m_panelWidgetsTextCommit;
+    NotificationMenuFn m_notificationMenu;
     int m_panelTextEdit = 0;  // 面板内文本编辑中：0 无 / 1 便签 / 2 天气城市
     std::function<void()> m_panelWidgetsRefresh;
     // 面板组件拖拽状态

@@ -33,6 +33,7 @@ enum class ContextMenuSource {
     Launchpad,
     DesktopWidget,
     PanelWidget,
+    NotificationCard,
     DesktopBox,
     TrayPopup,
     StageManager,

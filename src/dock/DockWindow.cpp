@@ -535,7 +535,8 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
     m_notificationCenter.SetContextMenuVisibleQuery([this]() { return m_contextMenu.IsVisible(); });
     m_contextMenu.SetVisibilityCallback([this](bool vis, HWND menuHwnd, ContextMenuSource src) {
         m_stageManager.SetMenuOverlayActive(vis, menuHwnd);
-        if (src == ContextMenuSource::PanelWidget) m_notificationCenter.SetContextMenuOpen(vis);
+        if (src == ContextMenuSource::PanelWidget || src == ContextMenuSource::NotificationCard)
+            m_notificationCenter.SetContextMenuOpen(vis);
         Wake();
     });
     m_genie.Initialize(hInst, m_comp, m_gfx, [this]() { Wake(); });
@@ -1335,6 +1336,33 @@ void DockWindow::Create(HINSTANCE hInst, const DockConfig& config, WakeCallback 
         [this](int vk, bool ctrl, bool shift) { m_desktopWidgets.PanelWidgetTextKey(vk, ctrl, shift); },
         [this](const std::wstring& t) { m_desktopWidgets.PanelWidgetTextImeResult(t); },
         [this](bool commit) { m_desktopWidgets.PanelWidgetTextCommit(commit); });
+    // 通知卡片右键菜单统一走 ContextMenuWindow，避免原生 TrackPopupMenu 的亮白方角菜单破坏毛玻璃视觉。
+    m_notificationCenter.SetNotificationMenuSource(
+        [this](const SystemNotificationItem& item, int screenX, int screenY,
+               std::function<void(int)> onSelect) {
+            std::vector<ContextMenuItem> menu;
+            ContextMenuItem openItem;
+            openItem.id = 201;
+            openItem.label = L"定位并打开窗口";
+            menu.push_back(openItem);
+            if (!item.appName.empty()) {
+                ContextMenuItem muteItem;
+                muteItem.id = 202;
+                muteItem.label = L"静默「" + item.appName + L"」的所有通知";
+                menu.push_back(muteItem);
+            }
+            menu.push_back(ContextMenuItem::Separator());
+            ContextMenuItem clearItem;
+            clearItem.id = 203;
+            clearItem.label = L"清除此条通知";
+            menu.push_back(clearItem);
+            m_contextMenu.Show(screenX, screenY, menu, m_theme, m_dpiScale,
+                               [onSelect](int id) {
+                                   if (onSelect) onSelect(id);
+                               },
+                               ContextMenuSource::NotificationCard);
+            return true;
+        });
 
     m_hotkeys.Initialize(m_renderHwnd, [this](HotkeyAction act) { HandleHotkeyAction(act); });
 
@@ -1746,9 +1774,11 @@ void DockWindow::ApplySuiteModules(uint32_t mask) {
                                    m_config.quickNote, m_monitor, m_dpiScale, widgetTheme,
                                    m_config.docWidgetFolderPath, m_config.widgetTransparent,
                                    m_config.widgetOpacity, m_config.dockTheme == L"lume_liquid");
-        // 面板内小组件库与桌面配置同步（即使桌面组件总开关关闭，摆放到「面板」的组件仍应显示在通知中心面板）
-        m_desktopWidgets.ConfigurePanelWidgets(m_config.widgets, widgetTheme, m_dpiScale, m_config.weatherCity,
-                                               m_config.quickNote, m_config.docWidgetFolderPath);
+        // 面板内小组件库与桌面配置同步：总开关关闭时清空面板组件，背景浓度/透明显示同样传下去。
+        m_desktopWidgets.ConfigurePanelWidgets(
+            m_config.widgets, widgetTheme, m_dpiScale, m_config.weatherCity, m_config.quickNote,
+            m_config.docWidgetFolderPath, m_config.widgetTransparent, m_config.widgetOpacity,
+            m_config.dockTheme == L"lume_liquid", m_config.desktopWidgetsEnabled);
         m_desktopWidgets.UpdateAiSnapshot(m_islandHub.Snapshot());
     }
     if ((mask & kSuiteBoxes) != 0) {
@@ -2011,6 +2041,8 @@ void DockWindow::ApplyLiveConfig(const DockConfig& updated, bool persist) {
     const bool widgetStyleOnlyChanged =
         (updated.widgetTransparent != m_config.widgetTransparent) ||
         (std::fabs(updated.widgetOpacity - m_config.widgetOpacity) > 0.004f);
+    const bool notifCardOpacityChanged =
+        std::fabs(updated.notificationCardOpacity - m_config.notificationCardOpacity) > 0.001f;
     if ((updated.desktopWidgetsEnabled != m_config.desktopWidgetsEnabled) ||
         (updated.weatherCity != m_config.weatherCity) ||
         (updated.docWidgetFolderPath != m_config.docWidgetFolderPath) ||
@@ -2027,6 +2059,9 @@ void DockWindow::ApplyLiveConfig(const DockConfig& updated, bool persist) {
     }
 
     m_config = updated;
+    if (notifCardOpacityChanged) {
+        m_notificationCenter.SetCardOpacity(m_config.notificationCardOpacity);
+    }
     if (menuAppearanceChanged && m_config.menuBarEnabled) {
         m_menuBar.SyncAppearance(m_config.menuBarTextColorMode, m_config.menuBarCustomTextColor,
                                  m_config.menuBarBlurRadius, m_config.menuBarBorderOpacity);
@@ -7532,11 +7567,13 @@ void DockWindow::ToggleNotificationCenter() {
         Theme panelWidgetTheme = m_theme.ResolveDockStyle(m_config.dockTheme, m_config.dockTintStyle,
                                                           std::max(m_config.glassOpacity, 0.22f));
         panelWidgetTheme.transparency = m_config.dockGlassEnabled && m_theme.transparency;
-        m_desktopWidgets.ConfigurePanelWidgets(m_config.widgets, panelWidgetTheme, actDpi,
-                                               m_config.weatherCity, m_config.quickNote,
-                                               m_config.docWidgetFolderPath);
+        m_desktopWidgets.ConfigurePanelWidgets(
+            m_config.widgets, panelWidgetTheme, actDpi, m_config.weatherCity, m_config.quickNote,
+            m_config.docWidgetFolderPath, m_config.widgetTransparent, m_config.widgetOpacity,
+            m_config.dockTheme == L"lume_liquid", m_config.desktopWidgetsEnabled);
         m_desktopWidgets.RefreshPanelWidgetData();
     }
+    m_notificationCenter.SetCardOpacity(m_config.notificationCardOpacity);
     // 面板顶要紧贴菜单栏下沿（macOS 通知中心无顶部缝隙）；竖向菜单栏时不占顶部，传 0
     const float menuBarDip =
         m_menuBar.IsVertical() ? 0.0f : static_cast<float>(m_menuBar.HeightPx()) / std::max(1.0f, m_dpiScale);
@@ -7886,9 +7923,10 @@ void DockWindow::HandleSlotLeftClick(size_t hit, int anchorCenterX, int anchorEd
         const bool trayAlive = item.backgroundAlive || IsBackgroundTrayAliveForIdentity(item.identity);
         const uint64_t nowClickMs = GetTickCount64();
         const auto itWake = m_itemLastWakeMs.find(&item);
-        // BUG 2 & BUG 5 防线：刚唤醒/恢复窗口的 1200ms 保护期内禁止反向折叠最小化（覆盖 Genie 动画及 Qt6 恢复期）
+        // BUG 2 & BUG 5 防线：刚唤醒/恢复窗口的保护期内禁止反向折叠最小化（覆盖 Genie 动画及 Qt6 恢复期）
+        // 保护期临时取 600ms（用户实测调小；原值 1200ms）。调小后系统双击时间(~500ms)与部分慢应用恢复余量不足。
         const bool allowFgMinimize =
-            (itWake == m_itemLastWakeMs.end()) || (nowClickMs - itWake->second >= 1200);
+            (itWake == m_itemLastWakeMs.end()) || (nowClickMs - itWake->second >= 600);
 
         const dock_sync::AppClickDecision decision = dock_sync::SelectAppClickDecision(
             candidates, isWeChatMainOnlyApp, hadAttention, reinterpret_cast<uintptr_t>(attnHwnd), attnSession,

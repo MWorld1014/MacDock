@@ -871,6 +871,8 @@ DockConfig DockConfig::LoadOrCreateDefault() {
         std::clamp(ReadIntOr(root, L"notificationQuietStartMin", 22 * 60), 0, 1439);
     cfg.notificationQuietEndMin =
         std::clamp(ReadIntOr(root, L"notificationQuietEndMin", 8 * 60), 0, 1439);
+    cfg.notificationCardOpacity =
+        ReadFloatOr(root, L"notificationCardOpacity", 0.60f, 0.00f, 1.00f);
     if (root.HasKey(L"notificationMutedApps")) {
         const auto val = root.Lookup(L"notificationMutedApps");
         if (val.ValueType() == winrt::Windows::Data::Json::JsonValueType::Array) {
@@ -974,7 +976,7 @@ DockConfig DockConfig::LoadOrCreateDefault() {
     // ---- 小组件（含透明显示、AI 用量小组件）与桌面文件夹收纳框 ----
     cfg.desktopWidgetsEnabled = ReadBoolOr(root, L"desktopWidgetsEnabled", cfg.desktopWidgetsEnabled);
     cfg.widgetTransparent = ReadBoolOr(root, L"widgetTransparent", false);
-    cfg.widgetOpacity = ReadFloatOr(root, L"widgetOpacity", 0.36f, 0.00f, 0.85f);
+    cfg.widgetOpacity = ReadFloatOr(root, L"widgetOpacity", 0.36f, 0.00f, 1.00f);
     cfg.desktopBoxesEnabled = ReadBoolOr(root, L"desktopBoxesEnabled", false);
     cfg.weatherCity = ReadStringOr(root, L"weatherCity", L"");
     cfg.quickNote = ReadStringOr(root, L"quickNote", CreateDefaultConfig().quickNote);
@@ -1415,6 +1417,7 @@ bool DockConfig::Save() const {
     root.Insert(L"notificationDndEnabled", JsonValue::CreateBooleanValue(notificationDndEnabled));
     root.Insert(L"notificationQuietHoursEnabled",
                 JsonValue::CreateBooleanValue(notificationQuietHoursEnabled));
+    root.Insert(L"notificationCardOpacity", JsonValue::CreateNumberValue(notificationCardOpacity));
     root.Insert(L"notificationQuietStartMin",
                 JsonValue::CreateNumberValue(std::clamp(notificationQuietStartMin, 0, 1439)));
     root.Insert(L"notificationQuietEndMin",

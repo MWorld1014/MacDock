@@ -143,6 +143,12 @@ void GlassSurfaceWindow::SetCardTransform(float offsetXPx, float offsetYPx, floa
     m_cardVisual.Opacity(mathx::Clamp(opacity, 0.0f, 1.0f));
 }
 
+void GlassSurfaceWindow::SetCardBackgroundVisible(bool visible) {
+    m_cardBackgroundVisible = visible;
+    if (m_plate) m_plate.IsVisible(visible);
+    if (m_shadow) m_shadow.IsVisible(visible && !m_fullWindow && m_shadowPadPx > 0.5f);
+}
+
 void GlassSurfaceWindow::ConfigureCard(float cardWidthDip, float cardHeightDip, float shadowPadDip,
                                        float cornerRadiusDip, float dpiScale, const Theme& theme,
                                        float blurSigmaDip, float tintAlphaOverride, bool useThemeTintRgb) {
@@ -170,9 +176,10 @@ void GlassSurfaceWindow::ConfigureCard(float cardWidthDip, float cardHeightDip, 
     m_plate.Offset({m_shadowPadPx, m_shadowPadPx, 0.0f});
     m_plate.Size({m_cardWidthPx, m_cardHeightPx});
 
-    m_shadow.IsVisible(m_shadowPadPx > 0.5f);
+    m_shadow.IsVisible(m_cardBackgroundVisible && m_shadowPadPx > 0.5f);
     m_shadow.Offset({0.0f, 0.0f, 0.0f});
     m_shadow.Size({static_cast<float>(m_winWidthPx), static_cast<float>(m_winHeightPx)});
+    m_plate.IsVisible(m_cardBackgroundVisible);
 
     m_foreground.Offset({m_shadowPadPx, m_shadowPadPx, 0.0f});
     m_foreground.Size({m_cardWidthPx, m_cardHeightPx});
@@ -561,7 +568,7 @@ void GlassSurfaceWindow::RebuildBackdropBrush() {
     if (m_tintAlphaOverride >= 0.0f) {
         const float effAlpha = (!glass && !hideForZeroAlpha)
                                    ? mathx::Clamp(std::max(m_tintAlphaOverride, 0.18f), 0.0f, 0.88f)
-                                   : mathx::Clamp(m_tintAlphaOverride, 0.0f, 0.96f);
+                                   : mathx::Clamp(m_tintAlphaOverride, 0.0f, 1.0f);
         alpha = static_cast<uint8_t>(std::lround(effAlpha * 255.0f));
     }
     const RgbaColor tint = m_useThemeTintRgb

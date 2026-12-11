@@ -706,6 +706,48 @@
 
 ---
 
+## 58. 通知中心面板透明化、卡片浓度控制与小组件参数联动
+
+提交：本提交
+
+- **面板底图全透明**：`kPanelShowGlassBackground` 改为 `false`，`GlassSurfaceWindow` 新增 `SetCardBackgroundVisible(false)`，面板只保留前景 D2D 内容，毛玻璃底图、描边、着色与投影全部隐藏；通知卡片另用与面板同色的 `CardFallbackTint` 底垫，卡片自身观感不变（用户要求「只改面板底图，卡片背景不改」）。
+- **通知卡片/卡片组浓度可调**：`DockConfig` 新增 `notificationCardOpacity`（默认 0.60，0~1），设置「通知」页新增「通知卡片背景浓度」滑杆（`kCtrlNotifCardOpacity=118`）；`NotificationCenterWindow::SetCardOpacity` 同步重绘单卡与同应用叠层，叠层边缘与卡片底垫透明度按浓度缩放，0% 时整叠全透、100% 实心。
+- **小组件参数作用到通知中心面板**：面板组件改由 `m_config.widgetOpacity/widgetTransparent/desktopWidgetsEnabled` 驱动，去掉之前面板内强制透明/最低 0.36 的覆盖；「启动桌面小组件系统」关闭时面板组件一并清空；小组件背景浓度上限由 85% 放宽到 100%，`GlassSurfaceWindow` 着色 alpha 上限相应由 0.96 放宽到 1.0。
+- **删除通知中心顶部标题行**：不再绘制「通知中心 (N)」与右上角清除按钮，`NotifTopDip` 58→14，通知列表整体上移，首张卡片直接从顶部开始；顶部「全部清除」点击区随之删除（单条清除走卡片 ×，整组清除走组顶悬停胶囊）。
+- **通知卡片右击菜单玻璃化**：原生 `TrackPopupMenu` 白框替换为项目 `ContextMenuWindow`（新增 `ContextMenuSource::NotificationCard`），`NotificationCenterWindow` 暴露 `SetNotificationMenuSource`，DockWindow 组装「定位并打开窗口 / 静默应用的所有通知 / 清除此条通知」三项；右键时临时激活面板并在菜单关闭后恢复 `WS_EX_NOACTIVATE`。
+- **涉及文件**：`src/app/Config.{h,cpp}`、`src/dock/DockWindow.cpp`、`src/render/GlassSurfaceWindow.{h,cpp}`、`src/ui/ContextMenuWindow.h`、`src/ui/DesktopWidgetsWindow.{h,cpp}`、`src/ui/NotificationCenterWindow.{h,cpp}`、`src/ui/SettingsWindow.cpp`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed；截图核对：面板底图无边框无投影、卡片底色随滑杆 0%/40%/100% 变化、小组件浓度 85%→100% 生效、关闭小组件总开关后面板组件消失、标题行删除后首卡贴顶、右击卡片弹出深色玻璃菜单且面板不消失。
+
+---
+
+## 59. 通知组展开/收起/全部清除交互改造（组顶开关 + 组末收起）
+
+提交：本提交
+
+- **现状问题**：分组已有（按应用聚成一叠、点组顶展开），但「收起」放在展开组组顶卡片的悬停胶囊里，且只在悬停时出现，用户找不到；展开后组顶又只剩「收起」，导致整组清除在展开状态无入口。
+- **交互调整**：
+  1. 组顶悬停胶囊在收起、展开两种状态都显示「全部清除」，点击清掉该应用整组；不再占用组顶做收起（与 macOS 一致）。
+  2. 展开组最后一张卡片底部预留 34 DIP 常驻「收起」行，绘制 72×24 DIP 居中玻璃胶囊（`kShowLessRowDip/kShowLessPillWDip/kShowLessPillHDip`），始终可见、悬停高亮，点击折回一叠（对应 macOS Show less）。
+  3. 展开态组顶卡片恢复为普通通知：与组内其他条目一样，单击打开对应应用/详情；最新一条也能直接单击打开。收起只走组末「收起」行（与 macOS 一致，方案 B 经实测后撤回）。
+  4. 收起后固定把滚动归零、回到列表最上面，不再计算该组位置。必须显式置 `m_scrollingAnim=true` 才会推进滚动动画，否则只设 target 不生效。
+- **实现**：`CardVisualSlot` 新增 `groupBottom/showLessDip/hoverShowLess`；`SyncCardSlots` 判定组末并把 `showLessDip` 并入布局 `extraBottomDip`（复用收起态叠边的预留机制）；单卡绘制在 `mainH` 之外画收起胶囊、卡片底只铺到 `mainH`；`WM_MOUSEMOVE`/`WM_MOUSELEAVE` 维护悬停；`WM_LBUTTONUP` 先拦截收起行命中，再处理组顶开关、整组清除与单条 ×；新增 `CollapseNotificationGroup` 统一收起与滚动锚定。
+- **涉及文件**：`src/ui/NotificationCenterWindow.{h,cpp}`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed。实机截图确认：①展开多条目组并滚到底部，最后一张卡片下方出现居中「收起」；②展开后组顶卡片恢复为普通通知，单击打开对应应用/详情、面板关闭，最新一条也能单击打开；③点组末「收起」折回一叠后滚动固定回到列表最上面（Antumi 组重新成为首条），不再计算组位置；④组顶悬停仍显示「全部清除」。
+
+---
+
+## 60. 修复通知卡片第二次右键会关闭通知中心
+
+提交：本提交
+
+- **现象**：通知卡右击能弹出玻璃右键菜单，但菜单开着时在另一张卡片上再次右击，通知中心被关掉；应保持打开并弹出新菜单。
+- **根因**：右键临时激活面板（去掉 `WS_EX_NOACTIVATE`）并置 `m_contextMenuOpen=true`；菜单关闭回调 `SetContextMenuOpen(false)` 只看前台窗口 PID，若不属本进程就 `Hide`。旧菜单关到新菜单开的瞬间焦点还没切回本进程，PID 判断误判为「面板失焦」而隐藏面板。
+- **改法**：`SetContextMenuOpen(false)` 在 `fgPid != GetCurrentProcessId()` 之外，再用 `GetCursorPos`+`GetWindowRect` 判断光标是否仍落在面板矩形内；只要光标在面板上（例如在另一张卡片再右键）就保持面板打开，仅点面板外才补隐藏，随后照常恢复 `WS_EX_NOACTIVATE`。
+- **涉及文件**：`src/ui/NotificationCenterWindow.{h,cpp}`。
+- **验证**：Release 编译通过，`LayoutTests` 1/1 Passed。自动化实测：打开通知中心后在第一张卡片右键，面板保持可见（`after1=True`）；菜单开着时在第二张卡片再次右键，弹出新菜单且面板仍可见（`after2=True`），截图 `v12_rc1.png`/`v12_rc2.png` 确认两次右键菜单均为玻璃样式、通知中心未关闭。
+
+---
+
 ## 验证方式
 
 - 每次改动后执行 `powershell -File .\build.ps1`（Release 增量编译）与 `build/Release/LayoutTests.exe`。

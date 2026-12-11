@@ -32,6 +32,21 @@ constexpr float kBannerH = 86.0f;
 constexpr float kBannerPad = 12.0f;
 constexpr float kBannerExitTrackDip = 260.0f;
 
+// 实验开关：通知中心面板底图与描边完全透明（只保留内容）。改回 true 即恢复原整片磨砂底图。
+constexpr bool kPanelShowGlassBackground = false;
+
+// 面板底图透明时，通知卡片失去面板磨砂衬底会过度通透；用与面板着色同色的底垫在卡片下，
+// 让卡片外观与原来一致（区别仅是背景不模糊）。alpha 由「通知卡片背景浓度」设置提供，RGB 与面板默认着色一致。
+D2D1_COLOR_F CardFallbackTint(bool dark, float alpha) {
+    return dark ? D2D1::ColorF(18 / 255.0f, 22 / 255.0f, 32 / 255.0f, alpha)
+                : D2D1::ColorF(246 / 255.0f, 250 / 255.0f, 255 / 255.0f, alpha);
+}
+
+// 展开组末尾的常驻「收起」行（对应 macOS 的 Show less）：整行高度与居中胶囊尺寸。
+constexpr float kShowLessRowDip = 34.0f;
+constexpr float kShowLessPillWDip = 72.0f;
+constexpr float kShowLessPillHDip = 24.0f;
+
 constexpr UINT_PTR kTimerTick = 201;
 constexpr UINT_PTR kTimerBannerAutoHide = 202;
 constexpr UINT_PTR kTimerIdleGpuTrim = 203;
@@ -247,6 +262,18 @@ NotificationCenterWindow::~NotificationCenterWindow() {
 
 void NotificationCenterWindow::SetSilenceCallbacks(MuteAppCallback onMuteApp) {
     m_onMuteApp = std::move(onMuteApp);
+}
+
+void NotificationCenterWindow::SetCardOpacity(float opacity) {
+    const float clamped = mathx::Clamp(opacity, 0.0f, 1.0f);
+    if (std::fabs(clamped - m_cardOpacity) < 0.001f) return;
+    m_cardOpacity = clamped;
+    if (m_visible && !m_panelClosing) {
+        Redraw();
+        for (auto& sl : m_cardSlots) {
+            if (!sl.dismissing) RedrawSingleCardSlot(sl);
+        }
+    }
 }
 
 void NotificationCenterWindow::SetSilenceState(bool dndEnabled, bool quietHoursActive) {
@@ -644,6 +671,18 @@ void NotificationCenterWindow::ClearNotificationGroup(const std::wstring& groupK
     WakeAnimLoop();
 }
 
+void NotificationCenterWindow::CollapseNotificationGroup(const std::wstring& groupKey) {
+    if (groupKey.empty()) return;
+    // 收起后整组缩回一张卡片，条目高度大幅减少；固定回到列表最上面，不再计算该组的位置。
+    m_expandedGroups.erase(groupKey);
+    SyncCardSlots(false);
+    m_scrollSpring.target = 0.0f;
+    // 只设 target 不会让动画循环推进滚动值，必须显式启动滚动动画。
+    if (std::fabs(m_scrollSpring.value) > 0.5f) m_scrollingAnim = true;
+    Redraw();
+    WakeAnimLoop();
+}
+
 void NotificationCenterWindow::SyncCardSlots(bool snapPositions) {
     if (!m_host || !m_cardsViewport) return;
     const auto& c = m_host->GetCompositor();
@@ -682,6 +721,9 @@ void NotificationCenterWindow::SyncCardSlots(bool snapPositions) {
         const int gcount = static_cast<int>(groupCounts[gkey]);
         const bool gTop = (di == 0 || gkey != lastGroupKey);
         const bool gExpanded = gcount > 1 && m_expandedGroups.count(gkey) > 0;
+        // 组末判定：下一条不属于同组（或已是最后一条）。展开组末尾要留一行常驻「收起」。
+        const bool gBottom =
+            (di + 1 >= display.size() || GroupKeyForItem(m_items[display[di + 1]]) != gkey);
         lastGroupKey = gkey;
 
         CardVisualSlot slot;
@@ -692,7 +734,8 @@ void NotificationCenterWindow::SyncCardSlots(bool snapPositions) {
                                          slot.item.timeText != it.timeText || slot.item.appName != it.appName ||
                                          (!slot.item.preloadedIcon && it.preloadedIcon) ||
                                          slot.groupKey != gkey || slot.groupCount != gcount ||
-                                         slot.groupTop != gTop || slot.groupExpanded != gExpanded);
+                                         slot.groupTop != gTop || slot.groupExpanded != gExpanded ||
+                                         slot.groupBottom != gBottom);
             slot.item = it;
             if (contentChanged) {
                 slot.cleanBody = notif_layout::NormalizePreviewBody(it.body, false);
@@ -712,9 +755,11 @@ void NotificationCenterWindow::SyncCardSlots(bool snapPositions) {
         slot.groupCount = gcount;
         slot.groupTop = gTop;
         slot.groupExpanded = gExpanded;
+        slot.groupBottom = gBottom;
         slot.stackChromeDip = (gTop && !gExpanded && gcount > 1) ? 8.0f : 0.0f;
+        slot.showLessDip = (gExpanded && gBottom) ? kShowLessRowDip : 0.0f;
         inputs.push_back({it.id, itemIndex, !slot.cleanBody.empty(), slot.rawMeasuredBodyHeightDip,
-                          slot.stackChromeDip});
+                          slot.stackChromeDip + slot.showLessDip});
         nextAlive.push_back(std::move(slot));
     }
 
@@ -814,20 +859,33 @@ void NotificationCenterWindow::RedrawSingleCardSlot(CardVisualSlot& slot) {
         ctx->Clear(D2D1::ColorF(0, 0, 0, 0));
         ctx->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
 
-        winrt::com_ptr<ID2D1SolidColorBrush> textB, subB, redB, whiteB, sheetB;
+        winrt::com_ptr<ID2D1SolidColorBrush> textB, subB, redB, whiteB, sheetB, baseB;
         ctx->CreateSolidColorBrush(m_theme.tooltipText.ToD2D(), textB.put());
+        ctx->CreateSolidColorBrush(CardFallbackTint(m_theme.dark, m_cardOpacity), baseB.put());
         D2D1_COLOR_F sc = m_theme.tooltipText.ToD2D();
         sc.a *= 0.64f;
         ctx->CreateSolidColorBrush(sc, subB.put());
         ctx->CreateSolidColorBrush(D2D1::ColorF(1.0f, 69 / 255.0f, 58 / 255.0f, 0.95f), redB.put());
         ctx->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f), whiteB.put());
+        // 叠层边缘透明度随背景浓度缩放：默认 60% 保持原观感，0% 时整叠完全透明
+        const float stackA = std::clamp(m_cardOpacity / 0.60f, 0.0f, 1.0f);
         ctx->CreateSolidColorBrush(
-            m_theme.dark ? D2D1::ColorF(1, 1, 1, 0.10f) : D2D1::ColorF(0, 0, 0, 0.06f), sheetB.put());
+            m_theme.dark ? D2D1::ColorF(1, 1, 1, 0.10f * stackA)
+                         : D2D1::ColorF(0, 0, 0, 0.06f * stackA),
+            sheetB.put());
 
         // 同应用组收起时：主卡片下方露出 1~2 层卡片边缘，提示「这是一叠」
         const float chrome = slot.stackChromeDip;
-        const float mainH = std::max(1.0f, hDip - chrome);
-        if (chrome > 0.5f) {
+        // 展开组末尾的「收起」行不铺卡片底，只在其上画一个居中胶囊，避免把最后一张卡片撑成空白大块。
+        const float mainH = std::max(1.0f, hDip - chrome - slot.showLessDip);
+        const bool hasCardBg = (m_cardOpacity > 0.001f);
+        // 面板底图透明：卡片自带近似的面板着色衬底，保持与原来一致的卡片底（含同应用叠层区域）
+        if (!kPanelShowGlassBackground && hasCardBg) {
+            ctx->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(0.0f, 0.0f, wPx, mainH * s), 13.0f * s, 13.0f * s),
+                baseB.get());
+        }
+        if (chrome > 0.5f && hasCardBg) {
             const int layers = std::clamp(slot.groupCount - 1, 1, 2);
             for (int j = layers; j >= 1; --j) {
                 const float inset = 6.0f * static_cast<float>(j);
@@ -839,7 +897,10 @@ void NotificationCenterWindow::RedrawSingleCardSlot(CardVisualSlot& slot) {
         }
 
         const D2D1_RECT_F dr = D2D1::RectF(0.0f, 0.0f, wPx, mainH * s);
-        LiquidGlass::DrawGlassCard(ctx, dr, 13.0f * s, slot.hovered && !slot.dismissing, m_theme.dark, s);
+        if (hasCardBg) {
+            LiquidGlass::DrawGlassCard(ctx, dr, 13.0f * s, slot.hovered && !slot.dismissing, m_theme.dark,
+                                       s);
+        }
 
         // 左侧 36×36 DIP 真实圆角应用图标（0 阻塞两级提取）
         const D2D1_RECT_F iconRc = D2D1::RectF(12.0f * s, 12.0f * s, 48.0f * s, 48.0f * s);
@@ -861,19 +922,13 @@ void NotificationCenterWindow::RedrawSingleCardSlot(CardVisualSlot& slot) {
                            D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
         if (showGroupPill) {
-            // 组顶悬停胶囊：收起组显示「全部清除」（清掉该应用整组），展开组显示「收起」
+            // 组顶悬停胶囊：收起和展开两种状态都提供「全部清除」（与 macOS 一致，展开后组顶仍是整组清除）。
+            // 收起入口固定在展开组末尾的「收起」行，不再占用组顶位置。
             const D2D1_RECT_F groupRc = D2D1::RectF((wDip - 94.0f) * s, 8.0f * s, (wDip - 32.0f) * s, 26.0f * s);
-            if (slot.groupExpanded) {
-                LiquidGlass::DrawGlassPill(ctx, groupRc, 7.0f * s, slot.hoverMute, slot.hoverMute,
-                                           D2D1::ColorF(0, 0, 0, 0), m_theme.dark, s);
-            } else {
-                LiquidGlass::DrawGlassPill(ctx, groupRc, 7.0f * s, slot.hoverMute, slot.hoverMute,
-                                           D2D1::ColorF(1.0f, 69 / 255.0f, 58 / 255.0f, 0.95f), m_theme.dark, s);
-            }
+            LiquidGlass::DrawGlassPill(ctx, groupRc, 7.0f * s, slot.hoverMute, slot.hoverMute,
+                                       D2D1::ColorF(1.0f, 69 / 255.0f, 58 / 255.0f, 0.95f), m_theme.dark, s);
             if (m_smallFmt) {
-                const wchar_t* txt = slot.groupExpanded ? L"收起" : L"全部清除";
-                ctx->DrawTextW(txt, static_cast<UINT32>(wcslen(txt)), m_smallFmt.get(), groupRc,
-                               (slot.groupExpanded && !slot.hoverMute) ? textB.get() : whiteB.get(),
+                ctx->DrawTextW(L"全部清除", 4, m_smallFmt.get(), groupRc, whiteB.get(),
                                D2D1_DRAW_TEXT_OPTIONS_CLIP);
             }
         } else if (showMutePill) {
@@ -915,6 +970,22 @@ void NotificationCenterWindow::RedrawSingleCardSlot(CardVisualSlot& slot) {
         ID2D1SolidColorBrush* xb = (slot.hovered && slot.hoverClose && !slot.dismissing) ? whiteB.get() : subB.get();
         ctx->DrawLine(D2D1::Point2F(cx - d, cy - d), D2D1::Point2F(cx + d, cy + d), xb, 1.4f * s);
         ctx->DrawLine(D2D1::Point2F(cx + d, cy - d), D2D1::Point2F(cx - d, cy + d), xb, 1.4f * s);
+
+        // 展开组末尾常驻「收起」行（对应 macOS 的 Show less）：不铺卡片底，只画居中胶囊。
+        if (slot.showLessDip > 0.5f && !slot.dismissing) {
+            const float pillW = kShowLessPillWDip;
+            const float pillH = kShowLessPillHDip;
+            const D2D1_RECT_F lessRc =
+                D2D1::RectF((wDip - pillW) * 0.5f * s, (mainH + (slot.showLessDip - pillH) * 0.5f) * s,
+                            (wDip + pillW) * 0.5f * s, (mainH + (slot.showLessDip + pillH) * 0.5f) * s);
+            LiquidGlass::DrawGlassPill(ctx, lessRc, pillH * 0.5f * s, slot.hoverShowLess, slot.hoverShowLess,
+                                       D2D1::ColorF(0, 0, 0, 0), m_theme.dark, s);
+            if (m_smallFmt) {
+                ctx->DrawTextW(L"收起", 2, m_smallFmt.get(), lessRc,
+                               slot.hoverShowLess ? whiteB.get() : textB.get(),
+                               D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            }
+        }
     });
 }
 
@@ -1000,6 +1071,7 @@ void NotificationCenterWindow::Show(const std::wstring& quickNote, HMONITOR moni
     // 卡片宽度额外多出一个圆角半径，右缘贴屏幕右边后右侧圆角落在屏幕外，视觉上只剩左侧圆角
     m_glass.ConfigureCard(kPanelW + kPanelCornerDip, m_panelHDip, kShadowPad, kPanelCornerDip, m_dpiScale,
                           m_theme, 48.0f, m_theme.dark ? 0.56f : 0.62f);
+    m_glass.SetCardBackgroundVisible(kPanelShowGlassBackground);
     m_panelConfigured = true;
     EnsurePanelFormats();
 
@@ -1088,7 +1160,15 @@ void NotificationCenterWindow::SetContextMenuOpen(bool open) {
     HWND fg = GetForegroundWindow();
     DWORD fgPid = 0;
     if (fg) GetWindowThreadProcessId(fg, &fgPid);
-    if (fgPid != GetCurrentProcessId() && m_visible && !m_panelClosing) Hide(true);
+    // 菜单关闭的瞬间焦点可能还没切回本进程，不能只看前台 PID：只要光标还落在面板上
+    // （例如在另一张通知上再次右键打开新菜单），就保持面板打开；只有点在面板外才补隐藏。
+    bool cursorOverPanel = false;
+    POINT pt{};
+    RECT wr{};
+    if (GetCursorPos(&pt) && GetWindowRect(m_hwnd, &wr)) {
+        cursorOverPanel = PtInRect(&wr, pt) != FALSE;
+    }
+    if (fgPid != GetCurrentProcessId() && !cursorOverPanel && m_visible && !m_panelClosing) Hide(true);
 }
 
 void NotificationCenterWindow::Hide(bool animate) {
@@ -1438,9 +1518,10 @@ void NotificationCenterWindow::Redraw() {
         ctx->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
 
         winrt::com_ptr<ID2D1SolidColorBrush> outerB, innerB, cardBg, cardHover, textB, subB, accentB, redB,
-            whiteB;
+            whiteB, baseBg;
         ctx->CreateSolidColorBrush(m_theme.outerBorder.ToD2D(), outerB.put());
         ctx->CreateSolidColorBrush(m_theme.innerTop.ToD2D(), innerB.put());
+        ctx->CreateSolidColorBrush(CardFallbackTint(m_theme.dark, m_cardOpacity), baseBg.put());
         ctx->CreateSolidColorBrush(
             m_theme.dark ? D2D1::ColorF(1, 1, 1, 0.08f) : D2D1::ColorF(0, 0, 0, 0.055f), cardBg.put());
         ctx->CreateSolidColorBrush(
@@ -1453,33 +1534,11 @@ void NotificationCenterWindow::Redraw() {
         ctx->CreateSolidColorBrush(D2D1::ColorF(1.0f, 69 / 255.0f, 58 / 255.0f, 0.95f), redB.put());
         ctx->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), whiteB.put());
 
-        LiquidGlass::DrawGlassShell(ctx, D2D1::RectF(0.0f, 0.0f, wPx, hPx), rPx, m_theme.dark, s);
+        if (kPanelShowGlassBackground) {
+            LiquidGlass::DrawGlassShell(ctx, D2D1::RectF(0.0f, 0.0f, wPx, hPx), rPx, m_theme.dark, s);
+        }
 
-        // 顶部标题 + 右上角清除按钮（已移除刷新/全部清除两枚胶囊；清除走 × → 展开「全部清除」两步）
-        if (m_smallLeadFmt) {
-            const std::wstring notifTitle = L"通知中心 (" + std::to_wstring(m_items.size()) + L")";
-            ctx->DrawTextW(notifTitle.c_str(), static_cast<UINT32>(notifTitle.size()), m_smallLeadFmt.get(),
-                           D2D1::RectF(24.0f * s, 22.0f * s, (kPanelW - 110.0f) * s, 44.0f * s), subB.get());
-        }
-        {
-            const bool canClear = !m_items.empty();
-            const bool clearOpen = m_clearAllExpanded && canClear;
-            const float clearRight = kPanelW - 14.0f;
-            const D2D1_RECT_F btnClear =
-                clearOpen ? D2D1::RectF((clearRight - 96.0f) * s, 20.0f * s, clearRight * s, 48.0f * s)
-                          : D2D1::RectF((clearRight - 28.0f) * s, 20.0f * s, clearRight * s, 48.0f * s);
-            LiquidGlass::DrawGlassPill(ctx, btnClear, 14.0f * s, false, false,
-                                       D2D1::ColorF(0, 0, 0, 0), m_theme.dark, s);
-            if (clearOpen) {
-                if (m_centerFmt) {
-                    const wchar_t* clrTxt = L"全部清除";
-                    ctx->DrawTextW(clrTxt, static_cast<UINT32>(wcslen(clrTxt)), m_centerFmt.get(), btnClear,
-                                   whiteB.get());
-                }
-            } else if (m_clearGlyphFmt) {
-                ctx->DrawTextW(L"×", 1, m_clearGlyphFmt.get(), btnClear, canClear ? textB.get() : subB.get());
-            }
-        }
+        // 顶部只剩通知卡片列表：不再绘制标题行与右上角清除按钮，卡片直接从顶部 14 DIP 开始
 
         {
             if (m_hasDetail) {
@@ -1506,7 +1565,14 @@ void NotificationCenterWindow::Redraw() {
 
                 const D2D1_RECT_F detailCard =
                     D2D1::RectF(14.0f * s, 172.0f * s, (kPanelW - 14.0f) * s, (m_panelHDip - 16.0f) * s);
-                ctx->FillRoundedRectangle(D2D1::RoundedRect(detailCard, 12.0f * s, 12.0f * s), cardBg.get());
+                if (!kPanelShowGlassBackground && m_cardOpacity > 0.001f) {
+                    ctx->FillRoundedRectangle(D2D1::RoundedRect(detailCard, 12.0f * s, 12.0f * s),
+                                              baseBg.get());
+                }
+                if (m_cardOpacity > 0.001f) {
+                    ctx->FillRoundedRectangle(D2D1::RoundedRect(detailCard, 12.0f * s, 12.0f * s),
+                                              cardBg.get());
+                }
 
                 // 详情页顶部真实圆角应用图标 (28×28 DIP)
                 const D2D1_RECT_F detIcoRc = D2D1::RectF(26.0f * s, 182.0f * s, 54.0f * s, 210.0f * s);
@@ -1841,10 +1907,17 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                     const bool hmu = hov && pillable &&
                                      (lx >= 14.0f + cardW - 94.0f && lx <= 14.0f + cardW - 32.0f &&
                                       ly >= topY + 8.0f && ly <= topY + 26.0f);
-                    if (hov != sl.hovered || hcl != sl.hoverClose || hmu != sl.hoverMute) {
+                    const bool hml = hov && sl.showLessDip > 0.5f &&
+                                     (ly >= topY + sl.cardHeightDip - sl.showLessDip &&
+                                      ly <= topY + sl.cardHeightDip &&
+                                      lx >= 14.0f + (cardW - kShowLessPillWDip) * 0.5f &&
+                                      lx <= 14.0f + (cardW + kShowLessPillWDip) * 0.5f);
+                    if (hov != sl.hovered || hcl != sl.hoverClose || hmu != sl.hoverMute ||
+                        hml != sl.hoverShowLess) {
                         sl.hovered = hov;
                         sl.hoverClose = hcl;
                         sl.hoverMute = hmu;
+                        sl.hoverShowLess = hml;
                         // 仅重绘状态改变的那 1 张独立小卡片 Surface（绝不重绘整张面板！）
                         RedrawSingleCardSlot(sl);
                     }
@@ -1857,10 +1930,11 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
             m_panelPointerOver = false;
             if (!m_hasDetail) {
                 for (auto& sl : m_cardSlots) {
-                    if (!sl.dismissing && (sl.hovered || sl.hoverClose || sl.hoverMute)) {
+                    if (!sl.dismissing && (sl.hovered || sl.hoverClose || sl.hoverMute || sl.hoverShowLess)) {
                         sl.hovered = false;
                         sl.hoverClose = false;
                         sl.hoverMute = false;
+                        sl.hoverShowLess = false;
                         RedrawSingleCardSlot(sl);
                     }
                 }
@@ -1912,38 +1986,38 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                         const float topY = sl.yDip.value - scrollDip;
                         if (lx < 14.0f || lx > 14.0f + cardW || ly < topY || ly > topY + sl.cardHeightDip) continue;
                         const SystemNotificationItem target = sl.item;
-                        HMENU menu = CreatePopupMenu();
-                        if (menu) {
-                            AppendMenuW(menu, MF_STRING, 201, L"定位并打开窗口");
-                            if (!target.appName.empty()) {
-                                const std::wstring muteLbl = L"静默「" + target.appName + L"」的所有通知";
-                                AppendMenuW(menu, MF_STRING, 202, muteLbl.c_str());
+                        if (m_notificationMenu) {
+                            // 自绘菜单需要前台激活才能稳定展开：先把面板临时切为可激活窗口。
+                            // 必须在激活之后再置位 m_contextMenuOpen，避免旧菜单关闭回调先把它清掉。
+                            {
+                                const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & ~static_cast<LONG_PTR>(WS_EX_NOACTIVATE));
+                                SetForegroundWindow(hwnd);
+                                SetActiveWindow(hwnd);
+                                SetFocus(hwnd);
                             }
-                            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-                            AppendMenuW(menu, MF_STRING, 203, L"清除此条通知");
+                            m_contextMenuOpen = true;
                             POINT pt{};
                             GetCursorPos(&pt);
-                            m_contextMenuOpen = true;
-                            const UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
-                                                            pt.x, pt.y, 0, hwnd, nullptr);
-                            m_contextMenuOpen = false;
-                            DestroyMenu(menu);
-                            if (cmd == 201) {
-                                Hide(false);
-                                if (m_onActivateItem) m_onActivateItem(target);
-                            } else if (cmd == 202 && !target.appName.empty()) {
-                                if (m_onMuteApp) m_onMuteApp(target.appName);
-                                RefreshNotifications(false);
-                                SyncCardSlots(false);
-                                Redraw();
-                                WakeAnimLoop();
-                            } else if (cmd == 203) {
-                                if (m_feed) m_feed->Dismiss(target.id);
-                                RefreshNotifications(false);
-                                SyncCardSlots(false);
-                                Redraw();
-                                WakeAnimLoop();
-                            }
+                            const bool shown = m_notificationMenu(target, pt.x, pt.y, [this, target](int id) {
+                                if (id == 201) {
+                                    Hide(false);
+                                    if (m_onActivateItem) m_onActivateItem(target);
+                                } else if (id == 202 && !target.appName.empty()) {
+                                    if (m_onMuteApp) m_onMuteApp(target.appName);
+                                    RefreshNotifications(false);
+                                    SyncCardSlots(false);
+                                    Redraw();
+                                    WakeAnimLoop();
+                                } else if (id == 203) {
+                                    if (m_feed) m_feed->Dismiss(target.id);
+                                    RefreshNotifications(false);
+                                    SyncCardSlots(false);
+                                    Redraw();
+                                    WakeAnimLoop();
+                                }
+                            });
+                            if (!shown) SetContextMenuOpen(false);
                         }
                         return 0;
                     }
@@ -1978,45 +2052,7 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | static_cast<LONG_PTR>(WS_EX_NOACTIVATE));
             }
 
-            // 右上角清除按钮：先点 × 展开为「全部清除」，再点才真正清除；点其他位置收起（防误触）
-            const bool canClear = !m_items.empty();
-            const bool clearOpen = m_clearAllExpanded && canClear;
-            const float clearRight = kPanelW - 14.0f;
-            const float clearLeft = clearOpen ? clearRight - 96.0f : clearRight - 28.0f;
-            const bool hitClear = lx >= clearLeft && lx <= clearRight && ly >= 20.0f && ly <= 48.0f;
-            if (clearOpen && hitClear) {
-                if (m_feed) m_feed->ClearAll();
-                m_items.clear();
-                m_expandedGroups.clear();
-                m_hasDetail = false;
-                m_clearAllExpanded = false;
-                if (!m_cardSlots.empty()) {
-                    int visRank = 0;
-                    for (auto& sl : m_cardSlots) {
-                        if (!sl.dismissing) {
-                            sl.dismissing = true;
-                            sl.dismissElapsedSec = 0.0f;
-                            sl.dismissDelaySec = std::min(0.14f, visRank * 0.022f);
-                            ++visRank;
-                        }
-                    }
-                    Redraw();  // 仅更新顶部「通知中心 (0)」计数与清除按钮状态
-                    WakeAnimLoop();
-                } else {
-                    ClearCardSlotVisuals();
-                    m_scrollSpring.Snap(0.0f);
-                    Redraw();
-                }
-                return 0;
-            }
-            if (clearOpen) {
-                m_clearAllExpanded = false;
-                Redraw();
-            } else if (canClear && hitClear) {
-                m_clearAllExpanded = true;
-                Redraw();
-                return 0;
-            }
+            // 顶部标题行与「全部清除」已移除：清除单条走卡片右上角 ×，避免不可见点击区覆盖首张卡片
             // 面板内小组件点击（日历翻月 / 番茄钟 / 音乐 / AI 翻页 / 航班 / 文档 / 剪贴板等）
             if (!m_hasDetail && m_panelWidgetsClick && InWidgetRegion(ly)) {
                 const float wx = 14.0f;
@@ -2093,21 +2129,22 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                         const float topY = sl.yDip.value - scrollDip;
                         if (lx < 14.0f || lx > 14.0f + cardW || ly < topY || ly > topY + sl.cardHeightDip) continue;
 
+                        // 展开组末尾的「收起」行：点击折回一叠（不删除通知）。必须拦下，否则会落到底部卡片的打开逻辑。
+                        if (sl.showLessDip > 0.5f && ly >= topY + sl.cardHeightDip - sl.showLessDip &&
+                            ly <= topY + sl.cardHeightDip &&
+                            lx >= 14.0f + (cardW - kShowLessPillWDip) * 0.5f &&
+                            lx <= 14.0f + (cardW + kShowLessPillWDip) * 0.5f) {
+                            CollapseNotificationGroup(sl.groupKey);
+                            return 0;
+                        }
+
                         const bool hitPill = (((sl.groupTop && sl.groupCount > 1) || !sl.item.appName.empty()) &&
                                               (lx >= 14.0f + cardW - 94.0f && lx <= 14.0f + cardW - 32.0f &&
                                                ly >= topY + 8.0f && ly <= topY + 26.0f));
                         if (hitPill) {
                             if (sl.groupTop && sl.groupCount > 1) {
-                                if (sl.groupExpanded) {
-                                    // 展开组：收起回一叠（不删除通知）
-                                    m_expandedGroups.erase(sl.groupKey);
-                                    SyncCardSlots(false);
-                                    Redraw();
-                                    WakeAnimLoop();
-                                } else {
-                                    // 收起组：清掉该应用整组通知（每组 Clear All）
-                                    ClearNotificationGroup(sl.groupKey);
-                                }
+                                // 组顶「全部清除」：收起和展开两种状态都清掉该应用整组（与 macOS 一致）
+                                ClearNotificationGroup(sl.groupKey);
                                 return 0;
                             }
                             const std::wstring appToMute = sl.item.appName;
@@ -2138,7 +2175,8 @@ LRESULT NotificationCenterWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wPar
                             WakeAnimLoop();
                             return 0;
                         }
-                        // 收起组：点卡片任意位置展开整组（macOS 点堆栈展开）；组顶展开后再点则走打开/详情
+                        // 收起组：点卡片任意位置展开整组；展开后组顶卡片恢复为普通通知，单击打开对应应用/详情。
+                        // 收起只走组末「收起」行（macOS Show less 的位置）。
                         if (sl.groupTop && sl.groupCount > 1 && !sl.groupExpanded) {
                             m_expandedGroups.insert(sl.groupKey);
                             SyncCardSlots(false);

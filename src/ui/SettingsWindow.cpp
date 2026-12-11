@@ -59,6 +59,7 @@ constexpr int kCtrlGenieDuration = 114;
 constexpr int kCtrlWidgetOpacity = 115;
 constexpr int kCtrlMenuBarBlur = 116;
 constexpr int kCtrlMenuBarBorderOpacity = 117;
+constexpr int kCtrlNotifCardOpacity = 118;
 
 // Segments
 constexpr int kCtrlDockPosition = 201;
@@ -1639,6 +1640,12 @@ void SettingsWindow::BuildLayout() {
                   L"收到微信/QQ/邮件等新消息时轻巧跳动并保留右上角数字角标");
         endCard(cNotif);
 
+        addSection(L"通知中心面板");
+        float cNotifPanel = beginCard();
+        addSlider(kCtrlNotifCardOpacity, L"通知卡片背景浓度", 0.00f, 1.00f, 0.01f);
+        addSubLabel(L"控制通知中心内通知卡片与同应用卡片组的背景浓度，0% 为完全透明、100% 为实心底");
+        endCard(cNotifPanel);
+
         addSection(L"免打扰与按应用静默");
         float cSilence = beginCard();
         addToggle(kCtrlNotifDnd, L"开启通知免打扰模式 (DND)",
@@ -1941,7 +1948,7 @@ void SettingsWindow::BuildLayout() {
                   L"将一个组件拖到另一个上即可堆叠合一，鼠标滚轮上下翻页");
         addToggle(kCtrlWidgetTransparent, L"开启小组件透明显示（无底色纯净悬浮）",
                   L"去除卡片毛玻璃底托与阴影，也可在桌面右键任意单个小组件独立开关透明显示");
-        addSlider(kCtrlWidgetOpacity, L"小组件背景浓度", 0.00f, 0.85f, 0.01f);
+        addSlider(kCtrlWidgetOpacity, L"小组件背景浓度", 0.00f, 1.00f, 0.01f);
         // 组件摆放三态：关闭 / 桌面 / 面板（二选一）；面板内的组件会在通知下方按顺序显示
         addRowSegments(kCtrlWidgetPlaceBase + 0, L"1. 仿真时钟组件", L"表盘秒针 + 数字日期",
                        {L"关闭", L"桌面", L"面板"});
@@ -2758,6 +2765,7 @@ float SettingsWindow::GetSliderValue(int id) const {
         case kCtrlLaunchpadOpacity: return m_config.launchpadGlassOpacity;
         case kCtrlLaunchpadBlur: return m_config.launchpadBlurRadius;
         case kCtrlWidgetOpacity: return m_config.widgetOpacity;
+        case kCtrlNotifCardOpacity: return m_config.notificationCardOpacity;
         default: return 0.0f;
     }
 }
@@ -2793,10 +2801,13 @@ void SettingsWindow::SetSliderValue(int id, float value, bool persist) {
             break;
         case kCtrlLaunchpadBlur: m_config.launchpadBlurRadius = value; break;
         case kCtrlWidgetOpacity:
-            m_config.widgetOpacity = mathx::Clamp(value, 0.0f, 0.85f);
+            m_config.widgetOpacity = mathx::Clamp(value, 0.0f, 1.0f);
             if (m_config.widgetTransparent && m_config.widgetOpacity >= 0.02f) {
                 m_config.widgetTransparent = false;
             }
+            break;
+        case kCtrlNotifCardOpacity:
+            m_config.notificationCardOpacity = mathx::Clamp(value, 0.0f, 1.0f);
             break;
         default: return;
     }
@@ -2825,6 +2836,7 @@ std::wstring SettingsWindow::FormatSliderValue(int id, float value) const {
         case kCtrlMenuBarBorderOpacity:
         case kCtrlLaunchpadOpacity:
         case kCtrlWidgetOpacity:
+        case kCtrlNotifCardOpacity:
             swprintf_s(buf, L"%.0f%%", value * 100.0f);
             break;
         case kCtrlStageMaxGroups:
